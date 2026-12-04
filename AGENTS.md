@@ -24,3 +24,10 @@
 - NodaTU — визуальный редактор на нодах (Vite + TypeScript + React),
   клон по мотивам Nodalin со своим дизайном.
 - Запуск для проверки: npm install, затем npm run dev, открыть локальный адрес.
+## Референс: Nodalin
+- Документация Nodalin: https://codalin.gitbook.io/nodalin-docs
+- Индекс для агентов: https://codalin.gitbook.io/nodalin-docs/llms.txt
+- Любую страницу доков можно читать как markdown, добавив .md к адресу страницы.
+- Интерфейс NodaTU — приближённый к Nodalin. При вопросах «как это должно работать»
+  сверяйся с доками Nodalin, а не придумывай своё поведение.
+
