@@ -1,0 +1,1087 @@
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { GraphEditor, type PendingLink } from "./components/GraphEditor";
+import { Icon } from "./components/Icons";
+import { NodeLibrary } from "./components/NodeLibrary";
+import { AvailableNodes } from "./components/AvailableNodes";
+import { NodeInfoPanel } from "./components/NodeInfoPanel";
+import { LayersPanel } from "./components/LayersMenu";
+import { buildLayerChains, reorderLayerGraph } from "./lib/layers";
+import { PropertiesPanel } from "./components/PropertiesPanel";
+import { RenderView } from "./components/RenderView";
+import type { RenderHandle } from "./components/GraphRenderer";
+import { TopBar } from "./components/TopBar";
+import {
+  AuthModal,
+  DashboardModal,
+  ExportModal,
+  FeedbackModal,
+  MidiModal,
+  SettingsModal,
+  ShareModal,
+  ShortcutsModal,
+} from "./components/Modals";
+import { DocsModal } from "./components/DocsModal";
+import { AudioModal } from "./components/AudioInputModal";
+import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
+import type { Template } from "./lib/initialGraph";
+import { NODE_MAP, compatibleProps, defaultProps } from "./lib/nodes";
+import { nodeSuggestions } from "./lib/nodeSuggestions";
+import { readPrefs, savePrefs } from "./lib/prefs";
+import type { UiPrefs } from "./lib/prefs";
+import { hasRenderableOutput } from "./lib/engine";
+import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
+
+const STORAGE_KEY = "nodatu-project-v1";
+
+interface ProjectSnapshot {
+  graph: Graph;
+  title: string;
+  settings: RenderSettings;
+  savedAt: string;
+}
+
+interface HistoryState {
+  past: Graph[];
+  present: Graph;
+  future: Graph[];
+}
+
+type HistoryAction = { type: "commit"; next: Graph } | { type: "undo" } | { type: "redo" } | { type: "load"; graph: Graph };
+
+function historyReducer(state: HistoryState, action: HistoryAction): HistoryState {
+  switch (action.type) {
+    case "commit":
+      return { past: [...state.past.slice(-49), state.present], present: action.next, future: [] };
+    case "undo":
+      if (!state.past.length) return state;
+      return {
+        past: state.past.slice(0, -1),
+        present: state.past[state.past.length - 1],
+        future: [state.present, ...state.future].slice(0, 50),
+      };
+    case "redo":
+      if (!state.future.length) return state;
+      return { past: [...state.past, state.present], present: state.future[0], future: state.future.slice(1) };
+    case "load":
+      return { past: [], present: action.graph, future: [] };
+    default:
+      return state;
+  }
+}
+
+function normalizeSettings(settings: Partial<RenderSettings> | undefined): RenderSettings {
+  return {
+    speed: typeof settings?.speed === "number" && Number.isFinite(settings.speed) ? Math.max(0, Math.min(3, settings.speed)) : 1,
+    transparency: Boolean(settings?.transparency),
+  };
+}
+
+function readStoredProject(): ProjectSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ProjectSnapshot>;
+    if (!parsed.graph || !Array.isArray(parsed.graph.nodes) || !Array.isArray(parsed.graph.connections)) return null;
+    return {
+      graph: parsed.graph,
+      title: parsed.title ?? "Lens Trails",
+      settings: normalizeSettings(parsed.settings),
+      savedAt: parsed.savedAt ?? "just now",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Object URLs only live for this session; never persist them. */
+function withoutSessionMedia(graph: Graph): Graph {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (typeof node.props.src !== "string" || !node.props.src.startsWith("blob:")) return node;
+      const props = { ...node.props };
+      delete props.src;
+      return { ...node, props };
+    }),
+  };
+}
+
+const timeNow = () => new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+let nodeCounter = 0;
+function makeNode(type: string, x: number, y: number): GraphNode {
+  const def = NODE_MAP[type];
+  nodeCounter += 1;
+  return {
+    id: `n-${type.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36)}-${nodeCounter}`,
+    type,
+    x,
+    y,
+    shape: def?.shape ?? "circle",
+    icon: def?.icon ?? "circle",
+    fill: "none",
+    size: def?.size ?? 56,
+    props: defaultProps(type),
+  };
+}
+
+function randomValue(def: PropDef) {
+  if (def.type !== "number") return def.default;
+  const min = def.min ?? 0;
+  const max = def.max ?? 100;
+  const step = def.step ?? 1;
+  const raw = min + Math.random() * Math.min(max - min, 600);
+  return Math.round(raw / step) * step;
+}
+
+function randomGraph(): Graph {
+  const sourcePool = ["Circle", "Square", "Triangle", "Polygon", "Grid", "Sphere", "Signal", "Noise", "Line", "Cube"];
+  const effectPool = ["Bloom", "Trail", "Chromatic", "Blur", "Kaleido", "3D Rotate", "Retro"];
+  const pick = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
+
+  const wave = makeNode("Wave", 90, 300);
+  wave.props.frequency = 0.2 + Math.random() * 1.2;
+  wave.props.amplitude = 80 + Math.random() * 260;
+
+  const color = makeNode("Color", 90, 470);
+  color.fill = "orange";
+  color.icon = "dot";
+  color.props.hue = Math.round(Math.random() * 360);
+
+  const sourceType = pick(sourcePool);
+  const source = makeNode(sourceType, 260, 250);
+  source.fill = "green";
+  Object.entries(source.props).forEach(([key]) => {
+    const def = NODE_MAP[sourceType]?.props.find((prop) => prop.name === key);
+    if (def && def.type === "number" && !def.hidden && Math.random() > 0.45) source.props[key] = randomValue(def);
+  });
+
+  const effectType = pick(effectPool);
+  const effect = makeNode(effectType, 470, 320);
+  const post = makeNode("Post", 640, 420);
+
+  const connections: Connection[] = [];
+  const addWire = (from: GraphNode, to: GraphNode, accent?: Connection["accent"]) => {
+    const props = compatibleProps(from.type, to.type);
+    const occupied = new Set(connections.filter((c) => c.to === to.id).map((c) => c.property));
+    const prop = props.find((item) => !occupied.has(item.name));
+    if (!prop) return;
+    connections.push({ id: `c-${from.id}-${to.id}-${prop.name}`, from: from.id, to: to.id, property: prop.name, accent });
+  };
+
+  addWire(wave, source);
+  addWire(color, source);
+  addWire(source, effect, "scene");
+  addWire(effect, post, "scene");
+
+  return { nodes: [wave, color, source, effect, post], connections };
+}
+
+export default function App() {
+  const [initial] = useState<ProjectSnapshot | null>(() => readStoredProject());
+  const [history, historyDispatch] = useReducer(historyReducer, {
+    past: [],
+    present: initial?.graph ?? INITIAL_GRAPH,
+    future: [],
+  });
+  const graph = history.present;
+  const [title, setTitle] = useState(initial?.title ?? "Lens Trails");
+  const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initial?.settings ?? DEFAULT_RENDER));
+  const [view, setView] = useState<ViewState>(() => {
+    const width = typeof window === "undefined" ? 1440 : window.innerWidth;
+    if (width < 780) return { x: -16, y: 20, scale: 0.6 };
+    if (width < 1100) return { x: -6, y: 30, scale: 0.7 };
+    if (width < 1400) return { x: -4, y: 32, scale: 0.84 };
+    return { x: 0, y: 34, scale: 1 };
+  });
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [inspectId, setInspectId] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
+  const [libraryFocus, setLibraryFocus] = useState(0);
+  const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
+  const [layerPreviewOrder, setLayerPreviewOrder] = useState<string[] | null>(null);
+  const [layerFeedback, setLayerFeedback] = useState<{ label: string; detail: string } | null>(null);
+  const [recordSignal, setRecordSignal] = useState(0);
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
+  const [modal, setModal] = useState<ModalName>(null);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+  const [playing, setPlaying] = useState(true);
+  const [presenting, setPresenting] = useState(false);
+  const [snap, setSnap] = useState(false);
+  const [autosave, setAutosave] = useState(true);
+  const [targetFps, setTargetFps] = useState(60);
+  const [savedAt, setSavedAt] = useState(initial?.savedAt ?? "not saved yet");
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(readPrefs);
+  const [toastState, setToastState] = useState<{ id: number; message: string } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+  const clipboard = useRef<{ nodes: GraphNode[]; connections: Connection[] }>({ nodes: [], connections: [] });
+  const renderRef = useRef<RenderHandle | null>(null);
+  const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(graph, layerPreviewOrder) : graph, [graph, layerPreviewOrder]);
+
+  useEffect(() => {
+    if (!layerFeedback) return;
+    const timer = window.setTimeout(() => setLayerFeedback(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [layerFeedback]);
+
+  const toast = (message: string) => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    setToastState({ id: Date.now(), message });
+    toastTimer.current = window.setTimeout(() => setToastState(null), 2800);
+  };
+
+  const commit = (next: Graph) => historyDispatch({ type: "commit", next });
+
+  const snapshot = useMemo(() => ({ graph: withoutSessionMedia(graph), title, settings: renderSettings }), [graph, title, renderSettings]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--accent", uiPrefs.accent);
+    savePrefs(uiPrefs);
+  }, [uiPrefs]);
+
+  useEffect(() => {
+    if (!autosave) return;
+    const id = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+        setSavedAt(timeNow());
+      } catch {
+        /* storage can be unavailable */
+      }
+    }, 700);
+    return () => window.clearTimeout(id);
+  }, [snapshot, autosave]);
+
+  const saveProject = (copy = false) => {
+    const nextTitle = copy ? `${title} copy` : title;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ graph: withoutSessionMedia(graph), title: nextTitle, settings: renderSettings, savedAt: timeNow() }));
+      if (copy) setTitle(nextTitle);
+      setSavedAt(timeNow());
+      toast(copy ? `Сохранено как «${nextTitle}»` : "Проект сохранён в браузере");
+    } catch {
+      toast("Не удалось сохранить — хранorще недоступно");
+    }
+  };
+
+  const importProject = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".nod,.json,application/json";
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text()) as Partial<ProjectSnapshot> & { graph?: Graph };
+        const imported = parsed.graph ?? (parsed as unknown as Graph);
+        if (!imported || !Array.isArray(imported.nodes) || !Array.isArray(imported.connections)) {
+          toast("В файле нет графа NodaTU");
+          return;
+        }
+        historyDispatch({ type: "load", graph: imported });
+        if (parsed.title) setTitle(parsed.title);
+        setRenderSettings(normalizeSettings(parsed.settings));
+        setSelectedIds([]);
+        setInspectId(null);
+        setPendingLink(null);
+        toast(`Импортирован ${file.name}`);
+      } catch {
+        toast("Не удалось прочитать файл проекта");
+      }
+    };
+    input.click();
+  };
+
+  const downloadProject = () => {
+    try {
+      const data = JSON.stringify({ app: "NodaTU", version: 2, title, settings: renderSettings, graph: withoutSessionMedia(graph) }, null, 2);
+      const blob = new Blob([data], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${title.toLowerCase().replace(/\s+/g, "-") || "nodatu"}.nod`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      toast("Проект экспортирован в .nod");
+    } catch {
+      toast("Ошибка экспорта");
+    }
+  };
+
+  const saveStill = () => {
+    const data = renderRef.current?.capture();
+    if (!data) {
+      toast("Превью скрыто — сначала добавьте узел-источник");
+      return;
+    }
+    const anchor = document.createElement("a");
+    anchor.href = data;
+    anchor.download = `${title.toLowerCase().replace(/\s+/g, "-") || "nodatu"}-still.png`;
+    anchor.click();
+    toast("Кадр сохранён в PNG");
+  };
+
+  const fitView = () => {
+    if (!graph.nodes.length) return;
+    const xs = graph.nodes.map((node) => node.x);
+    const ys = graph.nodes.map((node) => node.y);
+    const minX = Math.min(...xs) - 70;
+    const maxX = Math.max(...xs) + 70;
+    const minY = Math.min(...ys) - 70;
+    const maxY = Math.max(...ys) + 70;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const scale = Math.max(0.38, Math.min(1.1, Math.min((width - 140) / (maxX - minX), (height - 190) / (maxY - minY))));
+    setView({
+      scale,
+      x: (width - (maxX - minX) * scale) / 2 - minX * scale,
+      y: (height - (maxY - minY) * scale) / 2 - minY * scale,
+    });
+  };
+
+  const zoomBy = (factor: number) => {
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const scale = Math.max(0.32, Math.min(1.9, view.scale * factor));
+    const worldX = (cx - view.x) / view.scale;
+    const worldY = (cy - view.y) / view.scale;
+    setView({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
+  };
+
+  const connectionFor = (from: GraphNode, to: GraphNode, property?: string): Connection | null => {
+    const options = compatibleProps(from.type, to.type);
+    const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
+    const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
+    if (!prop) return null;
+    return {
+      id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      from: from.id,
+      to: to.id,
+      property: prop.name,
+      accent: NODE_MAP[from.type]?.outputs === "figure" ? "scene" : undefined,
+    };
+  };
+
+  const addConnection = (fromId: string, toId: string, property?: string) => {
+    const from = graph.nodes.find((node) => node.id === fromId);
+    const to = graph.nodes.find((node) => node.id === toId);
+    if (!from || !to) return;
+    const connection = connectionFor(from, to, property);
+    if (!connection) {
+      toast(`Нет свободного совместимого входа у ${NODE_MAP[to.type]?.label ?? to.type}`);
+      return;
+    }
+    commit({ ...graph, connections: [...graph.connections, connection] });
+    toast(`Связь: ${NODE_MAP[from.type]?.label ?? from.type} → ${connection.property}`);
+  };
+
+  const setPending = (pending: PendingLink | null) => {
+    if (pending) setLibraryFocus(0);
+    setPendingLink(pending);
+    setLibraryAnchor(null);
+  };
+
+  const addNode = (type: string) => {
+    const def = NODE_MAP[type];
+    if (!def) return;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const screenX = width >= 1000 ? Math.min(310, width * 0.22) : width * 0.32;
+    const screenY = width < 780 ? height * 0.84 : height * 0.68;
+    const spread = (graph.nodes.length % 4) * 58;
+    const target = pendingLink ? graph.nodes.find((item) => item.id === pendingLink.from) : undefined;
+    const suggestion = target && pendingLink ? nodeSuggestions(target, graph, pendingLink.direction ?? "output").find((item) => item.def.type === type) : undefined;
+    const anchor = libraryAnchor ?? (target && suggestion?.flow === "into"
+      ? { x: Math.max(60, target.x - 180), y: target.y + 110 }
+      : pendingLink
+      ? { x: pendingLink.point.x, y: pendingLink.point.y }
+      : {
+          x: (screenX + spread - view.x) / view.scale,
+          y: (screenY + (graph.nodes.length % 2) * 52 - view.y) / view.scale,
+        });
+    let addY = anchor.y;
+    while (graph.nodes.some((existing) => Math.abs(existing.x - anchor.x) < 76 && Math.abs(existing.y - addY) < 76)) addY += 84;
+    const node = makeNode(type, Math.round(anchor.x), Math.round(addY));
+    let next: Graph = { ...graph, nodes: [...graph.nodes, node] };
+    let connected = false;
+    if (pendingLink) {
+      if (target && suggestion) {
+        const connection = suggestion.flow === "into"
+          ? connectionFor(node, target, suggestion.property)
+          : connectionFor(target, node, suggestion.property);
+        if (connection) {
+          next = { ...next, connections: [...next.connections, connection] };
+          connected = true;
+        }
+      }
+      setPendingLink(null);
+    }
+    commit(next);
+    setSelectedIds([node.id]);
+    setInspectId(null);
+    setLibraryAnchor(null);
+    toast(connected ? `${def.label} добавлен и подключён` : `${def.label} добавлен в граф`);
+  };
+
+  const setConnectionProperty = (id: string, property: string) => {
+    const connection = graph.connections.find((item) => item.id === id);
+    if (!connection) return;
+    const from = graph.nodes.find((node) => node.id === connection.from);
+    const to = graph.nodes.find((node) => node.id === connection.to);
+    if (!from || !to) return;
+    let next = property;
+    if (property === connection.property) {
+      const options = compatibleProps(from.type, to.type);
+      const occupied = new Set(graph.connections.filter((item) => item.to === to.id && item.id !== id).map((item) => item.property));
+      const available = options.filter((item) => !occupied.has(item.name));
+      if (available.length > 1) {
+        const index = available.findIndex((item) => item.name === connection.property);
+        next = available[(index + 1) % available.length].name;
+      }
+    }
+    commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property: next } : item)) });
+    if (next !== connection.property) toast(`Связь управляет: ${next}`);
+  };
+
+  const disconnect = (id: string) => {
+    commit({ ...graph, connections: graph.connections.filter((connection) => connection.id !== id) });
+  };
+
+  const updateNodeProps = (nodeId: string, patch: Record<string, PropValue>) => {
+    commit({
+      ...graph,
+      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, props: { ...node.props, ...patch } } : node)),
+    });
+  };
+
+  const updateNodeProp = (nodeId: string, name: string, value: PropValue) => {
+    commit({
+      ...graph,
+      nodes: graph.nodes.map((node) => {
+        if (node.id !== nodeId) return node;
+        const props = { ...node.props, [name]: value };
+        if (name === "zindex" && props._layerOrder !== undefined) props._layerOrder = value;
+        if (node.type === "Video") {
+          if (name === "autoplay" && value === true) props.muted = true;
+          if (name === "muted" && value === false && node.props.autoplay === true) props.autoplay = false;
+        }
+        return { ...node, props };
+      }),
+    });
+  };
+
+  const toggleBypass = (nodeId: string) => {
+    commit({
+      ...graph,
+      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, bypassed: !node.bypassed } : node)),
+    });
+  };
+
+  /** Double-click on a node toggles between the compact circle and the labelled card. */
+  const toggleExpand = (nodeId: string) => {
+    commit({
+      ...graph,
+      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, expanded: !node.expanded } : node)),
+    });
+  };
+
+  const deleteNodes = (ids: string[]) => {
+    if (!ids.length) return;
+    commit({
+      nodes: graph.nodes.filter((node) => !ids.includes(node.id)),
+      connections: graph.connections.filter((connection) => !ids.includes(connection.from) && !ids.includes(connection.to)),
+    });
+    setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
+    if (inspectId && ids.includes(inspectId)) setInspectId(null);
+    if (pendingLink && ids.includes(pendingLink.from)) setPending(null);
+    if (activeLayerId && ids.includes(activeLayerId)) setActiveLayerId(null);
+    toast(ids.length === 1 ? "Узел удалён" : `Удалено узлов: ${ids.length}`);
+  };
+
+  const duplicateNode = (nodeId: string) => {
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    const copy = makeNode(node.type, node.x + 34, node.y + 34);
+    copy.shape = node.shape;
+    copy.icon = node.icon;
+    copy.fill = node.fill;
+    copy.size = node.size;
+    copy.props = { ...node.props };
+    commit({ ...graph, nodes: [...graph.nodes, copy] });
+    setSelectedIds([copy.id]);
+    setInspectId(copy.id);
+    toast("Узел дублирован");
+  };
+
+  const copySelection = () => {
+    const nodes = graph.nodes.filter((node) => selectedIds.includes(node.id));
+    if (!nodes.length) return;
+    const ids = new Set(nodes.map((node) => node.id));
+    clipboard.current = {
+      nodes: nodes.map((node) => ({ ...node, props: { ...node.props } })),
+      connections: graph.connections.filter((connection) => ids.has(connection.from) && ids.has(connection.to)),
+    };
+    toast(`Скопировано узлов: ${nodes.length}`);
+  };
+
+  const pasteSelection = () => {
+    if (!clipboard.current.nodes.length) {
+      toast("Буфер обмена пуст");
+      return;
+    }
+    const idMap = new Map<string, string>();
+    const nodes = clipboard.current.nodes.map((node) => {
+      const copy = makeNode(node.type, node.x + 38, node.y + 38);
+      copy.shape = node.shape;
+      copy.icon = node.icon;
+      copy.fill = node.fill;
+      copy.size = node.size;
+      copy.props = { ...node.props };
+      idMap.set(node.id, copy.id);
+      return copy;
+    });
+    const connections = clipboard.current.connections.map((connection) => ({
+      ...connection,
+      id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      from: idMap.get(connection.from) ?? connection.from,
+      to: idMap.get(connection.to) ?? connection.to,
+    }));
+    commit({ nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
+    setSelectedIds(nodes.map((node) => node.id));
+    toast("Вставлено из буфера");
+  };
+
+  const newProject = () => {
+    const wave = makeNode("Wave", 120, 330);
+    wave.props.frequency = 0.4;
+    wave.props.amplitude = 120;
+    const circle = makeNode("Circle", 300, 250);
+    circle.fill = "green";
+    circle.icon = "dot";
+    circle.props.radius = 70;
+    const color = makeNode("Color", 120, 520);
+    color.fill = "orange";
+    color.icon = "dot";
+    const starter: Graph = {
+      nodes: [wave, circle, color],
+      connections: [
+        { id: "c-new-1", from: wave.id, to: circle.id, property: "x", accent: "data" },
+        { id: "c-new-2", from: color.id, to: circle.id, property: "color", accent: "data" },
+      ],
+    };
+    historyDispatch({ type: "load", graph: starter });
+    setTitle("Untitled project");
+    setRenderSettings(DEFAULT_RENDER);
+    setSelectedIds([]);
+    setInspectId(null);
+    setPending(null);
+    setModal(null);
+    setLibraryOpen(false);
+    toast("New project создан");
+  };
+
+  const randomize = () => {
+    commit(randomGraph());
+    setSelectedIds([]);
+    setInspectId(null);
+    setPending(null);
+    setRenderSettings({ speed: 0.5 + Math.random() * 1.6, transparency: false });
+    toast("Граф изменён — Ctrl+Z отменит");
+  };
+
+  const applyTemplate = (template: Template) => {
+    setTitle(template.name);
+    setRenderSettings(normalizeSettings(template.settings));
+    const hasColor = graph.nodes.some((node) => node.type === "Color");
+    if (hasColor) {
+      commit({
+        ...graph,
+        nodes: graph.nodes.map((node) => (node.type === "Color" ? { ...node, props: { ...node.props, hue: Math.round(Math.random() * 360) } } : node)),
+      });
+    }
+    setModal(null);
+    toast(`Template loaded · ${template.name}`);
+  };
+
+  const onSelect = (ids: string[]) => {
+    const chain = layerChains.find((item) => item.id === activeLayerId);
+    if (!chain || ids.length !== chain.nodes.length || !ids.every((id) => chain.nodes.includes(id))) setActiveLayerId(null);
+    setSelectedIds(ids);
+    if (!ids.length) setInspectId(null);
+  };
+
+  const openProperties = (id: string) => {
+    setInfoNodeId(null);
+    setInspectId(id);
+    setSelectedIds((current) => (current.includes(id) ? current : [id]));
+  };
+
+  const openInfo = (id: string) => {
+    setInspectId(null);
+    setInfoNodeId(id);
+    setSelectedIds((current) => (current.includes(id) ? current : [id]));
+  };
+
+  const openSelectedParams = () => {
+    const id = selectedIds[selectedIds.length - 1] ?? inspectId ?? infoNodeId ?? null;
+    if (!id) {
+      toast("Сначала выделите узел на поле");
+      return;
+    }
+    openProperties(id);
+  };
+
+  const startOutputRecording = () => {
+    setRecordSignal((value) => value + 1);
+    setModal(null);
+  };
+
+  const layerChains = useMemo(() => buildLayerChains(graph), [graph]);
+  const activeLayer = layerChains.find((chain) => chain.id === activeLayerId) ?? null;
+
+  const selectLayer = (id: string) => {
+    const chain = layerChains.find((item) => item.id === id);
+    if (!chain) return;
+    setActiveLayerId(id);
+    setSelectedIds(chain.nodes);
+    setInspectId(null);
+    setInfoNodeId(null);
+  };
+
+  const showLayerFeedback = (id: string, order = layerChains.map((chain) => chain.id), patch: Record<string, PropValue> = {}) => {
+    const chain = layerChains.find((item) => item.id === id);
+    if (!chain) return;
+    const visible = typeof patch._layerVisible === "boolean" ? patch._layerVisible : chain.visible;
+    setLayerFeedback({ label: chain.label, detail: `${order.indexOf(id) + 1}/${order.length} · ${patch._layerBlend ?? chain.blend} · ${patch._layerOpacity ?? chain.opacity}%${visible ? "" : " · скрыт"}` });
+  };
+
+  const updateLayer = (id: string, patch: Record<string, PropValue>) => {
+    selectLayer(id);
+    updateNodeProps(id, patch);
+    showLayerFeedback(id, undefined, patch);
+  };
+
+  const previewLayerOrder = (ids: string[] | null, activeId: string) => {
+    setLayerPreviewOrder(ids);
+    if (ids) showLayerFeedback(activeId, ids);
+  };
+
+  const reorderLayers = (ids: string[], activeId: string) => {
+    commit(reorderLayerGraph(graph, ids));
+    setLayerPreviewOrder(null);
+    selectLayer(activeId);
+    showLayerFeedback(activeId, ids);
+  };
+
+  const deleteLayer = (id: string) => {
+    if (activeLayerId === id) setActiveLayerId(null);
+    deleteNodes([id]);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
+      if (event.key === "Escape") {
+        if (presenting) {
+          setPresenting(false);
+          return;
+        }
+        if (layersOpen) {
+          setLayersOpen(false);
+          return;
+        }
+        if (modal || inspectId || infoNodeId) {
+          setModal(null);
+          setInspectId(null);
+          setInfoNodeId(null);
+          return;
+        }
+        if (pendingLink) {
+          setPending(null);
+          return;
+        }
+        if (libraryOpen) setLibraryOpen(false);
+        return;
+      }
+      const modifier = event.metaKey || event.ctrlKey;
+      if (modifier && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveProject();
+        return;
+      }
+      if (modal || presenting) return;
+      if (modifier && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        historyDispatch({ type: event.shiftKey ? "redo" : "undo" });
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        historyDispatch({ type: "redo" });
+        return;
+      }
+      if (typing) return;
+      if (event.key === "Tab" && !modifier) {
+        event.preventDefault();
+        setLibraryOpen(true);
+        setLibraryFocus((value) => value + 1);
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "e") {
+        event.preventDefault();
+        randomize();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        setModal("dashboard");
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        copySelection();
+        if (selectedIds.length) deleteNodes(selectedIds);
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        copySelection();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        pasteSelection();
+        return;
+      }
+      if (event.key === "Backspace" || event.key === "Delete") {
+        if (selectedIds.length) {
+          event.preventDefault();
+          deleteNodes(selectedIds);
+        }
+        return;
+      }
+      if (event.key === "g" || event.key === "G") {
+        setSnap((value) => {
+          toast(value ? "Snap to grid выключена" : "Snap to grid включена");
+          return !value;
+        });
+        return;
+      }
+      if (event.key === "h" || event.key === "H") {
+        fitView();
+        return;
+      }
+      if (event.key === "+" || event.key === "=") {
+        zoomBy(1.15);
+        return;
+      }
+      if (event.key === "-") {
+        zoomBy(1 / 1.15);
+        return;
+      }
+      if ((event.key === "i" || event.key === "I") && selectedIds[0]) {
+        setInspectId(selectedIds[0]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const inspected = inspectId ? graph.nodes.find((node) => node.id === inspectId) ?? null : null;
+  const connectedInputs = useMemo(() => {
+    if (!inspected) return [];
+    return graph.connections
+      .filter((connection) => connection.to === inspected.id)
+      .map((connection) => {
+        const from = graph.nodes.find((node) => node.id === connection.from);
+        return {
+          property: connection.property,
+          connectionId: connection.id,
+          fromLabel: from ? NODE_MAP[from.type]?.label ?? from.type : "node",
+        };
+      });
+  }, [graph.connections, graph.nodes, inspected]);
+
+  const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
+  const renderVisible = hasRenderableOutput(graph);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
+      <GraphEditor
+        graph={graph}
+        view={view}
+        onViewChange={setView}
+        selectedIds={selectedIds}
+        onSelect={onSelect}
+        onMoveNodes={(ids, dx, dy) => {
+          commit({
+            ...graph,
+            nodes: graph.nodes.map((node) => (ids.includes(node.id) ? { ...node, x: Math.round(node.x + dx), y: Math.round(node.y + dy) } : node)),
+          });
+        }}
+        onAddConnection={addConnection}
+        onSetConnectionProperty={setConnectionProperty}
+        onDisconnect={disconnect}
+        onOpenProperties={openProperties}
+        onOpenInfo={openInfo}
+        onToggleBypass={toggleBypass}
+        onToggleExpand={toggleExpand}
+        onDuplicate={duplicateNode}
+        onDeleteNode={(id) => deleteNodes([id])}
+        onOpenLibraryAt={(world) => {
+          setPendingLink(null);
+          setLibraryAnchor(world);
+          setLibraryOpen(true);
+          setLibraryFocus((value) => value + 1);
+        }}
+        onRequestLibrary={(fromId, point) => setPending({ from: fromId, point, direction: "modify" })}
+        pendingLink={pendingLink}
+        onPendingLinkChange={setPending}
+        snap={snap}
+        editorBackground={uiPrefs.background}
+        editorBgImage={uiPrefs.bgImage}
+        selectionLabel={activeLayer ? `${activeLayer.label} · ${activeLayer.blend} · ${activeLayer.opacity}%` : null}
+        onToast={toast}
+      />
+
+      <RenderView
+        graph={renderGraph}
+        visible={renderVisible}
+        settings={renderSettings}
+        onSettingsChange={setRenderSettings}
+        playing={playing}
+        onTogglePlay={() => setPlaying((value) => !value)}
+        title={title}
+        renderRef={renderRef}
+        onSnapshot={saveStill}
+        onToast={toast}
+        presenting={presenting}
+        onTogglePresenting={setPresenting}
+        layerFeedback={layerFeedback}
+        recordSignal={recordSignal}
+      />
+
+      {!renderVisible && !presenting && (
+        <div className="pointer-events-none absolute left-1/2 top-[46%] z-10 -translate-x-1/2 text-center">
+          <p className="font-mono text-[11px] tracking-[0.16em] text-white/35">ПРЕВЬЮ СКРЫТО</p>
+          <p className="mt-1 text-[12px] text-white/50">Добавьте узел-источник (Tab) — превью показывает только то, что рисует граф.</p>
+        </div>
+      )}
+
+      <TopBar
+        title={title}
+        onTitleChange={setTitle}
+        playing={playing}
+        onTogglePlay={() => setPlaying((value) => !value)}
+        layerCount={layerChains.length}
+        onLayers={() => setLayersOpen((value) => !value)}
+        layersOpen={layersOpen}
+        onNodeParams={openSelectedParams}
+        paramsOpen={Boolean(inspectId)}
+        activePanel={modal}
+        layersPanel={
+          <LayersPanel
+            chains={layerChains}
+            activeId={activeLayerId}
+            onSelect={selectLayer}
+            onPreviewOrder={previewLayerOrder}
+            onReorder={reorderLayers}
+            onUpdate={updateLayer}
+            onDelete={deleteLayer}
+            onAdd={() => {
+              setLayersOpen(false);
+              setLibraryOpen(true);
+              setLibraryFocus((value) => value + 1);
+            }}
+            onClose={() => setLayersOpen(false)}
+          />
+        }
+        onShare={() => setModal("share")}
+        targetFps={targetFps}
+        onTargetFps={setTargetFps}
+        onLearn={() => setModal("learn")}
+        onExport={() => setModal("export")}
+        onAuth={(mode) => {
+          setAuthMode(mode);
+          setModal("auth");
+        }}
+        user={user}
+        onLogout={() => {
+          setUser(null);
+          toast("Вы вышли из аккаунта");
+        }}
+        onDashboard={() => setModal("dashboard")}
+        onSave={() => saveProject()}
+        onSaveAs={() => saveProject(true)}
+        onNew={newProject}
+        onImport={importProject}
+        onExportProject={downloadProject}
+        onRandomize={randomize}
+        onUndo={() => historyDispatch({ type: "undo" })}
+        onRedo={() => historyDispatch({ type: "redo" })}
+        canUndo={history.past.length > 0}
+        canRedo={history.future.length > 0}
+        snap={snap}
+        onToggleSnap={() => {
+          setSnap((value) => !value);
+          toast(snap ? "Snap to grid выключена" : "Snap to grid включена");
+        }}
+        onHomeView={fitView}
+        onSettings={() => setModal("settings")}
+        onShortcuts={() => setModal("shortcuts")}
+        onAudio={() => setModal("audio")}
+        onMidi={() => setModal("midi")}
+        autosave={autosave}
+        onToggleAutosave={() => {
+          setAutosave((value) => !value);
+          toast(autosave ? "Autosave выключено" : "Autosave включено");
+        }}
+        onToast={toast}
+      />
+
+      {libraryOpen && !pendingLink && (
+        <NodeLibrary
+          open={libraryOpen}
+          onClose={() => {
+            setLibraryOpen(false);
+            setPending(null);
+          }}
+          onAdd={(type) => addNode(type)}
+          focusSignal={libraryFocus}
+        />
+      )}
+
+      {pendingLink && (() => {
+        const fromNode = graph.nodes.find((node) => node.id === pendingLink.from);
+        if (!fromNode) return null;
+        const anchor = {
+          x: pendingLink.point.x * view.scale + view.x + 24,
+          y: pendingLink.point.y * view.scale + view.y + 24,
+        };
+        return <AvailableNodes fromNode={fromNode} graph={graph} direction={pendingLink.direction ?? "output"} anchor={anchor} onClose={() => setPending(null)} onAdd={(type) => addNode(type)} />;
+      })()}
+      {!libraryOpen && (
+        <button
+          type="button"
+          onClick={() => {
+            setLibraryOpen(true);
+            setLibraryFocus((value) => value + 1);
+          }}
+          className="fixed bottom-3 right-3 z-[60] flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-[#141716]/95 px-3 text-[13px] text-white/70 shadow-xl backdrop-blur transition hover:border-[var(--accent)]/35 hover:text-white"
+        >
+          <Icon name="plus" size={12} />
+          Узлы
+          <span className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-white/35">Tab</span>
+        </button>
+      )}
+
+
+      <button
+        type="button"
+        onClick={() => setModal("feedback")}
+        className="fixed bottom-1 left-4 z-30 font-mono text-[10px] tracking-[0.06em] text-white/25 transition hover:text-white/70"
+      >
+        Есть отзыв?_
+      </button>
+
+      {inspected && (
+        <PropertiesPanel
+          node={inspected}
+          position={inspectedPosition}
+          connectedInputs={connectedInputs}
+          onClose={() => setInspectId(null)}
+          onUpdate={updateNodeProp}
+          onUpdateMany={updateNodeProps}
+          onToggleBypass={toggleBypass}
+          onDuplicate={duplicateNode}
+          onDelete={(id) => deleteNodes([id])}
+          onDisconnect={disconnect}
+          onToast={toast}
+        />
+      )}
+
+      {infoNodeId && (() => {
+        const infoNode = graph.nodes.find((node) => node.id === infoNodeId);
+        if (!infoNode) return null;
+        return <NodeInfoPanel node={infoNode} onClose={() => setInfoNodeId(null)} onOpenDocs={() => { setInfoNodeId(null); setModal("learn"); }} />;
+      })()}
+
+      <DocsModal open={modal === "learn"} onClose={() => setModal(null)} />
+      <ShortcutsModal open={modal === "shortcuts"} onClose={() => setModal(null)} />
+      <SettingsModal
+        open={modal === "settings"}
+        onClose={() => setModal(null)}
+        snap={snap}
+        onToggleSnap={() => setSnap((value) => !value)}
+        autosave={autosave}
+        onToggleAutosave={() => setAutosave((value) => !value)}
+        targetFps={targetFps}
+        onTargetFps={(fps) => {
+          setTargetFps(fps);
+          toast(`Target framerate: ${fps}`);
+        }}
+        transparency={renderSettings.transparency}
+        onToggleTransparency={() => {
+          setRenderSettings((value) => ({ ...value, transparency: !value.transparency }));
+          toast(renderSettings.transparency ? "Прозрачный фон выключен" : "Прозрачный фон включён");
+        }}
+        prefs={uiPrefs}
+        onPrefs={setUiPrefs}
+        user={user}
+        onLogout={() => setUser(null)}
+        onToast={toast}
+      />
+      <ExportModal
+        open={modal === "export"}
+        onClose={() => setModal(null)}
+        onSnapshot={saveStill}
+        onExportProject={downloadProject}
+        onStartRecording={startOutputRecording}
+        onToast={toast}
+        title={title}
+      />
+      <ShareModal open={modal === "share"} onClose={() => setModal(null)} onPresent={() => setPresenting(true)} onToast={toast} />
+      <AuthModal
+        open={modal === "auth"}
+        mode={authMode}
+        onModeChange={setAuthMode}
+        onClose={() => setModal(null)}
+        onSubmit={(nextUser) => {
+          setUser(nextUser);
+          setModal(null);
+          toast(`Добро пожаловать, ${nextUser.name.split(" ")[0]} — вы вошли локально`);
+        }}
+      />
+      <DashboardModal
+        open={modal === "dashboard"}
+        onClose={() => setModal(null)}
+        onOpenTemplate={applyTemplate}
+        onNewProject={newProject}
+        projectName={title}
+        savedAt={savedAt}
+        user={user}
+      />
+      <FeedbackModal open={modal === "feedback"} onClose={() => setModal(null)} onToast={toast} />
+      <AudioModal open={modal === "audio"} onClose={() => setModal(null)} onToast={toast} />
+      <MidiModal open={modal === "midi"} onClose={() => setModal(null)} onToast={toast} />
+
+      {toastState && (
+        <div
+          key={toastState.id}
+          className="toast-in fixed bottom-20 left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[#151918]/95 py-2 pl-2.5 pr-3.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,.9)] backdrop-blur sm:bottom-6"
+          role="status"
+        >
+          <span className="grid h-5 w-5 place-items-center rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/[0.12]">
+            <Icon name="check" size={10} className="text-[var(--accent)]" />
+          </span>
+          <span className="whitespace-nowrap text-[12px] text-white/80">{toastState.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}

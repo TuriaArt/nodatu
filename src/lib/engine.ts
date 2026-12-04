@@ -1,0 +1,1409 @@
+import { NODE_MAP } from "./nodes";
+import type { Connection, Graph, GraphNode } from "./types";
+import { audioStore, midiStore } from "./stores";
+
+const DEG = Math.PI / 180;
+const TAU = Math.PI * 2;
+
+export const BLEND_OPS: Record<string, GlobalCompositeOperation> = {
+  normal: "source-over",
+  multiply: "multiply",
+  colorburn: "color-burn",
+  screen: "screen",
+  add: "lighter",
+  overlay: "overlay",
+  dissolve: "source-over",
+  difference: "difference",
+};
+
+export interface FrameContext {
+  time: number;
+  width: number;
+  height: number;
+  pointer: { x: number; y: number };
+  playing: boolean;
+}
+
+export interface ColorValue {
+  h: number;
+  s: number;
+  l: number;
+}
+
+export interface PointValue {
+  x: number;
+  y: number;
+  rot: number;
+}
+
+interface FigureBase {
+  id: string;
+  zindex: number;
+  opacity: number;
+  blend: GlobalCompositeOperation;
+}
+
+export interface ShapeFigure extends FigureBase {
+  kind: "shape";
+  shape: "circle" | "square" | "triangle" | "polygon";
+  x: number;
+  y: number;
+  rot: number;
+  size: number;
+  color: string;
+  strokeWidth: number;
+  outline: boolean;
+  corner: number;
+  sides: number;
+  origin: PointValue;
+}
+export interface LineFigure extends FigureBase {
+  kind: "line";
+  x: number;
+  y: number;
+  rot: number;
+  length: number;
+  color: string;
+  strokeWidth: number;
+}
+export interface GridFigure extends FigureBase {
+  kind: "grid";
+  x: number;
+  y: number;
+  rot: number;
+  columns: number;
+  rows: number;
+  spacing: number;
+  color: string;
+}
+export interface TextFigure extends FigureBase {
+  kind: "text";
+  x: number;
+  y: number;
+  text: string;
+  size: number;
+  color: string;
+}
+export interface SignalFigure extends FigureBase {
+  kind: "signal";
+  x: number;
+  y: number;
+  frequency: number;
+  amplitude: number;
+  color: string;
+}
+export interface NoiseFigure extends FigureBase {
+  kind: "noise";
+  x: number;
+  y: number;
+  scale: number;
+  detail: number;
+  speed: number;
+  color: string;
+}
+export interface WireFigure extends FigureBase {
+  kind: "wire";
+  shape: "cube" | "pyramid" | "sphere" | "plane";
+  x: number;
+  y: number;
+  size: number;
+  detail: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  fov: number;
+  color: string;
+  strokeWidth: number;
+  cull: boolean;
+}
+export interface BouncingFigure extends FigureBase {
+  kind: "bouncing";
+  x: number;
+  y: number;
+  radius: number;
+  speed: number;
+  bounce: number;
+  color: string;
+}
+export interface MediaFigure extends FigureBase {
+  kind: "media";
+  mediaType: "image" | "video";
+  x: number;
+  y: number;
+  rot: number;
+  width: number;
+  src: string;
+}
+export interface PlaceholderFigure extends FigureBase {
+  kind: "placeholder";
+  x: number;
+  y: number;
+  width: number;
+  label: string;
+}
+export interface InstancesFigure extends FigureBase {
+  kind: "instances";
+  child: Figure;
+  points: PointValue[];
+  scale: number;
+  variance: number;
+  seed: number;
+}
+export interface EffectFigure extends FigureBase {
+  kind: "effect";
+  effect: string;
+  child: Figure | null;
+  params: Record<string, number>;
+  text: Record<string, string>;
+  time: number;
+}
+
+export type Figure =
+  | ShapeFigure
+  | LineFigure
+  | GridFigure
+  | TextFigure
+  | SignalFigure
+  | NoiseFigure
+  | WireFigure
+  | BouncingFigure
+  | MediaFigure
+  | PlaceholderFigure
+  | InstancesFigure
+  | EffectFigure;
+
+export type StreamValue =
+  | { type: "number"; value: number }
+  | { type: "color"; value: ColorValue }
+  | { type: "point"; value: PointValue }
+  | { type: "text"; value: string }
+  | { type: "figure"; value: Figure | null };
+
+/* ------------------------------------------------------------------ helpers */
+
+const num = (v: unknown, fallback = 0): number => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? parseFloat(v) : NaN;
+  return Number.isFinite(n) ? n : fallback;
+};
+const str = (v: unknown, fallback = ""): string =>
+  typeof v === "string" ? v : typeof v === "number" ? String(v) : fallback;
+const bool = (v: unknown, fallback = false): boolean => (typeof v === "boolean" ? v : fallback);
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const hash = (i: number, seed = 1): number => {
+  const x = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+const pointOf = (v: unknown): PointValue => {
+  if (v && typeof v === "object") {
+    const o = v as Partial<PointValue>;
+    return { x: num(o.x), y: num(o.y), rot: num(o.rot) };
+  }
+  if (typeof v === "string") {
+    const [a = "0", b = "0"] = v.split(",");
+    return { x: parseFloat(a) || 0, y: parseFloat(b) || 0, rot: 0 };
+  }
+  return { x: 0, y: 0, rot: 0 };
+};
+const isColorValue = (v: unknown): v is ColorValue =>
+  Boolean(v) && typeof v === "object" && "h" in (v as object) && "s" in (v as object);
+
+export function hexToRgb(hex: string): [number, number, number] | null {
+  const m = hex.trim().replace("#", "");
+  const full = m.length === 3 ? m.split("").map((c) => c + c).join("") : m;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const S = clamp(s, 0, 100) / 100;
+  const L = clamp(l, 0, 100) / 100;
+  const C = (1 - Math.abs(2 * L - 1)) * S;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const X = C * (1 - Math.abs((hp % 2) - 1));
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hp < 1) {
+    r = C;
+    g = X;
+  } else if (hp < 2) {
+    r = X;
+    g = C;
+  } else if (hp < 3) {
+    g = C;
+    b = X;
+  } else if (hp < 4) {
+    g = X;
+    b = C;
+  } else if (hp < 5) {
+    r = X;
+    b = C;
+  } else {
+    r = C;
+    b = X;
+  }
+  const m = L - C / 2;
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+export function colorToRgb(v: unknown): [number, number, number] {
+  if (isColorValue(v)) return hslToRgb(v.h, v.s, v.l);
+  if (typeof v === "string") return hexToRgb(v) ?? [163, 240, 176];
+  return [163, 240, 176];
+}
+
+export function colorCss(v: unknown, alpha = 1): string {
+  const [r, g, b] = colorToRgb(v);
+  return alpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+const blendOf = (name: unknown): GlobalCompositeOperation => BLEND_OPS[str(name, "normal")] ?? "source-over";
+
+/* ------------------------------------------------------- output chain rules */
+
+export function isOutputChainEnd(graph: Graph, node: GraphNode): boolean {
+  const def = NODE_MAP[node.type];
+  if (!def || def.outputs !== "figure") return false;
+  return !graph.connections.some((c) => c.from === node.id && c.property === "input");
+}
+
+export interface OutputChain {
+  id: string;
+  type: string;
+  label: string;
+  family: string;
+  bypassed: boolean;
+  zindex: number;
+}
+
+export function getOutputChains(graph: Graph): OutputChain[] {
+  return graph.nodes
+    .filter((node) => isOutputChainEnd(graph, node))
+    .map((node) => {
+      const def = NODE_MAP[node.type];
+      return {
+        id: node.id,
+        type: node.type,
+        label: def?.label ?? node.type,
+        family: def?.family ?? "tools",
+        bypassed: Boolean(node.bypassed),
+        zindex: num(node.props.zindex, 0),
+      };
+    })
+    .sort((a, b) => a.zindex - b.zindex);
+}
+
+export function hasRenderableOutput(graph: Graph): boolean {
+  return graph.nodes.some((node) => {
+    const def = NODE_MAP[node.type];
+    if (!def || def.outputs !== "figure") return false;
+    return !(node.bypassed && def.family === "sources");
+  });
+}
+
+/* ------------------------------------------------------------- wire frames */
+
+interface WireGeo {
+  verts: number[][];
+  edges: number[][];
+}
+const wireCache = new Map<string, WireGeo>();
+
+export function wireGeometry(shape: WireFigure["shape"], detail: number): WireGeo {
+  const d = clamp(Math.round(detail), 2, 24);
+  const key = `${shape}:${d}`;
+  const cached = wireCache.get(key);
+  if (cached) return cached;
+  const verts: number[][] = [];
+  const edges: number[][] = [];
+  const add = (x: number, y: number, z: number) => {
+    verts.push([x, y, z]);
+    return verts.length - 1;
+  };
+  if (shape === "cube") {
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) add(x, y, z);
+    for (let i = 0; i < 8; i += 1) {
+      for (let j = i + 1; j < 8; j += 1) {
+        const diff = verts[i].filter((v, k) => v !== verts[j][k]).length;
+        if (diff === 1) edges.push([i, j]);
+      }
+    }
+  } else if (shape === "pyramid") {
+    const base = [add(-1, -0.7, -1), add(1, -0.7, -1), add(1, -0.7, 1), add(-1, -0.7, 1)];
+    const apex = add(0, 1.3, 0);
+    for (let i = 0; i < 4; i += 1) {
+      edges.push([base[i], base[(i + 1) % 4]]);
+      edges.push([base[i], apex]);
+    }
+  } else if (shape === "sphere") {
+    const rings = d + 1;
+    const segs = (d + 1) * 2;
+    const south = add(0, -1, 0);
+    const index: number[][] = [];
+    for (let i = 1; i < rings; i += 1) {
+      const phi = -Math.PI / 2 + (Math.PI * i) / rings;
+      const row: number[] = [];
+      for (let j = 0; j < segs; j += 1) {
+        const theta = (TAU * j) / segs;
+        row.push(add(Math.cos(phi) * Math.cos(theta), Math.sin(phi), Math.cos(phi) * Math.sin(theta)));
+      }
+      index.push(row);
+    }
+    const north = add(0, 1, 0);
+    for (let i = 0; i < index.length; i += 1) {
+      for (let j = 0; j < segs; j += 1) {
+        edges.push([index[i][j], index[i][(j + 1) % segs]]);
+        if (i < index.length - 1) edges.push([index[i][j], index[i + 1][j]]);
+      }
+    }
+    for (let j = 0; j < segs; j += 1) {
+      edges.push([south, index[0][j]]);
+      edges.push([north, index[index.length - 1][j]]);
+    }
+  } else {
+    const n = d + 2;
+    const index: number[][] = [];
+    for (let i = 0; i < n; i += 1) {
+      const row: number[] = [];
+      for (let j = 0; j < n; j += 1) row.push(add(-1 + (2 * i) / (n - 1), -0.5, -1 + (2 * j) / (n - 1)));
+      index.push(row);
+    }
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n; j += 1) {
+        if (i < n - 1) edges.push([index[i][j], index[i + 1][j]]);
+        if (j < n - 1) edges.push([index[i][j], index[i][j + 1]]);
+      }
+    }
+  }
+  const geo = { verts, edges };
+  wireCache.set(key, geo);
+  return geo;
+}
+
+export function projectWire(f: WireFigure): { x: number; y: number; z: number }[] {
+  const geo = wireGeometry(f.shape, f.detail);
+  const rx = f.rotX * DEG;
+  const ry = f.rotY * DEG;
+  const rz = f.rotZ * DEG;
+  const F = Math.max(0.8, 3 / Math.tan((clamp(f.fov, 10, 170) / 2) * DEG));
+  return geo.verts.map(([x, y, z]) => {
+    const y1 = y * Math.cos(rx) - z * Math.sin(rx);
+    const z1 = y * Math.sin(rx) + z * Math.cos(rx);
+    const x2 = x * Math.cos(ry) + z1 * Math.sin(ry);
+    const z2 = -x * Math.sin(ry) + z1 * Math.cos(ry);
+    const x3 = x2 * Math.cos(rz) - y1 * Math.sin(rz);
+    const y3 = x2 * Math.sin(rz) + y1 * Math.cos(rz);
+    const k = F / (F - z2);
+    return { x: x3 * k * f.size, y: y3 * k * f.size, z: z2 };
+  });
+}
+
+function gridPoints(f: GridFigure): PointValue[] {
+  const pts: PointValue[] = [];
+  const r = f.rot * DEG;
+  for (let i = 0; i < f.columns; i += 1) {
+    for (let j = 0; j < f.rows; j += 1) {
+      const gx = (i - (f.columns - 1) / 2) * f.spacing;
+      const gy = (j - (f.rows - 1) / 2) * f.spacing;
+      pts.push({ x: f.x + gx * Math.cos(r) - gy * Math.sin(r), y: f.y + gx * Math.sin(r) + gy * Math.cos(r), rot: f.rot });
+    }
+  }
+  return pts;
+}
+
+function pointsOf(fig: Figure | null): PointValue[] | null {
+  if (!fig) return null;
+  if (fig.kind === "wire") return projectWire(fig).map((p) => ({ x: fig.x + p.x, y: fig.y + p.y, rot: 0 }));
+  if (fig.kind === "grid") return gridPoints(fig);
+  if (fig.kind === "instances") return fig.points;
+  return null;
+}
+
+function phyllotaxis(count: number): PointValue[] {
+  const pts: PointValue[] = [];
+  const n = clamp(Math.round(count), 1, 4000);
+  for (let i = 0; i < n; i += 1) {
+    const r = 9 * Math.sqrt(i + 1);
+    const a = i * 2.39996;
+    pts.push({ x: r * Math.cos(a), y: r * Math.sin(a), rot: 0 });
+  }
+  return pts;
+}
+
+/* ---------------------------------------------------------- evaluator */
+
+export class GraphEvaluator {
+  private memo = new Map<string, StreamValue>();
+  private visiting = new Set<string>();
+  private frame: FrameContext = { time: 0, width: 1, height: 1, pointer: { x: 0, y: 0 }, playing: true };
+  private byId = new Map<string, GraphNode>();
+  private incoming = new Map<string, Connection[]>();
+  private order = new Map<string, number>();
+  private mouse = new Map<string, PointValue>();
+  sampler: ((figure: Figure, x: number, y: number) => number) | null = null;
+
+  evaluate(graph: Graph, frame: FrameContext): Figure[] {
+    this.memo.clear();
+    this.visiting.clear();
+    this.frame = frame;
+    this.byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
+    this.incoming.clear();
+    for (const c of graph.connections) {
+      const list = this.incoming.get(c.to) ?? [];
+      list.push(c);
+      this.incoming.set(c.to, list);
+    }
+    const out: Figure[] = [];
+    for (const node of graph.nodes) {
+      if (!isOutputChainEnd(graph, node)) continue;
+      const value = this.evalNode(node.id);
+      if (value.type === "figure" && value.value) out.push(value.value);
+    }
+    out.sort((a, b) => a.zindex - b.zindex || (this.order.get(a.id) ?? 0) - (this.order.get(b.id) ?? 0));
+    return out;
+  }
+
+  private evalNode(id: string): StreamValue {
+    const cached = this.memo.get(id);
+    if (cached) return cached;
+    if (this.visiting.has(id)) return { type: "number", value: 0 };
+    const node = this.byId.get(id);
+    if (!node) return { type: "number", value: 0 };
+    this.visiting.add(id);
+    const def = NODE_MAP[node.type];
+    let value: StreamValue;
+    if (!def) value = { type: "number", value: 0 };
+    else if (def.outputs === "figure") value = { type: "figure", value: this.buildFigure(node) };
+    else value = this.stream(node);
+    this.visiting.delete(id);
+    this.memo.set(id, value);
+    return value;
+  }
+
+  private connectionTo(nodeId: string, property: string): Connection | undefined {
+    return (this.incoming.get(nodeId) ?? []).find((c) => c.property === property);
+  }
+
+  private props(node: GraphNode): Record<string, unknown> {
+    const def = NODE_MAP[node.type];
+    const out: Record<string, unknown> = {};
+    for (const prop of def?.props ?? []) {
+      const c = prop.type === "figure" ? undefined : this.connectionTo(node.id, prop.name);
+      if (c) {
+        const v = this.evalNode(c.from);
+        if (v.type === prop.type && v.type !== "figure") {
+          out[prop.name] = v.value;
+          continue;
+        }
+      }
+      out[prop.name] = node.props[prop.name] ?? prop.default;
+    }
+    return out;
+  }
+
+  private stream(node: GraphNode): StreamValue {
+    const p = this.props(node);
+    const t = this.frame.time;
+    switch (node.type) {
+      case "Number":
+        return { type: "number", value: num(p.value) };
+      case "Counter": {
+        let v = num(p.offset) + num(p.increment) * num(p.speed) * t;
+        if (bool(p.wrap, true)) v = ((v % 360) + 360) % 360;
+        return { type: "number", value: v };
+      }
+      case "Wave":
+        return {
+          type: "number",
+          value: num(p.offset) + num(p.amplitude) * Math.sin(TAU * num(p.frequency) * t + num(p.phase) * DEG),
+        };
+      case "Color":
+        return {
+          type: "color",
+          value: {
+            h: ((num(p.hue) % 360) + 360) % 360,
+            s: clamp(num(p.saturation, 80), 0, 100),
+            l: clamp(num(p.luminosity, 60), 0, 100),
+          },
+        };
+      case "Point":
+        return { type: "point", value: { x: num(p.x), y: num(p.y), rot: num(p.rot) } };
+      case "Mouse": {
+        const target = { x: this.frame.pointer.x + num(p.x), y: this.frame.pointer.y + num(p.y), rot: 0 };
+        const prev = this.mouse.get(node.id) ?? target;
+        const k = clamp(num(p.smoothing, 20) / 100, 0, 1) * 0.9;
+        const next = { x: prev.x * k + target.x * (1 - k), y: prev.y * k + target.y * (1 - k), rot: 0 };
+        this.mouse.set(node.id, next);
+        return { type: "point", value: next };
+      }
+      case "Move": {
+        const base = num(p.angle) * DEG;
+        const a = base + t * num(p.speed);
+        return { type: "point", value: { x: num(p.x) + Math.cos(a) * 140, y: num(p.y) + Math.sin(a) * 140, rot: num(p.angle) } };
+      }
+      case "Audio":
+        return { type: "number", value: num(p.floor) + audioStore.level * num(p.gain) * 100 };
+      case "MIDI CC": {
+        const live = midiStore.values.get(`${Math.round(num(p.channel, 1))}:${Math.round(num(p.cc, 1))}`);
+        return { type: "number", value: live ?? num(p.value) };
+      }
+      case "Text":
+        return { type: "text", value: str(p.value) };
+      case "Field": {
+        const input = this.connectionTo(node.id, "input");
+        const sample = this.connectionTo(node.id, "sample");
+        let pt: PointValue = { x: 0, y: 0, rot: 0 };
+        if (sample) {
+          const v = this.evalNode(sample.from);
+          if (v.type === "point") pt = v.value;
+        }
+        let luma = 0;
+        if (input && this.sampler) {
+          const v = this.evalNode(input.from);
+          if (v.type === "figure" && v.value) luma = this.sampler(v.value, pt.x, pt.y);
+        }
+        return { type: "number", value: num(p.min) + luma * (num(p.max) - num(p.min)) };
+      }
+      default:
+        return { type: "number", value: 0 };
+    }
+  }
+
+  private childOf(node: GraphNode): Figure | null {
+    const c = this.connectionTo(node.id, "input");
+    if (!c) return null;
+    const v = this.evalNode(c.from);
+    return v.type === "figure" ? v.value : null;
+  }
+
+  private instancePoints(node: GraphNode): PointValue[] | null {
+    const c = this.connectionTo(node.id, "instance");
+    if (!c) return null;
+    const v = this.evalNode(c.from);
+    return v.type === "figure" ? pointsOf(v.value) : null;
+  }
+
+  private buildFigure(node: GraphNode): Figure | null {
+    const def = NODE_MAP[node.type];
+    if (!def) return null;
+    const isSource = def.family === "sources";
+    if (node.bypassed) return isSource ? null : this.childOf(node);
+    const p = this.props(node);
+    const base: FigureBase = {
+      id: node.id,
+      zindex: num(p.zindex),
+      opacity: clamp(num(p.opacity, 100) / 100, 0, 1),
+      blend: "source-over",
+    };
+    const x = num(p.x);
+    const y = num(p.y);
+    const rot = num(p.rot);
+    let fig: Figure | null = null;
+
+    switch (node.type) {
+      case "Circle":
+      case "Polygon":
+        fig = {
+          ...base,
+          kind: "shape",
+          shape: node.type === "Circle" ? "circle" : "polygon",
+          x,
+          y,
+          rot,
+          size: Math.max(0, num(node.type === "Circle" ? p.radius : p.radius, 60)),
+          color: colorCss(p.color),
+          strokeWidth: num(p.strokeWidth, 2),
+          outline: false,
+          corner: 0,
+          sides: Math.max(3, Math.round(num(p.sides, 6))),
+          origin: pointOf(p.origin),
+        };
+        break;
+      case "Square":
+        fig = {
+          ...base,
+          kind: "shape",
+          shape: "square",
+          x,
+          y,
+          rot: rot + num(p.rotZ),
+          size: Math.max(0, num(p.side, 100) / 2),
+          color: colorCss(p.color),
+          strokeWidth: num(p.strokeWidth, 2),
+          outline: false,
+          corner: num(p.corner),
+          sides: 4,
+          origin: pointOf(p.origin),
+        };
+        break;
+      case "Triangle":
+        fig = {
+          ...base,
+          kind: "shape",
+          shape: "triangle",
+          x,
+          y,
+          rot,
+          size: Math.max(0, num(p.side, 120) / Math.sqrt(3)),
+          color: colorCss(p.color),
+          strokeWidth: num(p.strokeWidth, 2),
+          outline: bool(p.outline),
+          corner: 0,
+          sides: 3,
+          origin: pointOf(p.origin),
+        };
+        break;
+      case "Line":
+        fig = { ...base, kind: "line", x, y, rot, length: num(p.length, 240), color: colorCss(p.color), strokeWidth: num(p.strokeWidth, 2) };
+        break;
+      case "Grid":
+        fig = {
+          ...base,
+          kind: "grid",
+          x,
+          y,
+          rot,
+          columns: clamp(Math.round(num(p.columns, 8)), 1, 64),
+          rows: clamp(Math.round(num(p.rows, 8)), 1, 64),
+          spacing: num(p.spacing, 80),
+          color: colorCss(p.color),
+        };
+        break;
+      case "Type":
+        fig = { ...base, kind: "text", x, y, text: str(p.value, "NodaTU"), size: num(p.size, 120), color: colorCss(p.color) };
+        break;
+      case "Signal":
+        fig = {
+          ...base,
+          kind: "signal",
+          x,
+          y,
+          frequency: num(p.frequency, 2),
+          amplitude: num(p.amplitude, 200),
+          color: colorCss(p.color),
+        };
+        break;
+      case "Noise":
+        fig = {
+          ...base,
+          kind: "noise",
+          x,
+          y,
+          scale: num(p.scale, 40),
+          detail: num(p.detail, 4),
+          speed: num(p.speed, 0.4),
+          color: colorCss(p.color),
+        };
+        break;
+      case "Cube":
+      case "Pyramid":
+      case "Sphere":
+      case "Plane":
+        fig = {
+          ...base,
+          kind: "wire",
+          shape: node.type === "Cube" ? "cube" : node.type === "Pyramid" ? "pyramid" : node.type === "Sphere" ? "sphere" : "plane",
+          x,
+          y,
+          size: Math.max(1, num(node.type === "Plane" ? Math.max(num(p.width, 800), num(p.height, 800)) / 2 : p.size, 200)),
+          detail: num(p.detail, node.type === "Plane" ? 8 : 6),
+          rotX: num(p.rotX, 20),
+          rotY: num(p.rotY, 30),
+          rotZ: num(p.rotZ, 0),
+          fov: num(p.fov, 60),
+          color: colorCss(p.color),
+          strokeWidth: num(p.strokeWidth, 2),
+          cull: bool(p.backfaceCulling, true),
+        };
+        break;
+      case "Bouncing":
+        fig = { ...base, kind: "bouncing", x, y, radius: num(p.radius, 60), speed: num(p.speed, 4), bounce: num(p.bounciness, 80), color: colorCss(p.color) };
+        break;
+      case "Image":
+      case "Video":
+        fig = {
+          ...base,
+          kind: "media",
+          mediaType: node.type === "Video" ? "video" : "image",
+          x,
+          y,
+          rot,
+          width: num(p.width, 400),
+          src: str(p.src ?? node.props.src),
+        };
+        break;
+      case "ISF Parser":
+        fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF shader · load a preset in Properties" };
+        break;
+      case "Instancing": {
+        const child = this.childOf(node);
+        if (!child) return null;
+        // Full-canvas effects cannot be repeated per instance; pass them through.
+        if (child.kind === "effect") {
+          fig = child;
+          break;
+        }
+        fig = {
+          ...base,
+          kind: "instances",
+          child,
+          points: this.instancePoints(node) ?? phyllotaxis(num(p.count, 120)),
+          scale: num(p.scale, 20) / 100,
+          variance: num(p.variance, 0),
+          seed: 7,
+        };
+        break;
+      }
+      case "Blend": {
+        const child = this.childOf(node);
+        if (!child) return null;
+        fig = { ...child, blend: blendOf(p.blendMode), opacity: child.opacity * clamp(num(p.opacity, 100) / 100, 0, 1) };
+        break;
+      }
+      default: {
+        if (def.family !== "effects" && def.family !== "tools") return null;
+        const child = this.childOf(node);
+        if (node.type !== "Post" && !child) return null;
+        const params: Record<string, number> = {};
+        const text: Record<string, string> = {};
+        for (const prop of def.props) {
+          if (prop.hidden) continue;
+          const v = p[prop.name];
+          if (typeof v === "number") params[prop.name] = v;
+          else if (typeof v === "string") text[prop.name] = v;
+          else if (typeof v === "boolean") params[prop.name] = v ? 1 : 0;
+        }
+        fig = { ...base, kind: "effect", effect: node.type, child, params, text, time: this.frame.time };
+      }
+    }
+
+    if (fig && isSource) {
+      const pts = this.instancePoints(node);
+      if (pts && pts.length) {
+        fig = { ...base, kind: "instances", child: fig, points: pts, scale: 1, variance: 0, seed: 1 };
+      }
+    }
+    return fig;
+  }
+}
+
+/* ----------------------------------------------------------- renderer */
+
+interface Placement {
+  x: number;
+  y: number;
+  s: number;
+}
+
+export class SceneRenderer {
+  private pool: HTMLCanvasElement[] = [];
+  private poolIndex = 0;
+  private postBuffers = new Map<string, { a: HTMLCanvasElement; b: HTMLCanvasElement; flip: boolean }>();
+  private trails = new Map<string, HTMLCanvasElement>();
+  private images = new Map<string, HTMLImageElement>();
+  private videos = new Map<string, HTMLVideoElement>();
+  private sampler = document.createElement("canvas");
+
+  render(ctx: CanvasRenderingContext2D, graph: Graph, figures: Figure[], frame: FrameContext, transparent: boolean): void {
+    const { width: W, height: H } = frame;
+    this.poolIndex = 0;
+    this.syncMedia(graph, frame);
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    for (const key of [...this.postBuffers.keys()]) if (!ids.has(key)) this.postBuffers.delete(key);
+    for (const key of [...this.trails.keys()]) if (!ids.has(key)) this.trails.delete(key);
+    for (const key of [...this.images.keys()]) if (!ids.has(key)) this.images.delete(key);
+    for (const key of [...this.videos.keys()]) if (!ids.has(key)) {
+      this.videos.get(key)?.pause();
+      this.videos.delete(key);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const dpr = ctx.canvas.width / Math.max(1, W);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!transparent) {
+      ctx.fillStyle = "#050607";
+      ctx.fillRect(0, 0, W, H);
+    }
+    for (const fig of figures) this.draw(ctx, fig, W, H, frame);
+  }
+
+  sampleLuminance(figure: Figure, frame: FrameContext, sx: number, sy: number): number {
+    const size = 64;
+    const c = this.sampler;
+    if (c.width !== size) {
+      c.width = size;
+      c.height = size;
+    }
+    const g = c.getContext("2d");
+    if (!g) return 0;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, size, size);
+    g.save();
+    g.scale(size / frame.width, size / frame.height);
+    this.draw(g, figure, frame.width, frame.height, frame);
+    g.restore();
+    const px = clamp(Math.round((frame.width / 2 + sx) * (size / frame.width)), 0, size - 1);
+    const py = clamp(Math.round((frame.height / 2 - sy) * (size / frame.height)), 0, size - 1);
+    const d = g.getImageData(px, py, 1, 1).data;
+    return ((0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255) * (d[3] / 255);
+  }
+
+  private syncMedia(graph: Graph, frame: FrameContext): void {
+    for (const node of graph.nodes) {
+      if (node.type !== "Image" && node.type !== "Video") continue;
+      const src = typeof node.props.src === "string" ? node.props.src : "";
+      if (!src) continue;
+      if (node.type === "Image") {
+        let img = this.images.get(node.id);
+        if (!img || img.dataset.src !== src) {
+          img = new Image();
+          img.dataset.src = src;
+          img.src = src;
+          this.images.set(node.id, img);
+        }
+        continue;
+      }
+      let video = this.videos.get(node.id);
+      if (!video || video.dataset.src !== src) {
+        video?.pause();
+        video = document.createElement("video");
+        video.dataset.src = src;
+        video.muted = true;
+        video.defaultMuted = true;
+        video.playsInline = true;
+        video.loop = node.props.loop !== false;
+        video.autoplay = false;
+        video.preload = "auto";
+        video.src = src;
+        this.videos.set(node.id, video);
+      }
+      video.muted = true;
+      video.loop = node.props.loop !== false;
+      // Autoplay is only ever attempted muted; the global transport owns play/pause.
+      const autoplay = node.props.autoplay !== false;
+      if (node.bypassed || !autoplay) {
+        if (!video.paused) video.pause();
+      } else if (frame.playing) {
+        if (video.paused) void video.play().catch(() => undefined);
+      } else if (!video.paused) {
+        video.pause();
+      }
+    }
+  }
+
+  private layer(W: number, H: number): { c: HTMLCanvasElement; g: CanvasRenderingContext2D } {
+    const w = Math.max(1, Math.round(W));
+    const h = Math.max(1, Math.round(H));
+    let c = this.pool[this.poolIndex];
+    if (!c) {
+      c = document.createElement("canvas");
+      this.pool[this.poolIndex] = c;
+    }
+    this.poolIndex += 1;
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    const g = c.getContext("2d")!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    if ("filter" in g) g.filter = "none";
+    g.clearRect(0, 0, w, h);
+    return { c, g };
+  }
+
+  private persistent(store: Map<string, HTMLCanvasElement>, key: string, W: number, H: number): HTMLCanvasElement {
+    let c = store.get(key);
+    if (!c) {
+      c = document.createElement("canvas");
+      store.set(key, c);
+    }
+    const w = Math.max(1, Math.round(W));
+    const h = Math.max(1, Math.round(H));
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    return c;
+  }
+
+  private renderLayer(fig: Figure, W: number, H: number, frame: FrameContext): HTMLCanvasElement {
+    const { c, g } = this.layer(W, H);
+    this.draw(g, fig, W, H, frame);
+    return c;
+  }
+
+  private blit(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement, filter?: string): void {
+    ctx.save();
+    if (filter && "filter" in ctx) ctx.filter = filter;
+    ctx.drawImage(layer, 0, 0);
+    ctx.restore();
+  }
+
+  draw(ctx: CanvasRenderingContext2D, f: Figure, W: number, H: number, frame: FrameContext, at?: Placement): void {
+    ctx.save();
+    ctx.globalAlpha = f.opacity;
+    ctx.globalCompositeOperation = f.blend;
+    if (f.kind === "effect") this.effect(ctx, f, W, H, frame);
+    else if (f.kind === "instances") {
+      const pts = f.points;
+      for (let i = 0; i < pts.length; i += 1) {
+        const jitter = 1 + (f.variance / 100) * (hash(i, f.seed) - 0.5);
+        this.draw(ctx, f.child, W, H, frame, { x: pts[i].x, y: pts[i].y, s: f.scale * jitter });
+      }
+    } else this.leaf(ctx, f, W, H, frame, at ?? { x: 0, y: 0, s: 1 });
+    ctx.restore();
+  }
+
+  private effect(ctx: CanvasRenderingContext2D, f: EffectFigure, W: number, H: number, frame: FrameContext): void {
+    const P = f.params;
+    const T = f.text;
+    const L = () => (f.child ? this.renderLayer(f.child, W, H, frame) : null);
+    switch (f.effect) {
+      case "Blur": {
+        const l = L();
+        if (l) this.blit(ctx, l, `blur(${clamp(P.amount ?? 0, 0, 100) / 2}px)`);
+        return;
+      }
+      case "Chromatic": {
+        const l = L();
+        if (!l) return;
+        const amount = clamp(P.amount ?? 0, 0, 80);
+        const a = (P.angle ?? 0) * DEG;
+        const dx = Math.cos(a) * amount * 0.6;
+        const dy = Math.sin(a) * amount * 0.6;
+        const isolate = (rgb: string) => {
+          const { c, g } = this.layer(W, H);
+          g.drawImage(l, 0, 0);
+          g.globalCompositeOperation = "multiply";
+          g.fillStyle = rgb;
+          g.fillRect(0, 0, W, H);
+          g.globalCompositeOperation = "destination-in";
+          g.drawImage(l, 0, 0);
+          return c;
+        };
+        const r = isolate("rgb(255, 0, 0)");
+        const g = isolate("rgb(0, 255, 0)");
+        const b = isolate("rgb(0, 0, 255)");
+        const { c: out, g: o } = this.layer(W, H);
+        o.globalCompositeOperation = "lighter";
+        o.drawImage(r, dx, dy);
+        o.drawImage(g, 0, 0);
+        o.drawImage(b, -dx, -dy);
+        this.blit(ctx, out);
+        return;
+      }
+      case "Bloom": {
+        const l = L();
+        if (!l) return;
+        const { c, g } = this.layer(W, H);
+        if ("filter" in g) {
+          g.filter = `blur(${clamp(P.radius ?? 0, 0, 100) / 3}px) contrast(${100 + clamp(P.threshold ?? 0, 0, 100)}%) brightness(${0.6 + clamp(P.intensity ?? 0, 0, 200) / 80})`;
+        }
+        g.drawImage(l, 0, 0);
+        this.blit(ctx, l);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.drawImage(c, 0, 0);
+        ctx.restore();
+        return;
+      }
+      case "Trail": {
+        const l = L();
+        if (!l) return;
+        const buf = this.persistent(this.trails, f.id, W, H);
+        const g = buf.getContext("2d")!;
+        const decay = clamp(P.decay ?? 80, 0, 100) / 100;
+        g.globalCompositeOperation = "destination-out";
+        g.fillStyle = `rgba(0, 0, 0, ${1 - decay})`;
+        g.fillRect(0, 0, W, H);
+        g.globalCompositeOperation = blendOf(T.blendMode);
+        g.globalAlpha = 1;
+        g.drawImage(l, 0, 0);
+        this.blit(ctx, buf);
+        if ((P.front ?? 1) > 0.5) this.blit(ctx, l);
+        return;
+      }
+      case "Mask": {
+        const l = L();
+        if (!l) return;
+        const { c, g } = this.layer(W, H);
+        const invert = T.mode === "invert" || (P.invert ?? 0) > 0.5;
+        if (invert) {
+          g.fillStyle = "#ffffff";
+          g.fillRect(0, 0, W, H);
+          g.globalCompositeOperation = "destination-out";
+          g.drawImage(l, 0, 0);
+        } else if (T.mode === "alpha") {
+          g.drawImage(l, 0, 0);
+          g.globalCompositeOperation = "source-in";
+          g.fillStyle = "#ffffff";
+          g.fillRect(0, 0, W, H);
+        } else {
+          g.drawImage(l, 0, 0);
+          g.globalCompositeOperation = "saturation";
+          g.fillStyle = "#808080";
+          g.fillRect(0, 0, W, H);
+          g.globalCompositeOperation = "source-in";
+          g.fillStyle = "#ffffff";
+          g.fillRect(0, 0, W, H);
+        }
+        this.blit(ctx, c);
+        return;
+      }
+      case "Kaleido": {
+        const l = L();
+        if (!l) return;
+        const seg = Math.max(2, Math.round(P.segments ?? 6));
+        const sector = TAU / seg;
+        const zoom = clamp(P.zoom ?? 100, 10, 400) / 100;
+        const rot = (P.rotation ?? 0) * DEG;
+        const { c, g } = this.layer(W, H);
+        for (let i = 0; i < seg; i += 1) {
+          g.save();
+          g.translate(W / 2, H / 2);
+          g.rotate(rot + i * sector);
+          if (i % 2) g.scale(1, -1);
+          g.beginPath();
+          g.moveTo(0, 0);
+          g.arc(0, 0, Math.max(W, H) * 2, -0.01, sector + 0.01);
+          g.closePath();
+          g.clip();
+          g.scale(1 / zoom, 1 / zoom);
+          g.drawImage(l, -W / 2, -H / 2);
+          g.restore();
+        }
+        this.blit(ctx, c);
+        return;
+      }
+      case "Retro": {
+        const l = L();
+        if (!l) return;
+        const px = clamp(Math.round(P.pixels ?? 4), 1, 64);
+        const tw = Math.max(1, Math.floor(W / px));
+        const th = Math.max(1, Math.floor(H / px));
+        const { c, g } = this.layer(tw, th);
+        g.drawImage(l, 0, 0, tw, th);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(c, 0, 0, W, H);
+        ctx.restore();
+        const sl = clamp(P.scanlines ?? 0, 0, 100) / 100;
+        if (sl > 0) {
+          ctx.save();
+          ctx.fillStyle = `rgba(0, 0, 0, ${0.45 * sl})`;
+          for (let yy = 0; yy < H; yy += 3) ctx.fillRect(0, yy, W, 1);
+          ctx.restore();
+        }
+        return;
+      }
+      case "Displace": {
+        const l = L();
+        if (!l) return;
+        const amount = P.amount ?? 0;
+        const detail = clamp(P.detail ?? 4, 1, 16);
+        const rows = 6;
+        for (let yy = 0; yy < H; yy += rows) {
+          const dx = amount * Math.sin(yy * 0.012 * detail + f.time * 2.2);
+          ctx.drawImage(l, 0, yy, W, rows, dx, yy, W, rows);
+        }
+        return;
+      }
+      case "3D Rotate": {
+        const l = L();
+        if (!l) return;
+        const { c, g } = this.layer(W, H);
+        g.translate(W / 2, H / 2);
+        const zoom = (clamp(P.zoom ?? 100, 10, 400) / 100) * (1 + ((P.fov ?? 60) - 60) / 240);
+        g.scale(zoom, zoom);
+        g.rotate(-(P.rotZ ?? 0) * DEG);
+        g.transform(1, 0, -Math.sin((P.rotY ?? 0) * DEG) * 0.6, Math.max(0.08, Math.cos((P.rotX ?? 0) * DEG)), 0, 0);
+        g.drawImage(l, -W / 2, -H / 2);
+        this.blit(ctx, c);
+        return;
+      }
+      case "Post": {
+        const l = f.child ? this.renderLayer(f.child, W, H, frame) : (() => {
+          const { c, g } = this.layer(W, H);
+          g.drawImage(ctx.canvas, 0, 0, W, H);
+          return c;
+        })();
+        let entry = this.postBuffers.get(f.id);
+        if (!entry) {
+          entry = { a: document.createElement("canvas"), b: document.createElement("canvas"), flip: false };
+          this.postBuffers.set(f.id, entry);
+        }
+        const prev = entry.flip ? entry.b : entry.a;
+        const next = entry.flip ? entry.a : entry.b;
+        entry.flip = !entry.flip;
+        for (const buf of [prev, next]) {
+          if (buf.width !== Math.round(W) || buf.height !== Math.round(H)) {
+            buf.width = Math.max(1, Math.round(W));
+            buf.height = Math.max(1, Math.round(H));
+          }
+        }
+        const g = next.getContext("2d")!;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+        g.clearRect(0, 0, W, H);
+        const scale = clamp(P.scale ?? 100, 1, 200) / 100;
+        g.save();
+        g.translate(W / 2, H / 2);
+        g.scale(scale, scale);
+        g.globalCompositeOperation = blendOf(T.blendMode);
+        g.globalAlpha = clamp(P.opacity ?? 60, 0, 100) / 100;
+        g.drawImage(prev, -W / 2, -H / 2);
+        g.restore();
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+        g.drawImage(l, 0, 0);
+        const gain = clamp(P.gain ?? 100, 0, 200) / 100;
+        if (gain > 1) {
+          g.globalCompositeOperation = "lighter";
+          g.globalAlpha = gain - 1;
+          g.drawImage(l, 0, 0);
+        } else if (gain < 1) {
+          g.globalCompositeOperation = "source-atop";
+          g.fillStyle = `rgba(0, 0, 0, ${1 - gain})`;
+          g.fillRect(0, 0, W, H);
+        }
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+        this.blit(ctx, next);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private shapePath(ctx: CanvasRenderingContext2D, f: ShapeFigure): void {
+    ctx.beginPath();
+    if (f.shape === "circle") {
+      ctx.arc(0, 0, f.size, 0, TAU);
+    } else if (f.shape === "square") {
+      const h = f.size;
+      const r = Math.min(f.corner, h);
+      ctx.moveTo(-h + r, -h);
+      ctx.lineTo(h - r, -h);
+      ctx.quadraticCurveTo(h, -h, h, -h + r);
+      ctx.lineTo(h, h - r);
+      ctx.quadraticCurveTo(h, h, h - r, h);
+      ctx.lineTo(-h + r, h);
+      ctx.quadraticCurveTo(-h, h, -h, h - r);
+      ctx.lineTo(-h, -h + r);
+      ctx.quadraticCurveTo(-h, -h, -h + r, -h);
+      ctx.closePath();
+    } else {
+      const n = f.shape === "triangle" ? 3 : f.sides;
+      for (let i = 0; i < n; i += 1) {
+        const a = Math.PI / 2 + (TAU * i) / n;
+        const px = Math.cos(a) * f.size;
+        const py = -Math.sin(a) * f.size;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    }
+  }
+
+  private placeholder(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, label: string, s: number): void {
+    const h = (width * 9) / 16;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1.5 / s;
+    ctx.strokeRect(-width / 2, -h / 2, width, h);
+    ctx.beginPath();
+    ctx.moveTo(-width / 2, -h / 2);
+    ctx.lineTo(width / 2, h / 2);
+    ctx.moveTo(width / 2, -h / 2);
+    ctx.lineTo(-width / 2, h / 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+    ctx.font = `${12 / s}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 0, h / 2 + 12 / s);
+    ctx.restore();
+  }
+
+  private leaf(ctx: CanvasRenderingContext2D, f: Figure, W: number, H: number, frame: FrameContext, at: Placement): void {
+    const ax = at.x;
+    const ay = at.y;
+    const s = at.s;
+    switch (f.kind) {
+      case "shape": {
+        ctx.save();
+        ctx.translate(W / 2 + f.x + f.origin.x + ax, H / 2 - (f.y + f.origin.y) - ay);
+        ctx.rotate(-f.rot * DEG);
+        ctx.scale(s, s);
+        this.shapePath(ctx, f);
+        if (f.outline) {
+          ctx.strokeStyle = f.color;
+          ctx.lineWidth = f.strokeWidth / s;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = f.color;
+          ctx.fill();
+        }
+        ctx.restore();
+        return;
+      }
+      case "line": {
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.rotate(-f.rot * DEG);
+        ctx.scale(s, s);
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = f.strokeWidth / s;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-f.length / 2, 0);
+        ctx.lineTo(f.length / 2, 0);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      case "grid": {
+        const r = f.rot * DEG;
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.fillStyle = f.color;
+        for (let i = 0; i < f.columns; i += 1) {
+          for (let j = 0; j < f.rows; j += 1) {
+            const gx = (i - (f.columns - 1) / 2) * f.spacing;
+            const gy = (j - (f.rows - 1) / 2) * f.spacing;
+            const px = gx * Math.cos(r) - gy * Math.sin(r);
+            const py = gx * Math.sin(r) + gy * Math.cos(r);
+            ctx.beginPath();
+            ctx.arc(px * s, -py * s, 2.5, 0, TAU);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+        return;
+      }
+      case "text": {
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.scale(s, s);
+        ctx.fillStyle = f.color;
+        ctx.font = `${f.size}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(f.text, 0, 0);
+        ctx.restore();
+        return;
+      }
+      case "signal": {
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.scale(s, s);
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = 2 / s;
+        ctx.beginPath();
+        for (let px = -W / 2; px <= W / 2; px += 4) {
+          const py = f.amplitude * Math.sin(px * 0.018 * f.frequency + frame.time * 3);
+          if (px === -W / 2) ctx.moveTo(px, -py);
+          else ctx.lineTo(px, -py);
+        }
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      case "noise": {
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.scale(s, s);
+        ctx.fillStyle = f.color;
+        const tick = Math.floor(frame.time * f.speed * 8);
+        const count = Math.round(120 + f.detail * 40);
+        const size = Math.max(1, f.scale / 7);
+        for (let i = 0; i < count; i += 1) {
+          const px = (hash(i, tick + 1) - 0.5) * f.scale * 6;
+          const py = (hash(i, tick + 99) - 0.5) * f.scale * 3.4;
+          ctx.globalAlpha = 0.25 + 0.75 * hash(i, tick + 7);
+          ctx.fillRect(px, -py, size, size);
+        }
+        ctx.restore();
+        return;
+      }
+      case "wire": {
+        const pts = projectWire(f);
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+        ctx.scale(s, s);
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = f.strokeWidth / s;
+        ctx.lineCap = "round";
+        const base = ctx.globalAlpha;
+        for (const [i, j] of wireGeometry(f.shape, f.detail).edges) {
+          const z = (pts[i].z + pts[j].z) / 2;
+          if (f.cull && z < 0) continue;
+          ctx.globalAlpha = base * (0.25 + 0.75 * ((z + 1.8) / 3.6));
+          ctx.beginPath();
+          ctx.moveTo(pts[i].x, -pts[i].y);
+          ctx.lineTo(pts[j].x, -pts[j].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+        return;
+      }
+      case "bouncing": {
+        const t = frame.time * f.speed;
+        const rx = Math.max(0, W / 2 - f.radius);
+        const ry = Math.max(0, H / 2 - f.radius);
+        const u = t - Math.floor(t);
+        const tri = Math.abs((((t * 0.5) % 2) + 2) % 2 - 1) * 2 - 1;
+        const px = rx * tri;
+        const py = ry * (4 * u * (1 - u) * 2 - 1);
+        const nearFloor = Math.max(0, 1 - (py + ry) / (ry * 0.35 + 1));
+        const squash = 1 - (f.bounce / 100) * 0.35 * nearFloor;
+        ctx.save();
+        ctx.translate(W / 2 + f.x + ax + px * s, H / 2 - f.y - ay - py * s);
+        ctx.scale(s, s * squash);
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, f.radius, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+      case "media": {
+        let el: HTMLImageElement | HTMLVideoElement | undefined;
+        if (f.mediaType === "image") el = this.images.get(f.id);
+        else el = this.videos.get(f.id);
+        const ready =
+          el && (f.mediaType === "image"
+            ? (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
+            : (el as HTMLVideoElement).readyState >= 2 && (el as HTMLVideoElement).videoWidth > 0);
+        if (el && ready) {
+          const nw = f.mediaType === "image" ? (el as HTMLImageElement).naturalWidth : (el as HTMLVideoElement).videoWidth;
+          const nh = f.mediaType === "image" ? (el as HTMLImageElement).naturalHeight : (el as HTMLVideoElement).videoHeight;
+          const w = f.width * s;
+          const h = (w * nh) / nw;
+          ctx.save();
+          ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
+          ctx.rotate(-f.rot * DEG);
+          ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          ctx.restore();
+          return;
+        }
+        this.placeholder(ctx, W / 2 + f.x + ax, H / 2 - f.y - ay, f.width * s, f.src ? "Loading media…" : "Import media in Properties", s);
+        return;
+      }
+      case "placeholder": {
+        this.placeholder(ctx, W / 2 + f.x + ax, H / 2 - f.y - ay, f.width * s, f.label, s);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+}

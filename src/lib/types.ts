@@ -1,0 +1,109 @@
+export type NodeFamily = "sources" | "streams" | "effects" | "tools";
+
+export type NodeShape = "circle" | "rounded" | "triangle" | "hex" | "diamond";
+
+export type DataType = "number" | "color" | "point" | "figure" | "text" | "boolean";
+
+export type PropValue = number | string | boolean;
+
+export interface PropDef {
+  name: string;
+  type: DataType;
+  default: PropValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: string[];
+  hidden?: boolean;
+}
+
+export interface NodeDef {
+  type: string;
+  label: string;
+  family: NodeFamily;
+  icon: string;
+  shape: NodeShape;
+  description: string;
+  outputs: DataType;
+  props: PropDef[];
+  accent?: "green" | "purple" | "orange" | "grey" | "white";
+  size?: number;
+}
+
+export type NodeAccent = "green" | "purple" | "orange" | "grey" | "white" | "none";
+
+export interface GraphNode {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  shape: NodeShape;
+  icon?: string;
+  size?: number;
+  fill?: NodeAccent;
+  label?: string;
+  bypassed?: boolean;
+  /** Expanded nodes render as a rounded card with icon + label (double-click toggles). */
+  expanded?: boolean;
+  props: Record<string, PropValue>;
+}
+
+export interface Connection {
+  id: string;
+  from: string;
+  to: string;
+  property: string;
+  accent?: "scene" | "post" | "data";
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  connections: Connection[];
+}
+
+export interface RenderSettings {
+  /** Global time multiplier for every time-based node. */
+  speed: number;
+  /** When true the render view keeps a transparent background (checkerboard). */
+  transparency: boolean;
+}
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface ViewState {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export interface Layer {
+  id: string;
+  name: string;
+  kind: string;
+  visible: boolean;
+  opacity: number;
+  blend: string;
+  hasOpacity?: boolean;
+  hasBlend?: boolean;
+}
+
+export type ModalName =
+  | "library"
+  | "properties"
+  | "learn"
+  | "export"
+  | "layers"
+  | "share"
+  | "auth"
+  | "shortcuts"
+  | "settings"
+  | "dashboard"
+  | "feedback"
+  | "performance"
+  | "audio"
+  | "midi"
+  | null;
