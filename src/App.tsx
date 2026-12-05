@@ -24,7 +24,7 @@ import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
@@ -539,21 +539,9 @@ export default function App() {
   const setConnectionProperty = (id: string, property: string) => {
     const connection = graph.connections.find((item) => item.id === id);
     if (!connection) return;
-    const from = graph.nodes.find((node) => node.id === connection.from);
-    const to = graph.nodes.find((node) => node.id === connection.to);
-    if (!from || !to) return;
-    let next = property;
-    if (property === connection.property) {
-      const options = compatibleProps(from.type, to.type);
-      const occupied = new Set(graph.connections.filter((item) => item.to === to.id && item.id !== id).map((item) => item.property));
-      const available = options.filter((item) => !occupied.has(item.name));
-      if (available.length > 1) {
-        const index = available.findIndex((item) => item.name === connection.property);
-        next = available[(index + 1) % available.length].name;
-      }
-    }
-    commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property: next } : item)) });
-    if (next !== connection.property) toast(`Связь управляет: ${next}`);
+    if (property === connection.property || !availableConnectionProps(graph, connection).some((prop) => prop.name === property)) return;
+    commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property } : item)) });
+    toast(`Связь управляет: ${property}`);
   };
 
   const disconnect = (id: string) => {
