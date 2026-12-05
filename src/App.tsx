@@ -29,6 +29,7 @@ import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
+import { parseProjectImport, PROJECT_FILE_VERSION } from "./lib/projectImport";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
 
 const STORAGE_KEY = "nodatu-project-v1";
@@ -352,17 +353,18 @@ export default function App() {
       const file = input.files?.[0];
       if (!file) return;
       try {
-        const parsed = JSON.parse(await file.text()) as Partial<ProjectSnapshot> & { graph?: Graph };
-        const imported = parsed.graph ?? (parsed as unknown as Graph);
-        if (!imported || !Array.isArray(imported.nodes) || !Array.isArray(imported.connections)) {
-          toast("В файле нет графа NodaTU");
+        const result = parseProjectImport(await file.text());
+        if (!result.ok) {
+          toast(`Импорт отклонён: ${result.error}`);
           return;
         }
+        const { graph: imported, title: importedTitle, settings } = result.project;
         historyDispatch({ type: "load", graph: imported });
-        if (parsed.title) setTitle(parsed.title);
-        setRenderSettings(normalizeSettings(parsed.settings));
+        setTitle(importedTitle);
+        setRenderSettings(normalizeSettings(settings));
         setSelectedIds([]);
         setInspectId(null);
+        setInfoNodeId(null);
         setPendingLink(null);
         toast(`Импортирован ${file.name}`);
       } catch {
@@ -374,7 +376,7 @@ export default function App() {
 
   const downloadProject = () => {
     try {
-      const data = JSON.stringify({ app: "NodaTU", version: 2, title, settings: renderSettings, graph: withoutSessionMedia(graph) }, null, 2);
+      const data = JSON.stringify({ app: "NodaTU", version: PROJECT_FILE_VERSION, title, settings: renderSettings, graph: withoutSessionMedia(graph) }, null, 2);
       const blob = new Blob([data], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -1166,13 +1168,13 @@ export default function App() {
       {toastState && (
         <div
           key={toastState.id}
-          className="toast-in fixed bottom-20 left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[#151918]/95 py-2 pl-2.5 pr-3.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,.9)] backdrop-blur sm:bottom-6"
+          className="toast-in fixed bottom-20 left-1/2 z-[110] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[#151918]/95 py-2 pl-2.5 pr-3.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,.9)] backdrop-blur sm:bottom-6"
           role="status"
         >
           <span className="grid h-5 w-5 place-items-center rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/[0.12]">
             <Icon name="check" size={10} className="text-[var(--accent)]" />
           </span>
-          <span className="whitespace-nowrap text-[12px] text-white/80">{toastState.message}</span>
+          <span className="min-w-0 break-words text-[12px] text-white/80">{toastState.message}</span>
         </div>
       )}
     </div>
