@@ -24,11 +24,12 @@ import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
+import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
 
 const STORAGE_KEY = "nodatu-project-v1";
@@ -100,20 +101,36 @@ function normalizeSettings(settings: Partial<RenderSettings> | undefined): Rende
   };
 }
 
-function readStoredProject(key: string): ProjectSnapshot | null {
+type StoredProjectResult =
+  | { status: "ok"; project: ProjectSnapshot; skipped: number }
+  | { status: "missing" | "unreadable" };
+
+type StorageProtection = { kind: "recovered"; skipped: number } | { kind: "unreadable" } | null;
+
+function readStoredProject(key: string): StoredProjectResult {
   try {
     const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<ProjectSnapshot>;
-    if (!parsed.graph || !Array.isArray(parsed.graph.nodes) || !Array.isArray(parsed.graph.connections)) return null;
+    if (raw === null) return { status: "missing" };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { status: "unreadable" };
+    const data = parsed as Record<string, unknown>;
+    const graph = readGraph(data.graph, true);
+    if (!graph.ok) return { status: "unreadable" };
+    const settings = data.settings && typeof data.settings === "object" && !Array.isArray(data.settings)
+      ? data.settings as Partial<RenderSettings>
+      : undefined;
     return {
-      graph: parsed.graph,
-      title: parsed.title ?? "Lens Trails",
-      settings: normalizeSettings(parsed.settings),
-      savedAt: parsed.savedAt ?? "just now",
+      status: "ok",
+      skipped: graph.skipped,
+      project: {
+        graph: graph.graph,
+        title: typeof data.title === "string" ? data.title : "Lens Trails",
+        settings: normalizeSettings(settings),
+        savedAt: typeof data.savedAt === "string" ? data.savedAt : "just now",
+      },
     };
   } catch {
-    return null;
+    return { status: "unreadable" };
   }
 }
 
@@ -121,9 +138,10 @@ function listStoredProjects(): { key: string; title: string; savedAt: string }[]
   try {
     return Object.keys(window.localStorage)
       .filter(isProjectKey)
-      .map((key) => ({ key, project: readStoredProject(key) }))
-      .filter((entry): entry is { key: string; project: ProjectSnapshot } => entry.project !== null)
-      .map(({ key, project }) => ({ key, title: project.title, savedAt: project.savedAt }));
+      .flatMap((key) => {
+        const result = readStoredProject(key);
+        return result.status === "ok" ? [{ key, title: result.project.title, savedAt: result.project.savedAt }] : [];
+      });
   } catch {
     return [];
   }
@@ -216,10 +234,15 @@ function randomGraph(): Graph {
 export default function App() {
   const [initial] = useState(() => {
     const key = readActiveProjectKey();
-    return { key, project: readStoredProject(key) };
+    return { key, result: readStoredProject(key) };
   });
   const [projectKey, setProjectKey] = useState(initial.key);
-  const initialProject = initial.project;
+  const [storageProtection, setStorageProtection] = useState<StorageProtection>(() =>
+    initial.result.status === "unreadable" ? { kind: "unreadable" }
+      : initial.result.status === "ok" && initial.result.skipped ? { kind: "recovered", skipped: initial.result.skipped }
+      : null,
+  );
+  const initialProject = initial.result.status === "ok" ? initial.result.project : null;
   const [history, historyDispatch] = useReducer(historyReducer, {
     past: [],
     present: initialProject?.graph ?? INITIAL_GRAPH,
@@ -285,7 +308,8 @@ export default function App() {
   }, [uiPrefs]);
 
   useEffect(() => {
-    if (!autosave) return;
+    // Never overwrite damaged storage merely by opening or editing the recovered graph.
+    if (!autosave || storageProtection) return;
     const id = window.setTimeout(() => {
       try {
         window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
@@ -295,9 +319,13 @@ export default function App() {
       }
     }, 700);
     return () => window.clearTimeout(id);
-  }, [snapshot, autosave, projectKey]);
+  }, [snapshot, autosave, projectKey, storageProtection]);
 
   const saveProject = (copy = false) => {
+    if (!copy && storageProtection?.kind === "unreadable") {
+      toast("Повреждённый проект защищён: сохраните копию или создайте новый проект");
+      return;
+    }
     const nextTitle = copy ? `${title} copy` : title;
     let newKey: string | null = null;
     try {
@@ -310,6 +338,7 @@ export default function App() {
         setTitle(nextTitle);
       }
       setSavedAt(savedTime);
+      setStorageProtection(null);
       toast(copy ? `Сохранено как «${nextTitle}»` : "Проект сохранён в браузере");
     } catch {
       if (newKey) {
@@ -321,17 +350,20 @@ export default function App() {
 
   const openStoredProject = (key: string) => {
     if (key === projectKey) { setModal(null); return; }
-    const project = readStoredProject(key);
-    if (!project) { toast("Не удалось открыть сохранённый проект"); return; }
+    if (storageProtection && !window.confirm("Изменения текущего графа не сохранены. Открыть другой проект без сохранения?")) return;
+    const result = readStoredProject(key);
+    if (result.status !== "ok") { toast("Не удалось открыть сохранённый проект"); return; }
+    const { project } = result;
     try {
-      // Flush a pending autosave before switching slots so recent changes are not lost.
-      if (autosave) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+      // Flush a pending autosave, but never overwrite a damaged original.
+      if (autosave && !storageProtection) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
       window.localStorage.setItem(ACTIVE_PROJECT_KEY, key);
     } catch {
       toast("Не удалось открыть проект — хранилище недоступно");
       return;
     }
     setProjectKey(key);
+    setStorageProtection(result.skipped ? { kind: "recovered", skipped: result.skipped } : null);
     historyDispatch({ type: "load", graph: project.graph });
     setTitle(project.title);
     setRenderSettings(normalizeSettings(project.settings));
@@ -352,17 +384,18 @@ export default function App() {
       const file = input.files?.[0];
       if (!file) return;
       try {
-        const parsed = JSON.parse(await file.text()) as Partial<ProjectSnapshot> & { graph?: Graph };
-        const imported = parsed.graph ?? (parsed as unknown as Graph);
-        if (!imported || !Array.isArray(imported.nodes) || !Array.isArray(imported.connections)) {
-          toast("В файле нет графа NodaTU");
+        const result = parseProjectImport(await file.text());
+        if (!result.ok) {
+          toast(`Импорт отклонён: ${result.error}`);
           return;
         }
+        const { graph: imported, title: importedTitle, settings } = result.project;
         historyDispatch({ type: "load", graph: imported });
-        if (parsed.title) setTitle(parsed.title);
-        setRenderSettings(normalizeSettings(parsed.settings));
+        setTitle(importedTitle);
+        setRenderSettings(normalizeSettings(settings));
         setSelectedIds([]);
         setInspectId(null);
+        setInfoNodeId(null);
         setPendingLink(null);
         toast(`Импортирован ${file.name}`);
       } catch {
@@ -374,7 +407,7 @@ export default function App() {
 
   const downloadProject = () => {
     try {
-      const data = JSON.stringify({ app: "NodaTU", version: 2, title, settings: renderSettings, graph: withoutSessionMedia(graph) }, null, 2);
+      const data = JSON.stringify({ app: "NodaTU", version: PROJECT_FILE_VERSION, title, settings: renderSettings, graph: withoutSessionMedia(graph) }, null, 2);
       const blob = new Blob([data], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -506,21 +539,9 @@ export default function App() {
   const setConnectionProperty = (id: string, property: string) => {
     const connection = graph.connections.find((item) => item.id === id);
     if (!connection) return;
-    const from = graph.nodes.find((node) => node.id === connection.from);
-    const to = graph.nodes.find((node) => node.id === connection.to);
-    if (!from || !to) return;
-    let next = property;
-    if (property === connection.property) {
-      const options = compatibleProps(from.type, to.type);
-      const occupied = new Set(graph.connections.filter((item) => item.to === to.id && item.id !== id).map((item) => item.property));
-      const available = options.filter((item) => !occupied.has(item.name));
-      if (available.length > 1) {
-        const index = available.findIndex((item) => item.name === connection.property);
-        next = available[(index + 1) % available.length].name;
-      }
-    }
-    commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property: next } : item)) });
-    if (next !== connection.property) toast(`Связь управляет: ${next}`);
+    if (property === connection.property || !availableConnectionProps(graph, connection).some((prop) => prop.name === property)) return;
+    commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property } : item)) });
+    toast(`Связь управляет: ${property}`);
   };
 
   const disconnect = (id: string) => {
@@ -632,6 +653,7 @@ export default function App() {
   };
 
   const newProject = () => {
+    if (storageProtection && !window.confirm("Изменения текущего графа не сохранены. Создать новый проект без сохранения?")) return;
     const wave = makeNode("Wave", 120, 330);
     wave.props.frequency = 0.4;
     wave.props.amplitude = 120;
@@ -651,7 +673,7 @@ export default function App() {
     };
     let newKey: string | null = null;
     try {
-      if (autosave) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+      if (autosave && !storageProtection) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
       newKey = newProjectKey();
       window.localStorage.setItem(newKey, JSON.stringify({ graph: starter, title: "Untitled project", settings: DEFAULT_RENDER, savedAt: timeNow() }));
       window.localStorage.setItem(ACTIVE_PROJECT_KEY, newKey);
@@ -663,6 +685,7 @@ export default function App() {
       return;
     }
     setProjectKey(newKey);
+    setStorageProtection(null);
     historyDispatch({ type: "load", graph: starter });
     setTitle("Untitled project");
     setRenderSettings(DEFAULT_RENDER);
@@ -1163,16 +1186,38 @@ export default function App() {
       <AudioModal open={modal === "audio"} onClose={() => setModal(null)} onToast={toast} />
       <MidiModal open={modal === "midi"} onClose={() => setModal(null)} onToast={toast} />
 
+      {storageProtection && (
+        <div
+          role="alert"
+          className="fixed bottom-32 left-1/2 z-[109] w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-amber-300/30 bg-[#211c12]/95 p-3 text-[12px] text-white/90 shadow-xl backdrop-blur sm:bottom-20"
+        >
+          <p className="font-medium">
+            {storageProtection.kind === "recovered"
+              ? `Пропущено ${storageProtection.skipped} повреждённых элементов`
+              : "Сохранённый проект повреждён и не может быть прочитан"}
+          </p>
+          <p className="mt-1 text-white/70">
+            Исходные данные не перезаписаны. Автосохранение приостановлено; сохраните копию{storageProtection.kind === "recovered" ? " или подтвердите сохранение восстановленного проекта" : " или создайте новый проект"}.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={() => saveProject(true)} className="rounded-md border border-white/20 px-2 py-1 hover:bg-white/10">Сохранить копию</button>
+            {storageProtection.kind === "recovered" && (
+              <button type="button" onClick={() => saveProject()} className="rounded-md border border-amber-300/40 px-2 py-1 hover:bg-white/10">Сохранить восстановленный проект</button>
+            )}
+          </div>
+        </div>
+      )}
+
       {toastState && (
         <div
           key={toastState.id}
-          className="toast-in fixed bottom-20 left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[#151918]/95 py-2 pl-2.5 pr-3.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,.9)] backdrop-blur sm:bottom-6"
+          className="toast-in fixed bottom-20 left-1/2 z-[110] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-white/12 bg-[#151918]/95 py-2 pl-2.5 pr-3.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,.9)] backdrop-blur sm:bottom-6"
           role="status"
         >
           <span className="grid h-5 w-5 place-items-center rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/[0.12]">
             <Icon name="check" size={10} className="text-[var(--accent)]" />
           </span>
-          <span className="whitespace-nowrap text-[12px] text-white/80">{toastState.message}</span>
+          <span className="min-w-0 break-words text-[12px] text-white/80">{toastState.message}</span>
         </div>
       )}
     </div>
