@@ -32,6 +32,30 @@ import { hasRenderableOutput } from "./lib/engine";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
 
 const STORAGE_KEY = "nodatu-project-v1";
+const SLOT_PREFIX = `${STORAGE_KEY}:slot:`;
+const ACTIVE_PROJECT_KEY = "nodatu-active-project-v1";
+
+function isProjectKey(key: string): boolean {
+  return key === STORAGE_KEY || key.startsWith(SLOT_PREFIX);
+}
+
+function readActiveProjectKey(): string {
+  try {
+    const key = window.localStorage.getItem(ACTIVE_PROJECT_KEY);
+    if (key && isProjectKey(key) && window.localStorage.getItem(key) !== null) return key;
+  } catch {
+    // Fall back to the legacy project when storage is unavailable.
+  }
+  return STORAGE_KEY;
+}
+
+function newProjectKey(): string {
+  let key: string;
+  do {
+    key = `${SLOT_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  } while (window.localStorage.getItem(key) !== null);
+  return key;
+}
 
 interface ProjectSnapshot {
   graph: Graph;
@@ -76,9 +100,9 @@ function normalizeSettings(settings: Partial<RenderSettings> | undefined): Rende
   };
 }
 
-function readStoredProject(): ProjectSnapshot | null {
+function readStoredProject(key: string): ProjectSnapshot | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ProjectSnapshot>;
     if (!parsed.graph || !Array.isArray(parsed.graph.nodes) || !Array.isArray(parsed.graph.connections)) return null;
@@ -90,6 +114,18 @@ function readStoredProject(): ProjectSnapshot | null {
     };
   } catch {
     return null;
+  }
+}
+
+function listStoredProjects(): { key: string; title: string; savedAt: string }[] {
+  try {
+    return Object.keys(window.localStorage)
+      .filter(isProjectKey)
+      .map((key) => ({ key, project: readStoredProject(key) }))
+      .filter((entry): entry is { key: string; project: ProjectSnapshot } => entry.project !== null)
+      .map(({ key, project }) => ({ key, title: project.title, savedAt: project.savedAt }));
+  } catch {
+    return [];
   }
 }
 
@@ -178,15 +214,20 @@ function randomGraph(): Graph {
 }
 
 export default function App() {
-  const [initial] = useState<ProjectSnapshot | null>(() => readStoredProject());
+  const [initial] = useState(() => {
+    const key = readActiveProjectKey();
+    return { key, project: readStoredProject(key) };
+  });
+  const [projectKey, setProjectKey] = useState(initial.key);
+  const initialProject = initial.project;
   const [history, historyDispatch] = useReducer(historyReducer, {
     past: [],
-    present: initial?.graph ?? INITIAL_GRAPH,
+    present: initialProject?.graph ?? INITIAL_GRAPH,
     future: [],
   });
   const graph = history.present;
-  const [title, setTitle] = useState(initial?.title ?? "Lens Trails");
-  const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initial?.settings ?? DEFAULT_RENDER));
+  const [title, setTitle] = useState(initialProject?.title ?? "Lens Trails");
+  const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initialProject?.settings ?? DEFAULT_RENDER));
   const [view, setView] = useState<ViewState>(() => {
     const width = typeof window === "undefined" ? 1440 : window.innerWidth;
     if (width < 780) return { x: -16, y: 20, scale: 0.6 };
@@ -214,7 +255,7 @@ export default function App() {
   const [snap, setSnap] = useState(false);
   const [autosave, setAutosave] = useState(true);
   const [targetFps, setTargetFps] = useState(60);
-  const [savedAt, setSavedAt] = useState(initial?.savedAt ?? "not saved yet");
+  const [savedAt, setSavedAt] = useState(initialProject?.savedAt ?? "not saved yet");
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(readPrefs);
   const [toastState, setToastState] = useState<{ id: number; message: string } | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -247,25 +288,60 @@ export default function App() {
     if (!autosave) return;
     const id = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+        window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
         setSavedAt(timeNow());
       } catch {
         /* storage can be unavailable */
       }
     }, 700);
     return () => window.clearTimeout(id);
-  }, [snapshot, autosave]);
+  }, [snapshot, autosave, projectKey]);
 
   const saveProject = (copy = false) => {
     const nextTitle = copy ? `${title} copy` : title;
+    let newKey: string | null = null;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ graph: withoutSessionMedia(graph), title: nextTitle, settings: renderSettings, savedAt: timeNow() }));
-      if (copy) setTitle(nextTitle);
-      setSavedAt(timeNow());
+      newKey = copy ? newProjectKey() : null;
+      const savedTime = timeNow();
+      window.localStorage.setItem(newKey ?? projectKey, JSON.stringify({ ...snapshot, title: nextTitle, savedAt: savedTime }));
+      if (newKey) {
+        window.localStorage.setItem(ACTIVE_PROJECT_KEY, newKey);
+        setProjectKey(newKey);
+        setTitle(nextTitle);
+      }
+      setSavedAt(savedTime);
       toast(copy ? `Сохранено как «${nextTitle}»` : "Проект сохранён в браузере");
     } catch {
-      toast("Не удалось сохранить — хранorще недоступно");
+      if (newKey) {
+        try { window.localStorage.removeItem(newKey); } catch { /* storage is unavailable */ }
+      }
+      toast("Не удалось сохранить — хранилище недоступно");
     }
+  };
+
+  const openStoredProject = (key: string) => {
+    if (key === projectKey) { setModal(null); return; }
+    const project = readStoredProject(key);
+    if (!project) { toast("Не удалось открыть сохранённый проект"); return; }
+    try {
+      // Flush a pending autosave before switching slots so recent changes are not lost.
+      if (autosave) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+      window.localStorage.setItem(ACTIVE_PROJECT_KEY, key);
+    } catch {
+      toast("Не удалось открыть проект — хранилище недоступно");
+      return;
+    }
+    setProjectKey(key);
+    historyDispatch({ type: "load", graph: project.graph });
+    setTitle(project.title);
+    setRenderSettings(normalizeSettings(project.settings));
+    setSavedAt(project.savedAt);
+    setSelectedIds([]);
+    setInspectId(null);
+    setInfoNodeId(null);
+    setPendingLink(null);
+    setModal(null);
+    toast(`Открыт проект «${project.title}»`);
   };
 
   const importProject = () => {
@@ -573,6 +649,20 @@ export default function App() {
         { id: "c-new-2", from: color.id, to: circle.id, property: "color", accent: "data" },
       ],
     };
+    let newKey: string | null = null;
+    try {
+      if (autosave) window.localStorage.setItem(projectKey, JSON.stringify({ ...snapshot, savedAt: timeNow() }));
+      newKey = newProjectKey();
+      window.localStorage.setItem(newKey, JSON.stringify({ graph: starter, title: "Untitled project", settings: DEFAULT_RENDER, savedAt: timeNow() }));
+      window.localStorage.setItem(ACTIVE_PROJECT_KEY, newKey);
+    } catch {
+      if (newKey) {
+        try { window.localStorage.removeItem(newKey); } catch { /* storage is unavailable */ }
+      }
+      toast("Не удалось создать проект — хранилище недоступно");
+      return;
+    }
+    setProjectKey(newKey);
     historyDispatch({ type: "load", graph: starter });
     setTitle("Untitled project");
     setRenderSettings(DEFAULT_RENDER);
@@ -1065,6 +1155,9 @@ export default function App() {
         projectName={title}
         savedAt={savedAt}
         user={user}
+        savedProjects={modal === "dashboard" ? listStoredProjects() : []}
+        activeProjectKey={projectKey}
+        onOpenProject={openStoredProject}
       />
       <FeedbackModal open={modal === "feedback"} onClose={() => setModal(null)} onToast={toast} />
       <AudioModal open={modal === "audio"} onClose={() => setModal(null)} onToast={toast} />
