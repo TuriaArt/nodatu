@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { NODE_MAP, compatibleProps } from "../lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
 import { audioStore } from "../lib/stores";
 import type { Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
@@ -959,30 +959,43 @@ export function GraphEditor({
           const scene = connection.accent === "scene";
           const post = connection.accent === "post";
           const color = scene ? "text-[#d5f9dc]" : post ? "text-[#e5d2fa]" : "text-white/80";
+          const previous = adjacentConnectionProperty(graph, connection, -1);
+          const next = adjacentConnectionProperty(graph, connection, 1);
+          const arrowClass = "inline-flex items-center px-0.5 opacity-0 transition hover:!opacity-100 focus:!opacity-100 group-hover/label:opacity-60 group-focus-within/label:opacity-60 [@media(hover:none)]:opacity-60";
           return (
-            <button
+            <div
               key={`label-${connection.id}`}
-              type="button"
               data-wire-label={connection.id}
+              role="group"
+              tabIndex={0}
+              aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
               onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onSetConnectionProperty(connection.id, connection.property);
-              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 const rect = rootRef.current?.getBoundingClientRect();
                 setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
               }}
-              className={`group/label absolute z-[5] -translate-x-1/2 -translate-y-1/2 cursor-pointer whitespace-nowrap rounded bg-[#080a09] px-1.5 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
+              onKeyDown={(event) => {
+                if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const root = rootRef.current?.getBoundingClientRect();
+                const label = event.currentTarget.getBoundingClientRect();
+                setWireMenu({ id: connection.id, x: label.left - (root?.left ?? 0), y: label.bottom - (root?.top ?? 0) });
+              }}
+              className={`group/label absolute z-[5] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[#080a09] px-1 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
               style={{ left: geometry.midpoint.x, top: geometry.midpoint.y }}
-              title="Клик — следующее свойство · ПКМ — меню"
+              title="ПКМ — меню связи"
             >
-              <span className="inline-flex items-center opacity-0 transition group-hover/label:opacity-60">←</span>
-              <span className="px-0.5">{PROP_RU[connection.property] ?? connection.property}</span>
-              <span className="inline-flex items-center opacity-0 transition group-hover/label:opacity-60">→</span>
-            </button>
+              {previous !== null && (
+                <button type="button" aria-label="Предыдущее свойство связи" title="Предыдущее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, previous)}>←</button>
+              )}
+              <span data-wire-property className="px-0.5">{PROP_RU[connection.property] ?? connection.property}</span>
+              {next !== null && (
+                <button type="button" aria-label="Следующее свойство связи" title="Следующее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, next)}>→</button>
+              )}
+            </div>
           );
         })}
 

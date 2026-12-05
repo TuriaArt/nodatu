@@ -1,4 +1,4 @@
-import type { NodeDef, PropDef } from "./types";
+import type { Connection, Graph, NodeDef, PropDef } from "./types";
 
 const n = (name: string, def: number, min = -1000, max = 1000, step = 1, unit?: string): PropDef => ({
   name,
@@ -562,4 +562,24 @@ export function compatibleProps(fromType: string, toType: string): PropDef[] {
   const to = NODE_MAP[toType];
   if (!from || !to) return [];
   return to.props.filter((prop) => prop.type === from.outputs);
+}
+
+/** Compatible properties not occupied by a different connection to the same node. */
+export function availableConnectionProps(graph: Graph, connection: Connection): PropDef[] {
+  const from = graph.nodes.find((node) => node.id === connection.from);
+  const to = graph.nodes.find((node) => node.id === connection.to);
+  if (!from || !to) return [];
+  const occupied = new Set(graph.connections
+    .filter((item) => item.to === connection.to && item.id !== connection.id)
+    .map((item) => item.property));
+  return compatibleProps(from.type, to.type).filter((prop) => !occupied.has(prop.name));
+}
+
+/** Wrap in either direction, skipping occupied inputs. Null means no alternative. */
+export function adjacentConnectionProperty(graph: Graph, connection: Connection, direction: -1 | 1): string | null {
+  const available = availableConnectionProps(graph, connection);
+  const index = available.findIndex((prop) => prop.name === connection.property);
+  if (index < 0) return available.length ? available[direction === 1 ? 0 : available.length - 1].name : null;
+  if (available.length < 2) return null;
+  return available[(index + direction + available.length) % available.length].name;
 }
