@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { GraphEditor, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
@@ -284,6 +285,7 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const clipboard = useRef<{ nodes: GraphNode[]; connections: Connection[] }>({ nodes: [], connections: [] });
   const renderRef = useRef<RenderHandle | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(graph, layerPreviewOrder) : graph, [graph, layerPreviewOrder]);
 
   useEffect(() => {
@@ -376,33 +378,31 @@ export default function App() {
     toast(`Открыт проект «${project.title}»`);
   };
 
-  const importProject = () => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".nod,.json,application/json";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const result = parseProjectImport(await file.text());
-        if (!result.ok) {
-          toast(`Импорт отклонён: ${result.error}`);
-          return;
-        }
-        const { graph: imported, title: importedTitle, settings } = result.project;
-        historyDispatch({ type: "load", graph: imported });
-        setTitle(importedTitle);
-        setRenderSettings(normalizeSettings(settings));
-        setSelectedIds([]);
-        setInspectId(null);
-        setInfoNodeId(null);
-        setPendingLink(null);
-        toast(`Импортирован ${file.name}`);
-      } catch {
-        toast("Не удалось прочитать файл проекта");
+  const importProject = () => importInputRef.current?.click();
+
+  const onImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = ""; // Allow selecting the same file again after an unsuccessful import.
+    if (!file) return;
+    try {
+      const result = parseProjectImport(await file.text());
+      if (!result.ok) {
+        toast(`Импорт отклонён: ${result.error}`);
+        return;
       }
-    };
-    input.click();
+      const { graph: imported, title: importedTitle, settings } = result.project;
+      historyDispatch({ type: "load", graph: imported });
+      setTitle(importedTitle);
+      setRenderSettings(normalizeSettings(settings));
+      setSelectedIds([]);
+      setInspectId(null);
+      setInfoNodeId(null);
+      setPendingLink(null);
+      toast(`Импортирован ${file.name}`);
+    } catch {
+      toast("Не удалось прочитать файл проекта");
+    }
   };
 
   const downloadProject = () => {
@@ -925,6 +925,7 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
+      <input ref={importInputRef} type="file" accept=".nod,.json,application/json" onChange={onImportFile} data-project-import hidden />
       <GraphEditor
         graph={graph}
         view={view}
