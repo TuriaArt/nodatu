@@ -803,6 +803,9 @@ export function DashboardModal({
   projectName,
   savedAt,
   user,
+  savedProjects,
+  activeProjectKey,
+  onOpenProject,
 }: {
   open: boolean;
   onClose: () => void;
@@ -811,6 +814,9 @@ export function DashboardModal({
   projectName: string;
   savedAt: string;
   user: { name: string; email: string } | null;
+  savedProjects: { key: string; title: string; savedAt: string }[];
+  activeProjectKey: string;
+  onOpenProject: (key: string) => void;
 }) {
   if (!open) return null;
   return (
@@ -849,6 +855,27 @@ export function DashboardModal({
           </div>
           <span className="hidden font-mono text-[10px] text-white/25 sm:inline">AUTOSAVED {savedAt}</span>
         </div>
+
+        {savedProjects.length > 0 && (
+          <section className="mb-5" aria-label="Сохранённые проекты">
+            <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/35">Сохранённые проекты</h3>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {savedProjects.map((project) => (
+                <button
+                  key={project.key}
+                  type="button"
+                  onClick={() => onOpenProject(project.key)}
+                  className="rounded-lg border border-white/[0.09] bg-white/[0.03] px-3 py-2 text-left transition hover:border-[var(--accent)]/35"
+                >
+                  <span className="block truncate text-[12px] text-white/80">{project.title}</span>
+                  <span className="mt-1 block font-mono text-[10px] text-white/35">
+                    {project.key === activeProjectKey ? "Текущий · " : ""}{project.savedAt}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="mb-5 grid gap-3 sm:grid-cols-3">
           <button
