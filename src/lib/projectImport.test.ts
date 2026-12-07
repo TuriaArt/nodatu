@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { GraphEvaluator } from "./engine";
+import { DEFAULT_RENDER, INITIAL_GRAPH } from "./initialGraph";
+import { defaultProps, NODE_MAP } from "./nodes";
+import { parseProjectImport, readGraph, validateProjectImport } from "./projectImport";
+import type { Connection, Graph, GraphNode } from "./types";
+
+type Fixture = { app: unknown; version?: unknown; title: unknown; settings: unknown; graph: Graph };
+
+function fixture(): Fixture {
+  return { app: "NodaTU", version: 2, title: "Lens Trails", settings: structuredClone(DEFAULT_RENDER), graph: structuredClone(INITIAL_GRAPH) };
+}
+
+function modified(change: (project: Fixture) => void): string {
+  const project = fixture();
+  change(project);
+  return JSON.stringify(project);
+}
+
+const corruptCases: [string, string, string][] = [
+  ["invalid JSON", "{ invalid json", "некорректный JSON"],
+  ["foreign app without graph", JSON.stringify({ app: "Other", data: 42 }), "не является проектом NodaTU"],
+  ["foreign app with graph", modified((x) => { x.app = "Other"; x.graph = { nodes: [], connections: [] }; }), "не является проектом NodaTU"],
+  ["unknown version", modified((x) => { x.version = 999; }), "Неподдерживаемая версия"],
+  ["missing version", modified((x) => { delete x.version; }), "Неподдерживаемая версия"],
+  ["string version", modified((x) => { x.version = "2"; }), "Неподдерживаемая версия"],
+  ["nodes is not an array", modified((x) => { x.graph.nodes = {} as GraphNode[]; }), "массивы nodes и connections"],
+  ["connections is null", modified((x) => { x.graph.connections = null as unknown as Connection[]; }), "массивы nodes и connections"],
+  ["original null-node diagnostic", JSON.stringify({ app: "NodaTU", version: 2, title: "Broken", graph: { nodes: [null], connections: [] } }), "Узел 1: нужен объект с непустым id"],
+  ["null node", modified((x) => { x.graph.nodes[0] = null as unknown as GraphNode; }), "Узел 1: нужен объект с непустым id"],
+  ["empty node", modified((x) => { x.graph.nodes[0] = {} as GraphNode; }), "Узел 1: нужен объект с непустым id"],
+  ["missing node id", modified((x) => { delete (x.graph.nodes[0] as Partial<GraphNode>).id; }), "Узел 1: нужен объект с непустым id"],
+  ["duplicate node id", modified((x) => { x.graph.nodes[1].id = x.graph.nodes[0].id; }), "повторяется id узла"],
+  ["unknown node type", modified((x) => { x.graph.nodes[0].type = "Unknown"; }), "неизвестный тип"],
+  ["invalid coordinates", modified((x) => { x.graph.nodes[0].x = "bad" as unknown as number; }), "некорректные координаты"],
+  ["null node props", modified((x) => { x.graph.nodes[0].props = null as unknown as GraphNode["props"]; }), "свойства должны быть объектом"],
+  ["invalid property value", modified((x) => { x.graph.nodes[0].props.speed = [] as unknown as number; }), "некорректное свойство"],
+  ["missing source", modified((x) => { x.graph.connections[0].from = "missing"; }), "ссылка на отсутствующий узел"],
+  ["missing destination", modified((x) => { x.graph.connections[0].to = "missing"; }), "ссылка на отсутствующий узел"],
+  ["missing connection property", modified((x) => { x.graph.connections[0].property = ""; }), "не указано свойство"],
+  ["duplicate connection id", modified((x) => { x.graph.connections.push({ ...x.graph.connections[0] }); }), "повторяется id связи"],
+  ["duplicate occupied input", modified((x) => { x.graph.connections.push({ ...x.graph.connections[0], id: "another" }); }), "вход уже занят"],
+  ["invalid settings", modified((x) => { x.settings = { speed: "fast", transparency: false }; }), "Некорректные настройки"],
+];
+
+describe("strict project import", () => {
+  it.each(corruptCases)("rejects %s", (_name, file, reason) => {
+    const result = parseProjectImport(file);
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Invalid project was accepted");
+    expect(result.error).toContain(reason);
+  });
+
+  it("accepts the actual version 2 starter graph without changing the input", () => {
+    const input = fixture();
+    const before = structuredClone(input);
+    const result = validateProjectImport(input);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.project.graph).toEqual(INITIAL_GRAPH);
+    expect(result.project.settings).toEqual(DEFAULT_RENDER);
+    expect(input).toEqual(before);
+  });
+
+  it("rejects invalid types in otherwise valid nodes and connections", () => {
+    const file = modified((x) => { x.graph.nodes[0].props.speed = "wrong"; });
+    const result = parseProjectImport(file);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("неверный тип свойства speed");
+    const badConnection = modified((x) => { x.graph.connections[0] = null as unknown as Connection; });
+    expect(parseProjectImport(badConnection).ok).toBe(false);
+  });
+});
+
+describe("saved graph recovery and evaluation", () => {
+  it("skips a broken node and its dangling connection while preserving valid elements", () => {
+    const graph = structuredClone(INITIAL_GRAPH);
+    graph.nodes[0] = null as unknown as GraphNode;
+    const result = readGraph(graph, true);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.skipped).toBe(2);
+    expect(result.graph.nodes).toHaveLength(8);
+    expect(result.graph.connections).toHaveLength(7);
+    expect(result.graph.connections.some((connection) => connection.from === "n-counter")).toBe(false);
+    expect(readGraph(graph, false).ok).toBe(false);
+  });
+
+  it("evaluates an actual Number to Circle connection", () => {
+    const number: GraphNode = { id: "number", type: "Number", x: 0, y: 0, shape: NODE_MAP.Number.shape, props: { ...defaultProps("Number"), value: 35 } };
+    const circle: GraphNode = { id: "circle", type: "Circle", x: 100, y: 0, shape: NODE_MAP.Circle.shape, props: defaultProps("Circle") };
+    const graph: Graph = { nodes: [number, circle], connections: [{ id: "wire", from: "number", to: "circle", property: "radius" }] };
+    const result = new GraphEvaluator().evaluate(graph, { time: 0, width: 800, height: 600, pointer: { x: 0, y: 0 }, playing: true });
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ id: "circle", kind: "shape", shape: "circle", size: 35 });
+  });
+});

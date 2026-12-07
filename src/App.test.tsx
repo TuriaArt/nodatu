@@ -1,0 +1,194 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import App from "./App";
+import { DEFAULT_RENDER } from "./lib/initialGraph";
+import type { Graph } from "./lib/types";
+
+const PROJECT_KEY = "nodatu-project-v1";
+const ACTIVE_KEY = "nodatu-active-project-v1";
+
+function stored(key = PROJECT_KEY): { title: string; graph: Graph } {
+  const raw = localStorage.getItem(key);
+  if (raw === null) throw new Error(`No saved project in ${key}`);
+  return JSON.parse(raw) as { title: string; graph: Graph };
+}
+
+async function waitForSave(key = PROJECT_KEY) {
+  await waitFor(() => expect(localStorage.getItem(key)).not.toBeNull(), { timeout: 3000 });
+}
+
+function menu(label: string) {
+  fireEvent.click(screen.getByTitle("Главное меню"));
+  fireEvent.click(screen.getByText(label));
+}
+
+function wireProperty(id: string): string | null {
+  return document.querySelector(`[data-wire-label="${id}"] [data-wire-property]`)?.textContent ?? null;
+}
+
+/** Start a wire, release it on empty space, and finish it on a compatible node. */
+function connect(fromId: string, toId: string) {
+  const edge = document.querySelector(`[data-node-id="${fromId}"] [data-node-edge="right"]`);
+  const target = document.querySelector(`[data-node-id="${toId}"]`);
+  if (!edge || !target) throw new Error("Connection nodes are missing");
+  fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
+  fireEvent.pointerUp(window, { button: 0, clientX: 300, clientY: 300 });
+  fireEvent.pointerDown(target, { button: 0, clientX: 300, clientY: 300 });
+}
+
+beforeEach(() => { localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+describe("the actual editor", () => {
+  it("creates and deletes a node and removes connections attached to a deleted node", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const originalIds = new Set([...container.querySelectorAll<HTMLElement>("[data-node-id]")].map((node) => node.dataset.nodeId));
+    const tile = [...container.querySelectorAll("[data-node-tile]")].find((node) => node.textContent?.trim() === "Число");
+    if (!tile) throw new Error("Number node is missing from the library");
+    fireEvent.click(tile);
+    const added = [...container.querySelectorAll<HTMLElement>("[data-node-id]")].find((node) => !originalIds.has(node.dataset.nodeId));
+    expect(added).toBeDefined();
+    await waitFor(() => expect(stored().graph.nodes.some((node) => node.id === added!.dataset.nodeId && node.type === "Number")).toBe(true), { timeout: 3000 });
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(container.querySelector(`[data-node-id="${added!.dataset.nodeId}"]`)).toBeNull();
+
+    const wave = container.querySelector('[data-node-id="n-wave"]');
+    if (!wave) throw new Error("Wave node is missing");
+    fireEvent.pointerDown(wave, { button: 0, clientX: 90, clientY: 600 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 90, clientY: 600 });
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(container.querySelector('[data-node-id="n-wave"]')).toBeNull();
+    expect(container.querySelector('[data-wire-label="c-wave-radius"]')).toBeNull();
+    await waitFor(() => {
+      expect(stored().graph.nodes.some((node) => node.id === "n-wave")).toBe(false);
+      expect(stored().graph.connections.some((connection) => connection.from === "n-wave" || connection.to === "n-wave")).toBe(false);
+    }, { timeout: 3000 });
+  });
+
+  it("connects nodes through the editor and assigns the first free compatible input", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    connect("n-counter-hue", "n-circle");
+    await waitFor(() => {
+      const connection = stored().graph.connections.find((item) => item.from === "n-counter-hue" && item.to === "n-circle");
+      expect(connection?.property).toBe("x"); // radius is already occupied by Wave
+      expect(container.querySelector(`[data-wire-label="${connection?.id}"]`)).not.toBeNull();
+    }, { timeout: 3000 });
+  });
+
+  it("saves copies in distinct slots and reopens the original and copy", async () => {
+    const view = render(<App />);
+    await waitForSave();
+    const original = localStorage.getItem(PROJECT_KEY);
+    menu("Сохранить копию");
+    const key = localStorage.getItem(ACTIVE_KEY);
+    expect(key).toMatch(/^nodatu-project-v1:slot:/);
+    expect(key).not.toBe(PROJECT_KEY);
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+    expect(stored(key!).title).toBe("Lens Trails copy");
+    fireEvent.change(screen.getByLabelText("Название проекта"), { target: { value: "Моя копия" } });
+    await waitFor(() => expect(stored(key!).title).toBe("Моя копия"), { timeout: 3000 });
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+
+    view.unmount();
+    render(<App />);
+    expect((screen.getByLabelText("Название проекта") as HTMLInputElement).value).toBe("Моя копия");
+    fireEvent.click(screen.getByTitle("NodaTU · Проекты"));
+    const list = screen.getByLabelText("Сохранённые проекты");
+    fireEvent.click(within(list).getByText("Lens Trails", { selector: "span" }));
+    expect((screen.getByLabelText("Название проекта") as HTMLInputElement).value).toBe("Lens Trails");
+    fireEvent.click(screen.getByTitle("NodaTU · Проекты"));
+    fireEvent.click(within(screen.getByLabelText("Сохранённые проекты")).getByText("Моя копия", { selector: "span" }));
+    expect((screen.getByLabelText("Название проекта") as HTMLInputElement).value).toBe("Моя копия");
+    menu("Сохранить копию");
+    const secondKey = localStorage.getItem(ACTIVE_KEY);
+    expect(secondKey).not.toBe(key);
+    expect(stored(key!).title).toBe("Моя копия");
+    expect(stored(secondKey!).title).toBe("Моя копия copy");
+  });
+
+  it("rejects a corrupt import without changing the current slot, then loads a valid file", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    menu("Сохранить копию");
+    await new Promise((resolve) => setTimeout(resolve, 850)); // Let the copy's pending autosave finish.
+    const active = localStorage.getItem(ACTIVE_KEY)!;
+    const original = localStorage.getItem(PROJECT_KEY);
+    const before = localStorage.getItem(active);
+    const snapshot = stored(active);
+    const input = container.querySelector<HTMLInputElement>("[data-project-import]");
+    if (!input) throw new Error("Import input is missing");
+    const bad = new File([JSON.stringify({ app: "Other", version: 999, title: "Foreign", settings: DEFAULT_RENDER, graph: { nodes: [], connections: [] } })], "foreign.json", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [bad] } });
+    expect((await screen.findByText(/Импорт отклонён: Файл не является проектом NodaTU/)).textContent).toContain("Импорт отклонён");
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    expect(localStorage.getItem(active)).toBe(before);
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(9);
+    expect((screen.getByLabelText("Название проекта") as HTMLInputElement).value).toBe("Lens Trails copy");
+
+    const removed = snapshot.graph.nodes[0].id;
+    const graph: Graph = {
+      nodes: snapshot.graph.nodes.filter((node) => node.id !== removed),
+      connections: snapshot.graph.connections.filter((connection) => connection.from !== removed && connection.to !== removed),
+    };
+    const valid = new File([JSON.stringify({ app: "NodaTU", version: 2, title: "Imported", settings: DEFAULT_RENDER, graph })], "valid.nod", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [valid] } });
+    await screen.findByText("Импортирован valid.nod");
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(8);
+    await waitFor(() => {
+      expect(stored(active).title).toBe("Imported");
+      expect(stored(active).graph.nodes).toHaveLength(8);
+    }, { timeout: 3000 });
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+  });
+
+  it("recovers a damaged saved graph without overwriting it automatically", async () => {
+    const first = render(<App />);
+    await waitForSave();
+    first.unmount();
+    const damaged = stored();
+    damaged.graph.nodes[0] = null as unknown as Graph["nodes"][number];
+    const original = JSON.stringify(damaged);
+    localStorage.setItem(PROJECT_KEY, original);
+    const { container } = render(<App />);
+    expect(screen.getByRole("alert").textContent).toContain("Пропущено 2 повреждённых элементов");
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(8);
+    expect(container.querySelectorAll("[data-wire]")).toHaveLength(7);
+    // A genuine timer, longer than the editor's 700 ms autosave delay.
+    await new Promise((resolve) => setTimeout(resolve, 850));
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+    fireEvent.click(within(screen.getByRole("alert")).getByText("Сохранить копию"));
+    expect(localStorage.getItem(PROJECT_KEY)).toBe(original);
+    const key = localStorage.getItem(ACTIVE_KEY);
+    expect(stored(key!).graph.nodes).toHaveLength(8);
+    expect(stored(key!).graph.connections).toHaveLength(7);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("switches real wire controls in both directions, skipping occupied inputs", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    connect("n-counter-hue", "n-circle"); // occupies x; Wave already controls radius
+    const label = container.querySelector('[data-wire-label="c-wave-radius"]');
+    if (!label) throw new Error("Wave connection is missing");
+    const arrows = within(label as HTMLElement);
+    expect(wireProperty("c-wave-radius")).toBe("радиус");
+    fireEvent.click(arrows.getByRole("button", { name: "Следующее свойство связи" }));
+    expect(wireProperty("c-wave-radius")).toBe("Y");
+    fireEvent.click(arrows.getByRole("button", { name: "Предыдущее свойство связи" }));
+    expect(wireProperty("c-wave-radius")).toBe("радиус");
+    fireEvent.click(arrows.getByRole("button", { name: "Предыдущее свойство связи" }));
+    expect(wireProperty("c-wave-radius")).toBe("стороны");
+    fireEvent.click(arrows.getByRole("button", { name: "Следующее свойство связи" }));
+    expect(wireProperty("c-wave-radius")).toBe("радиус");
+    expect(container.querySelectorAll('[data-wire-label="c-color-fill"] button')).toHaveLength(0);
+    await waitFor(() => {
+      const connections = stored().graph.connections;
+      expect(connections.find((item) => item.id === "c-wave-radius")?.property).toBe("radius");
+      expect(connections.find((item) => item.from === "n-counter-hue" && item.to === "n-circle")?.property).toBe("x");
+    }, { timeout: 3000 });
+  });
+});
