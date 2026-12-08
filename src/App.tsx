@@ -30,6 +30,8 @@ import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
+import { useMediaAssets } from "./hooks/useMediaAssets";
+import { deleteMedia, isLocalMedia, saveMedia } from "./lib/mediaAssets";
 import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
 
@@ -286,7 +288,17 @@ export default function App() {
   const clipboard = useRef<{ nodes: GraphNode[]; connections: Connection[] }>({ nodes: [], connections: [] });
   const renderRef = useRef<RenderHandle | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(graph, layerPreviewOrder) : graph, [graph, layerPreviewOrder]);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const projectRef = useRef(projectKey);
+  projectRef.current = projectKey;
+  const mediaRevision = useRef({ graph, projectKey, value: 0 });
+  if (mediaRevision.current.graph !== graph || mediaRevision.current.projectKey !== projectKey) {
+    mediaRevision.current = { graph, projectKey, value: mediaRevision.current.value + 1 };
+  }
+  const mediaRequests = useRef(new Map<string, symbol>());
+  const { graph: mediaGraph, statuses: mediaStatuses } = useMediaAssets(graph);
+  const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(mediaGraph, layerPreviewOrder) : mediaGraph, [mediaGraph, layerPreviewOrder]);
 
   useEffect(() => {
     if (!layerFeedback) return;
@@ -301,6 +313,40 @@ export default function App() {
   };
 
   const commit = (next: Graph) => historyDispatch({ type: "commit", next });
+
+  const attachMedia = async (nodeId: string, file: File) => {
+    const request = Symbol();
+    mediaRequests.current.set(nodeId, request);
+    const initialGraph = graphRef.current;
+    const initialProject = projectRef.current;
+    const initialRevision = mediaRevision.current.value;
+    try {
+      const src = await saveMedia(file);
+      if (mediaRequests.current.get(nodeId) !== request) {
+        void deleteMedia(src).catch(() => undefined);
+        return;
+      }
+      mediaRequests.current.delete(nodeId);
+      // Never apply a completed asynchronous upload to a changed graph/project,
+      // including one that was changed and then restored with undo.
+      if (mediaRevision.current.value !== initialRevision || graphRef.current !== initialGraph || projectRef.current !== initialProject) {
+        void deleteMedia(src).catch(() => undefined);
+        toast("Граф изменился во время сохранения файла — выберите файл заново");
+        return;
+      }
+      commit({ ...initialGraph, nodes: initialGraph.nodes.map((node) => node.id === nodeId
+        ? { ...node, props: { ...node.props, src } } : node) });
+      toast(`Файл «${file.name}» сохранён в браузере`);
+    } catch {
+      if (mediaRequests.current.get(nodeId) !== request) return;
+      mediaRequests.current.delete(nodeId);
+      toast("Не удалось сохранить файл в браузере. Проверьте доступность хранилища и свободное место");
+    }
+  };
+  const detachMedia = (nodeId: string) => {
+    mediaRequests.current.delete(nodeId);
+    updateNodeProp(nodeId, "src", "");
+  };
 
   const snapshot = useMemo(() => ({ graph: withoutSessionMedia(graph), title, settings: renderSettings }), [graph, title, renderSettings]);
 
@@ -415,7 +461,9 @@ export default function App() {
       anchor.download = `${title.toLowerCase().replace(/\s+/g, "-") || "nodatu"}.nod`;
       anchor.click();
       URL.revokeObjectURL(url);
-      toast("Проект экспортирован в .nod");
+      toast(graph.nodes.some((node) => isLocalMedia(node.props.src))
+        ? ".nod не содержит локальные медиа: на другом устройстве выберите файлы заново"
+        : "Проект экспортирован в .nod");
     } catch {
       toast("Ошибка экспорта");
     }
@@ -1115,7 +1163,9 @@ export default function App() {
           onDuplicate={duplicateNode}
           onDelete={(id) => deleteNodes([id])}
           onDisconnect={disconnect}
-          onToast={toast}
+          onAttachMedia={attachMedia}
+          onDetachMedia={detachMedia}
+          mediaStatus={typeof inspected.props.src === "string" ? mediaStatuses[inspected.props.src] : undefined}
         />
       )}
 

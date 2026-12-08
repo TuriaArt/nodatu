@@ -524,7 +524,7 @@ export function ExportModal({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[11px] text-white/65">Файл проекта</p>
-              <p className="font-mono text-[10px] text-white/25">.nod · граф и настройки</p>
+              <p className="font-mono text-[10px] text-white/25">.nod · граф и настройки; локальные медиа в файл не включены. На другом устройстве их нужно выбрать заново.</p>
             </div>
             <button
               type="button"

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { isLocalMedia } from "../lib/mediaAssets";
+import type { MediaStatus } from "../hooks/useMediaAssets";
 import type { GraphNode, PropDef, PropValue, Vec2 } from "../lib/types";
 import { Icon } from "./Icons";
 
@@ -22,7 +24,9 @@ interface PropertiesPanelProps {
   onDuplicate: (nodeId: string) => void;
   onDelete: (nodeId: string) => void;
   onDisconnect: (connectionId: string) => void;
-  onToast?: (message: string) => void;
+  onAttachMedia: (nodeId: string, file: File) => void;
+  onDetachMedia: (nodeId: string) => void;
+  mediaStatus?: MediaStatus;
 }
 
 const FAMILY_RU: Record<string, string> = {
@@ -48,14 +52,17 @@ function labelFor(name: string) {
   return PROP_LABEL_RU[name] ?? name.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
 }
 
-function MediaRow({ node, onUpdate, onToast }: Pick<PropertiesPanelProps, "node" | "onUpdate" | "onToast">) {
+function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "mediaStatus">) {
   const isVideo = node.type === "Video";
   const src = typeof node.props.src === "string" ? node.props.src : "";
+  const status = !src ? (isVideo ? "mp4 / webm" : "png / jpg / webp")
+    : isLocalMedia(src) && mediaStatus === "missing" ? "нет файла"
+    : isLocalMedia(src) && mediaStatus !== "ready" ? "загрузка файла…" : "файл подключён";
   return (
-    <div className="compact-media-row">
+    <div className="compact-media-row" title="Файлы хранятся в этом браузере и могут быть удалены при очистке его данных. Откреплённые файлы пока не очищаются автоматически.">
       <span className="min-w-0 truncate text-[12px] text-white/65">
         {isVideo ? "Видео" : "Изображение"}
-        <span className="ml-2 text-white/40">{src ? "файл подключён" : isVideo ? "mp4 / webm" : "png / jpg / webp"}</span>
+        <span className="ml-2 text-white/40" role={mediaStatus === "missing" ? "alert" : undefined} title={mediaStatus === "missing" ? "Файл недоступен — выберите его заново" : undefined}>{status}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1">
         <label className="compact-action cursor-pointer">
@@ -69,14 +76,13 @@ function MediaRow({ node, onUpdate, onToast }: Pick<PropertiesPanelProps, "node"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              onUpdate(node.id, "src", URL.createObjectURL(file));
-              onToast?.(`Файл «${file.name}» подключён к узлу`);
+              onAttachMedia(node.id, file);
               event.target.value = "";
             }}
           />
         </label>
         {src && (
-          <button type="button" onClick={() => onUpdate(node.id, "src", "")} className="compact-icon-button hover:text-[#ff9b9b]" title="Открепить медиа">
+          <button type="button" onClick={() => onDetachMedia(node.id)} className="compact-icon-button hover:text-[#ff9b9b]" title="Открепить медиа">
             <Icon name="trash" size={12} />
           </button>
         )}
@@ -234,7 +240,7 @@ function PropertyRow({ prop, value, connected, onChange, onDisconnect }: {
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onToggleBypass, onDuplicate, onDelete, onDisconnect, onToast }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onToggleBypass, onDuplicate, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => !prop.hidden) ?? [];
@@ -326,7 +332,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
         </button>
       </div>
 
-      {isMedia && <MediaRow node={node} onUpdate={onUpdate} onToast={onToast} />}
+      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (
           <ColorWheel node={node} onChange={(patch) => {
