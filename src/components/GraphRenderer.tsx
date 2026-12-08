@@ -54,7 +54,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const evaluator = new GraphEvaluator();
-    const renderer = new SceneRenderer();
+    const renderer = new SceneRenderer(() => kickRef.current());
     const layerSurface = document.createElement("canvas");
     const frame: FrameContext = { time: 0, width: 1, height: 1, pointer: { x: 0, y: 0 }, playing: true };
     evaluator.sampler = (figure, x, y) => renderer.sampleLuminance(figure, frame, x, y);
@@ -111,6 +111,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       disposed = true;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      renderer.dispose();
       canvas.removeEventListener("pointermove", onMove);
       kickRef.current = () => undefined;
     };

@@ -806,6 +806,20 @@ export class SceneRenderer {
   private videos = new Map<string, HTMLVideoElement>();
   private sampler = document.createElement("canvas");
 
+  constructor(private onMediaReady: () => void = () => undefined) {}
+
+  dispose(): void {
+    for (const video of this.videos.values()) {
+      video.pause();
+      video.onloadeddata = null;
+      video.removeAttribute("src");
+      video.load();
+    }
+    for (const image of this.images.values()) image.onload = null;
+    this.videos.clear();
+    this.images.clear();
+  }
+
   render(ctx: CanvasRenderingContext2D, graph: Graph, figures: Figure[], frame: FrameContext, transparent: boolean): void {
     const { width: W, height: H } = frame;
     this.poolIndex = 0;
@@ -854,12 +868,18 @@ export class SceneRenderer {
     for (const node of graph.nodes) {
       if (node.type !== "Image" && node.type !== "Video") continue;
       const src = typeof node.props.src === "string" ? node.props.src : "";
-      if (!src) continue;
+      if (!src) {
+        this.images.delete(node.id);
+        this.videos.get(node.id)?.pause();
+        this.videos.delete(node.id);
+        continue;
+      }
       if (node.type === "Image") {
         let img = this.images.get(node.id);
         if (!img || img.dataset.src !== src) {
           img = new Image();
           img.dataset.src = src;
+          img.onload = () => this.onMediaReady();
           img.src = src;
           this.images.set(node.id, img);
         }
@@ -876,6 +896,7 @@ export class SceneRenderer {
         video.loop = node.props.loop !== false;
         video.autoplay = false;
         video.preload = "auto";
+        video.onloadeddata = () => this.onMediaReady();
         video.src = src;
         this.videos.set(node.id, video);
       }
