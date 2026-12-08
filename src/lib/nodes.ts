@@ -129,8 +129,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "audio",
     shape: "circle",
     outputs: "number",
-    description: "Живой аудиовход, преобразованный в число, с анализатором частот.",
-    props: [n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("floor", 0, -100, 100)],
+    description: "Анализирует заданный диапазон частот живого входа или локального аудиофайла.",
+    props: [n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("gate", 0, 0, 100, 1, "%"), n("floor", 0, -100, 100)],
     accent: "grey",
   },
   {
