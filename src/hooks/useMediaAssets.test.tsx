@@ -30,6 +30,21 @@ describe("resolving local media", () => {
     expect(revoke).toHaveBeenCalledWith("blob:temporary");
   });
 
+  it("keeps existing URLs stable when another asset is added", async () => {
+    vi.mocked(loadMedia).mockResolvedValue(new Blob(["asset"]));
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const view = renderHook(({ extra }) => useMediaAssets({ nodes: extra ? [node("a", "nodatu-media:one"), node("b", "nodatu-media:two")] : [node("a", "nodatu-media:one")], connections: [] }), { initialProps: { extra: false } });
+    await waitFor(() => expect(view.result.current.statuses["nodatu-media:one"]).toBe("ready"));
+    view.rerender({ extra: true });
+    await waitFor(() => expect(view.result.current.statuses["nodatu-media:two"]).toBe("ready"));
+    expect(view.result.current.graph.nodes[0].props.src).toBe("blob:one");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(revoke).not.toHaveBeenCalled();
+    view.unmount();
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
   it("ignores a stale load after switching graphs and reports unavailable assets", async () => {
     let finish!: (blob: Blob | null) => void;
     vi.mocked(loadMedia).mockImplementation((id) => id.endsWith("old")

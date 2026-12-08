@@ -1,3 +1,5 @@
+import { frequencyLevel } from "./audioAnalysis";
+
 /* Shared live-input state read by the render engine (Audio and MIDI CC nodes). */
 
 export type AudioInputSource = "microphone" | "system";
@@ -77,7 +79,7 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
     if (request !== audioRequest) throw new DOMException("Захват отменён", "AbortError");
 
     const analyser = context.createAnalyser();
-    analyser.fftSize = 256;
+    analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.72;
     context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);
     // Keep the old input until its replacement was granted and has a usable audio track.
@@ -125,6 +127,13 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
     if (request === audioRequest) { audioStore.error = message; publishAudio(); }
     throw new Error(message);
   }
+}
+
+export function liveAudioLevel(minHz: number, maxHz: number): number {
+  if (!audioStore.enabled || !analyserNode || !audioContext || audioContext.state !== "running") return 0;
+  const data = new Uint8Array(analyserNode.frequencyBinCount);
+  analyserNode.getByteFrequencyData(data);
+  return frequencyLevel(data, audioContext.sampleRate, analyserNode.fftSize, minHz, maxHz);
 }
 
 export function disableAudio(): void {

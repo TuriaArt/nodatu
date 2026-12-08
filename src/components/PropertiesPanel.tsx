@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { fileAudioLevel, fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
+import { liveAudioLevel } from "../lib/stores";
 import { isLocalMedia } from "../lib/mediaAssets";
 import type { MediaStatus } from "../hooks/useMediaAssets";
 import type { GraphNode, PropDef, PropValue, Vec2 } from "../lib/types";
@@ -45,7 +47,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", bounciness: "Упругость", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Цветов", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
-  minFrequency: "Мин. частота", maxFrequency: "Макс. частота", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
+  minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };
 
 function labelFor(name: string) {
@@ -54,14 +56,23 @@ function labelFor(name: string) {
 
 function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "mediaStatus">) {
   const isVideo = node.type === "Video";
+  const isAudio = node.type === "Audio";
+  const [audioStatus, setAudioStatus] = useState(() => fileAudioStatus(node.id));
+  useEffect(() => {
+    if (!isAudio) return;
+    const refresh = () => setAudioStatus(fileAudioStatus(node.id));
+    refresh();
+    return subscribeFileAudio(refresh);
+  }, [isAudio, node.id]);
   const src = typeof node.props.src === "string" ? node.props.src : "";
-  const status = !src ? (isVideo ? "mp4 / webm" : "png / jpg / webp")
+  const status = !src ? (isAudio ? "живой вход" : isVideo ? "mp4 / webm" : "png / jpg / webp")
     : isLocalMedia(src) && mediaStatus === "missing" ? "нет файла"
     : isLocalMedia(src) && mediaStatus !== "ready" ? "загрузка файла…" : "файл подключён";
   return (
+    <>
     <div className="compact-media-row" title="Файлы хранятся в этом браузере и могут быть удалены при очистке его данных. Откреплённые файлы пока не очищаются автоматически.">
       <span className="min-w-0 truncate text-[12px] text-white/65">
-        {isVideo ? "Видео" : "Изображение"}
+        {isAudio ? "Аудио" : isVideo ? "Видео" : "Изображение"}
         <span className="ml-2 text-white/40" role={mediaStatus === "missing" ? "alert" : undefined} title={mediaStatus === "missing" ? "Файл недоступен — выберите его заново" : undefined}>{status}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1">
@@ -70,9 +81,9 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<Prop
           {src ? "Заменить" : "Выбрать файл"}
           <input
             type="file"
-            accept={isVideo ? "video/*" : "image/*"}
+            accept={isAudio ? "audio/*" : isVideo ? "video/*" : "image/*"}
             className="hidden"
-            aria-label={isVideo ? "Выбрать видеофайл" : "Выбрать изображение"}
+            aria-label={isAudio ? "Выбрать аудиофайл" : isVideo ? "Выбрать видеофайл" : "Выбрать изображение"}
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
@@ -88,7 +99,30 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<Prop
         )}
       </div>
     </div>
+    {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
+      <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
+      {src && <button type="button" className="compact-action" onClick={unlockFileAudio}>Включить звук</button>}
+    </div>}
+    {isAudio && <AudioBandMeter node={node} />}
+    </>
   );
+}
+
+function AudioBandMeter({ node }: { node: GraphNode }) {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      const min = Number(node.props.minFrequency ?? 20);
+      const max = Number(node.props.maxFrequency ?? 2000);
+      setLevel(node.props.src ? fileAudioLevel(node.id, min, max) : liveAudioLevel(min, max));
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 120);
+    return () => window.clearInterval(timer);
+  }, [node]);
+  return <div className="flex items-center gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50" title="Средняя амплитуда до усиления и порога; при подключённых свойствах показаны значения, заданные вручную">
+    <span>Уровень диапазона</span><span className="h-1 flex-1 bg-white/10"><span className="block h-full bg-[var(--accent)]" style={{ width: `${level * 100}%` }} /></span><span data-audio-band>{Math.round(level * 100)}%</span>
+  </div>;
 }
 
 function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Record<string, PropValue>) => void }) {
@@ -245,7 +279,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => !prop.hidden) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
-  const isMedia = node.type === "Image" || node.type === "Video";
+  const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
   const isColor = node.type === "Color";
   const availableWidth = viewport.width - 24;
   const bodyBudget = Math.max(56, Math.min(264, viewport.height - Math.min(76, viewport.height * 0.2) - 88 - (isMedia ? 36 : 0)));

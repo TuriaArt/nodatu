@@ -1,6 +1,8 @@
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
-import { audioStore, midiStore } from "./stores";
+import { liveAudioLevel, midiStore } from "./stores";
+import { fileAudioLevel } from "./audioFiles";
+import { audioOutput } from "./audioAnalysis";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -543,8 +545,14 @@ export class GraphEvaluator {
         const a = base + t * num(p.speed);
         return { type: "point", value: { x: num(p.x) + Math.cos(a) * 140, y: num(p.y) + Math.sin(a) * 140, rot: num(p.angle) } };
       }
-      case "Audio":
-        return { type: "number", value: num(p.floor) + audioStore.level * num(p.gain) * 100 };
+      case "Audio": {
+        const minHz = num(p.minFrequency, 20);
+        const maxHz = num(p.maxFrequency, 2000);
+        const level = node.props._localAudio === true
+          ? fileAudioLevel(node.id, minHz, maxHz)
+          : liveAudioLevel(minHz, maxHz);
+        return { type: "number", value: audioOutput(level, num(p.gain, 1), num(p.gate), num(p.floor)) };
+      }
       case "MIDI CC": {
         const live = midiStore.values.get(`${Math.round(num(p.channel, 1))}:${Math.round(num(p.cc, 1))}`);
         return { type: "number", value: live ?? num(p.value) };

@@ -31,6 +31,7 @@ import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
 import { useMediaAssets } from "./hooks/useMediaAssets";
+import { disposeFileAudio, syncFileAudio, unlockFileAudio } from "./lib/audioFiles";
 import { deleteMedia, isLocalMedia, saveMedia } from "./lib/mediaAssets";
 import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
@@ -300,6 +301,9 @@ export default function App() {
   const { graph: mediaGraph, statuses: mediaStatuses } = useMediaAssets(graph);
   const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(mediaGraph, layerPreviewOrder) : mediaGraph, [mediaGraph, layerPreviewOrder]);
 
+  useEffect(() => { syncFileAudio(mediaGraph, playing); }, [mediaGraph, playing]);
+  useEffect(() => () => disposeFileAudio(), []);
+
   useEffect(() => {
     if (!layerFeedback) return;
     const timer = window.setTimeout(() => setLayerFeedback(null), 3500);
@@ -315,6 +319,7 @@ export default function App() {
   const commit = (next: Graph) => historyDispatch({ type: "commit", next });
 
   const attachMedia = async (nodeId: string, file: File) => {
+    if (graphRef.current.nodes.find((node) => node.id === nodeId)?.type === "Audio") unlockFileAudio();
     const request = Symbol();
     mediaRequests.current.set(nodeId, request);
     const initialGraph = graphRef.current;
@@ -1017,7 +1022,7 @@ export default function App() {
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}
-        onTogglePlay={() => setPlaying((value) => !value)}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => node.type === "Audio" && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         title={title}
         renderRef={renderRef}
         onSnapshot={saveStill}
@@ -1039,7 +1044,7 @@ export default function App() {
         title={title}
         onTitleChange={setTitle}
         playing={playing}
-        onTogglePlay={() => setPlaying((value) => !value)}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => node.type === "Audio" && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         layerCount={layerChains.length}
         onLayers={() => setLayersOpen((value) => !value)}
         layersOpen={layersOpen}
