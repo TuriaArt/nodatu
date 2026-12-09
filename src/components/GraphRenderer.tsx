@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { Graph } from "../lib/types";
 import { GraphEvaluator, SceneRenderer, type FrameContext } from "../lib/engine";
 import { renderLayerComposition } from "../lib/layers";
+import { clearInspection, inspectFrame } from "../lib/liveInspection";
 
 export interface RenderHandle {
   capture: () => string | null;
@@ -62,6 +63,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     let raf = 0;
     let disposed = false;
     let last = performance.now();
+    let lastInspection = -Infinity;
 
     const draw = (now: number) => {
       raf = 0;
@@ -77,7 +79,15 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       frame.pointer.y = s.pointer.y;
       frame.playing = s.playing;
       const figures = evaluator.evaluate(s.graph, frame);
+      let inspection: ReturnType<typeof inspectFrame> = null;
+      if (!s.playing || now - lastInspection >= 1000 / 15) {
+        lastInspection = now;
+        inspection = inspectFrame(evaluator, s.graph, frame);
+        renderer.onFigureDrawn = inspection;
+      } else renderer.onFigureDrawn = null;
       renderLayerComposition(ctx, renderer, s.graph, figures, frame, s.transparent, layerSurface);
+      inspection?.finish();
+      renderer.onFigureDrawn = null;
       if (s.playing) raf = requestAnimationFrame(draw);
     };
     const kick = () => {
@@ -111,6 +121,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       disposed = true;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      clearInspection(evaluator);
       renderer.dispose();
       canvas.removeEventListener("pointermove", onMove);
       kickRef.current = () => undefined;
