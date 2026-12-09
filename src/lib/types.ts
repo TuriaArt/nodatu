@@ -63,6 +63,9 @@ export interface Graph {
 }
 
 export interface RenderSettings {
+  aspectRatio: import("./renderSettings").FrameRatio;
+  resolution: import("./renderSettings").FrameResolution;
+  displayMode: import("./renderSettings").DisplayMode;
   /** Global time multiplier for every time-based node. */
   speed: number;
   /** When true the render view keeps a transparent background (checkerboard). */

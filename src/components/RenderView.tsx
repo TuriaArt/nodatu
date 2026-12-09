@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import type { Graph, RenderSettings } from "../lib/types";
+import { DEFAULT_RENDER_SETTINGS, DISPLAY_MODES, FRAME_RATIOS, FRAME_RESOLUTIONS, frameSize, normalizedPreviewSize, type DisplayMode, type FrameRatio, type FrameResolution } from "../lib/renderSettings";
 import { GraphRenderer, type RenderHandle } from "./GraphRenderer";
-import { BrandMark, Icon } from "./Icons";
+import { Icon } from "./Icons";
 import { CornerBracket } from "./PanelHandles";
 
 interface RenderViewProps {
@@ -78,6 +79,69 @@ export function RenderView({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
+  const [recordingFrame, setRecordingFrame] = useState<{ width: number; height: number } | null>(null);
+  const [pipOpen, setPipOpen] = useState(false);
+  const pipRef = useRef<{ win: Window; stream: MediaStream; video: HTMLVideoElement } | null>(null);
+  const pipRequest = useRef(0);
+  const pipPending = useRef(false);
+  const dimensions = recordingFrame ?? frameSize(settings.aspectRatio, settings.resolution);
+
+  const closePip = useCallback(() => {
+    pipRequest.current += 1;
+    const pip = pipRef.current;
+    if (!pip) return;
+    pipRef.current = null;
+    pip.stream.getTracks().forEach((track) => track.stop());
+    pip.video.srcObject = null;
+    if (!pip.win.closed) pip.win.close();
+    setPipOpen(false);
+  }, []);
+
+  useEffect(() => () => { closePip(); }, [closePip]);
+  useEffect(() => {
+    if (pipRef.current) pipRef.current.video.style.objectFit = settings.displayMode === "fit" ? "contain" : settings.displayMode === "fill" ? "cover" : "none";
+  }, [settings.displayMode]);
+
+  const openPip = async () => {
+    if (pipRef.current) { closePip(); return; }
+    if (pipPending.current) return;
+    const api = (window as Window & { documentPictureInPicture?: { requestWindow: (options: { width: number; height: number }) => Promise<Window> } }).documentPictureInPicture;
+    if (!api || !window.isSecureContext) { onToast("Отдельное окно недоступно: нужен поддерживаемый браузер и безопасный контекст (HTTPS или localhost)"); return; }
+    const canvas = renderRef.current?.getCanvas();
+    if (!canvas || typeof canvas.captureStream !== "function") { onToast("Не удалось открыть отдельное окно: захват кадра недоступен"); return; }
+    const request = ++pipRequest.current;
+    pipPending.current = true;
+    let pipWindow: Window | null = null;
+    let stream: MediaStream | null = null;
+    try {
+      pipWindow = await api.requestWindow({ width: Math.round(box.w), height: Math.round(box.h) });
+      if (request !== pipRequest.current) { pipWindow.close(); return; }
+      stream = canvas.captureStream(30);
+      const video = pipWindow.document.createElement("video");
+      video.muted = true; video.autoplay = true; video.playsInline = true;
+      video.style.cssText = `width:100%;height:100%;display:block;object-position:center;object-fit:${settings.displayMode === "fit" ? "contain" : settings.displayMode === "fill" ? "cover" : "none"}`;
+      pipWindow.document.title = "NodaTU · Рендер";
+      pipWindow.document.body.style.cssText = "margin:0;width:100vw;height:100vh;overflow:hidden;background:#050607";
+      pipWindow.document.body.append(video);
+      video.srcObject = stream;
+      renderRef.current?.refresh();
+      pipRef.current = { win: pipWindow, stream, video };
+      pipWindow.addEventListener("pagehide", () => { if (pipRef.current?.win === pipWindow) closePip(); }, { once: true });
+      setPipOpen(true);
+      await video.play();
+    } catch (error) {
+      if (pipRef.current) closePip(); else { stream?.getTracks().forEach((track) => track.stop()); pipWindow?.close(); }
+      onToast(error instanceof Error ? `Не удалось открыть отдельное окно: ${error.message}` : "Не удалось открыть отдельное окно");
+    } finally { pipPending.current = false; }
+  };
+
+  const normalizeBox = () => {
+    const host = hostRef.current;
+    const maxWidth = Math.max(1, (host?.clientWidth ?? window.innerWidth) - box.x - 8);
+    const maxHeight = Math.max(1, (host?.clientHeight ?? window.innerHeight) - box.y - 8);
+    setBox((current) => ({ ...current, ...normalizedPreviewSize(current.w, current.h, settings.aspectRatio, maxWidth, maxHeight) }));
+    movedRef.current = true;
+  };
 
   const pickMimeType = () => {
     if (typeof MediaRecorder === "undefined") return "";
@@ -101,8 +165,10 @@ export function RenderView({
       onToast("Окно вывода скрыто — добавьте узел-источник и запустите рендер");
       return;
     }
+    let pendingStream: MediaStream | null = null;
     try {
       const stream = canvas.captureStream(60);
+      pendingStream = stream;
       const mimeType = pickMimeType();
       const recorder = new MediaRecorder(stream, {
         ...(mimeType ? { mimeType } : {}),
@@ -110,6 +176,7 @@ export function RenderView({
       });
       chunksRef.current = [];
       streamRef.current = stream;
+      pendingStream = null;
       recorderRef.current = recorder;
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
@@ -121,6 +188,7 @@ export function RenderView({
         streamRef.current = null;
         recorderRef.current = null;
         setRecording(false);
+        setRecordingFrame(null);
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement("a");
@@ -136,11 +204,17 @@ export function RenderView({
         setRecordTime(0);
       };
       recorder.start(250);
+      renderRef.current?.refresh();
+      setRecordingFrame({ width: canvas.width, height: canvas.height });
       recordTimeRef.current = 0;
       setRecordTime(0);
       setRecording(true);
       onToast("Идёт запись окна вывода · 60 fps, высокий битрейт");
     } catch (error) {
+      pendingStream?.getTracks().forEach((track) => track.stop());
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      recorderRef.current = null;
       onToast(error instanceof Error ? `Не удалось начать запись: ${error.message}` : "Не удалось начать запись");
     }
   }, [onToast, renderRef, title]);
@@ -186,7 +260,6 @@ export function RenderView({
   }, [recording]);
 
   const beginDrag = (event: ReactPointerEvent, mode: "move" | Direction) => {
-    if (window.innerWidth < 780) return;
     event.preventDefault();
     event.stopPropagation();
     const start = { x: event.clientX, y: event.clientY, box };
@@ -194,6 +267,8 @@ export function RenderView({
     const host = hostRef.current;
     const hostW = host?.clientWidth ?? window.innerWidth;
     const hostH = host?.clientHeight ?? window.innerHeight;
+    const minW = Math.min(MIN_W, Math.max(1, hostW - 16));
+    const minH = Math.min(MIN_H, Math.max(1, hostH - 72));
     const onMove = (moveEvent: PointerEvent) => {
       const dx = moveEvent.clientX - start.x;
       const dy = moveEvent.clientY - start.y;
@@ -206,16 +281,16 @@ export function RenderView({
         return;
       }
       let { x, y, w, h } = start.box;
-      if (mode.includes("e")) w = clamp(start.box.w + dx, MIN_W, hostW - start.box.x - 8);
+      if (mode.includes("e")) w = clamp(start.box.w + dx, Math.min(minW, hostW - start.box.x - 8), hostW - start.box.x - 8);
       if (mode.includes("w")) {
         const right = start.box.x + start.box.w;
-        x = clamp(start.box.x + dx, 8, right - MIN_W);
+        x = clamp(start.box.x + dx, 8, right - minW);
         w = right - x;
       }
-      if (mode.includes("s")) h = clamp(start.box.h + dy, MIN_H, hostH - start.box.y - 8);
+      if (mode.includes("s")) h = clamp(start.box.h + dy, Math.min(minH, hostH - start.box.y - 8), hostH - start.box.y - 8);
       if (mode.includes("n")) {
         const bottom = start.box.y + start.box.h;
-        y = clamp(start.box.y + dy, 64, bottom - MIN_H);
+        y = clamp(start.box.y + dy, 64, bottom - minH);
         h = bottom - y;
       }
       setBox({ x, y, w, h });
@@ -244,9 +319,15 @@ export function RenderView({
   }, [recordSignal]);
 
   useEffect(() => () => stopRecording(), [stopRecording]);
+  useEffect(() => {
+    if (!visible || presenting) {
+      closePip();
+      stopRecording();
+    }
+  }, [visible, presenting, closePip, stopRecording]);
 
   const renderer = (className: string) => (
-    <GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} ref={renderRef} className={className} />
+    <GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} width={dimensions.width} height={dimensions.height} displayMode={settings.displayMode} ref={renderRef} className={className} />
   );
 
   const controlButtons = (
@@ -257,6 +338,8 @@ export function RenderView({
       <button
         type="button"
         title={recording ? "Остановить запись" : "Записать видео"}
+        aria-label={recording ? "Остановить запись окна вывода" : "Записать окно вывода"}
+        data-render-record
         onClick={toggleRecording}
         className={`relative grid h-7 w-7 place-items-center rounded-md transition hover:bg-white/10 ${recording ? "text-red-400" : "text-white/65 hover:text-white"}`}
       >
@@ -265,8 +348,9 @@ export function RenderView({
       </button>
       <button
         type="button"
-        title="Открыть на внешнем экране"
-        onClick={() => onTogglePresenting(true)}
+        title={pipOpen ? "Вернуть окно рендера" : "Вынести в отдельное окно"}
+        aria-label={pipOpen ? "Вернуть окно рендера" : "Вынести в отдельное окно"}
+        onClick={() => void openPip()}
         className="grid h-7 w-7 place-items-center rounded-md text-white/65 transition hover:bg-white/10 hover:text-white"
       >
         <Icon name="monitor" size={15} />
@@ -274,11 +358,13 @@ export function RenderView({
       <button
         type="button"
         title="На весь экран"
-        onClick={() => onTogglePresenting(true)}
+        onClick={() => { if (pipOpen) { onToast("Сначала верните отдельное окно рендера"); return; } if (recording) { onToast("Сначала остановите запись"); return; } onTogglePresenting(true); }}
         className="grid h-7 w-7 place-items-center rounded-md text-white/65 transition hover:bg-white/10 hover:text-white"
       >
         <Icon name="fullscreen" size={15} />
       </button>
+      <button type="button" title="Нормализовать размер окна" aria-label="Нормализовать размер окна" onClick={normalizeBox} className="grid h-7 w-7 place-items-center rounded-md text-white/65 hover:bg-white/10 hover:text-white"><Icon name="refresh" size={14} /></button>
+      <span className="font-mono text-[10px] text-white/60" data-render-size>{Math.round(box.w)}×{Math.round(box.h)}</span>
       <span className="mx-0.5 h-4 w-px bg-white/15" />
       <button
         type="button"
@@ -292,14 +378,15 @@ export function RenderView({
   );
 
   const settingsCard = (
-    <div className="glass-panel absolute right-3 top-11 z-20 w-[252px] rounded-xl p-3.5" data-render-settings>
+    <div className="glass-panel absolute right-3 top-11 z-20 w-[min(252px,calc(100%-24px))] overflow-y-auto rounded-xl p-3.5" style={{ maxHeight: "calc(100% - 52px)" }} data-render-settings>
       <div className="mb-3 flex items-center justify-between">
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/60">Настройки рендера</span>
+        <button type="button" aria-label="Закрыть настройки рендера" className="ml-auto mr-2 text-white/40 hover:text-white" onClick={() => setSettingsOpen(false)}><Icon name="close" size={13} /></button>
         <button
           type="button"
           className="text-white/40 hover:text-white"
           onClick={() => {
-            onSettingsChange({ speed: 1, transparency: false });
+            onSettingsChange(recording ? { ...DEFAULT_RENDER_SETTINGS, aspectRatio: settings.aspectRatio, resolution: settings.resolution } : DEFAULT_RENDER_SETTINGS);
             onToast("Настройки рендера сброшены");
           }}
           title="Сбросить"
@@ -337,9 +424,22 @@ export function RenderView({
           <span className={`absolute top-[2.5px] h-[10px] w-[10px] rounded-full transition-all ${settings.transparency ? "left-[16px] bg-[#0c1a10]" : "left-[3px] bg-white/55"}`} />
         </button>
       </div>
+      <label className="mt-3 flex items-center justify-between gap-3 text-[12px] text-white/75">
+        Соотношение кадра
+        <select aria-label="Соотношение кадра" disabled={recording} value={settings.aspectRatio} onChange={(e) => onSettingsChange({ ...settings, aspectRatio: e.target.value as FrameRatio })} className="rounded border border-white/15 bg-[#151817] p-1 text-white">{FRAME_RATIOS.map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select>
+      </label>
+      <label className="mt-2 flex items-center justify-between gap-3 text-[12px] text-white/75">
+        Разрешение (короткая сторона)
+        <select aria-label="Разрешение кадра" disabled={recording} value={settings.resolution} onChange={(e) => onSettingsChange({ ...settings, resolution: Number(e.target.value) as FrameResolution })} className="rounded border border-white/15 bg-[#151817] p-1 text-white">{FRAME_RESOLUTIONS.map((resolution) => <option key={resolution} value={resolution}>{resolution} px</option>)}</select>
+      </label>
+      <label className="mt-2 flex items-center justify-between gap-3 text-[12px] text-white/75">
+        Показ сцены
+        <select aria-label="Показ сцены" value={settings.displayMode} onChange={(e) => onSettingsChange({ ...settings, displayMode: e.target.value as DisplayMode })} className="rounded border border-white/15 bg-[#151817] p-1 text-white">{DISPLAY_MODES.map((mode) => <option key={mode} value={mode}>{mode === "fit" ? "Вписать" : mode === "fill" ? "Растянуть" : "По центру"}</option>)}</select>
+      </label>
+      {recording && <p className="mt-1 text-[10px] text-white/50">Размер кадра меняется после остановки записи.</p>}
       <div className="mt-3 flex items-center justify-between font-mono text-[10px] text-white/45">
         <span>
-          16:9 · {Math.round(box.w)}×{Math.round(box.h)}
+          {settings.aspectRatio} · {dimensions.width}×{dimensions.height}
         </span>
         <span className="flex items-center gap-1.5">
           <span className={`h-1.5 w-1.5 rounded-full ${playing ? "bg-[var(--accent)] soft-pulse" : "bg-white/30"}`} />
@@ -358,7 +458,7 @@ export function RenderView({
   );
 
   const feedback = layerFeedback && (
-    <div data-layer-feedback className="pointer-events-none absolute bottom-14 left-3 z-20 max-w-[calc(100%-24px)] rounded-md border border-white/10 bg-black/70 px-2.5 py-1.5 text-[12px] backdrop-blur">
+    <div data-layer-feedback className="render-hover-control pointer-events-none absolute bottom-3 left-3 z-20 max-w-[calc(100%-24px)] rounded-md border border-white/10 bg-black/70 px-2.5 py-1.5 text-[12px] backdrop-blur">
       <p className="truncate text-white/85">{layerFeedback.label}</p>
       <p className="font-mono text-[11px] text-[var(--accent)]">{layerFeedback.detail}</p>
     </div>
@@ -366,7 +466,7 @@ export function RenderView({
 
   if (presenting) {
     return (
-      <div className="fixed inset-0 z-[90] flex flex-col bg-black">
+      <div className="render-window fixed inset-0 z-[90] flex flex-col bg-black">
         <div
           className="relative flex-1 overflow-hidden"
           style={settings.transparency ? { backgroundImage: CHECKER, backgroundSize: "24px 24px", backgroundPosition: "0 0, 0 12px, 12px -12px, -12px 0" } : undefined}
@@ -374,11 +474,7 @@ export function RenderView({
           {renderer("h-full w-full")}
 
           {feedback}
-          <div className="pointer-events-none absolute left-5 top-5 flex items-center gap-2 font-mono text-[10px] tracking-[0.12em] text-white/40">
-            <BrandMark size={16} />
-            {title.toUpperCase()} · ПРЕЗЕНТАЦИЯ
-          </div>
-          <div className="absolute right-5 top-5 flex items-center gap-1 rounded-lg border border-white/10 bg-black/55 p-1.5 backdrop-blur">
+          <div className="render-hover-control absolute right-5 top-5 flex items-center gap-1 rounded-lg border border-white/10 bg-black/55 p-1.5 backdrop-blur">
             <button type="button" onClick={onTogglePlay} title={playing ? "Пауза" : "Воспроизвести"} className="grid h-8 w-8 place-items-center rounded-md text-white/80 hover:bg-white/10 hover:text-white">
               <Icon name={playing ? "pause" : "play"} size={15} />
             </button>
@@ -389,13 +485,7 @@ export function RenderView({
               <Icon name="close" size={15} />
             </button>
           </div>
-          <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/10 bg-black/50 px-4 py-2 backdrop-blur">
-            <button type="button" onClick={onTogglePlay} className="text-white/80 hover:text-white">
-              <Icon name={playing ? "pause" : "play"} size={13} />
-            </button>
-            <span className="font-mono text-[12px] text-white/70">{playing ? "Воспроизведение" : "Пауза"}</span>
-            <span className="font-mono text-[11px] text-white/45">{title}</span>
-          </div>
+
         </div>
       </div>
     );
@@ -403,7 +493,7 @@ export function RenderView({
 
 
   if (!visible && !inspectionActive) return null;
-  if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0, pointerEvents: "none" }}><GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} className="h-full w-full" /></div>;
+  if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0, pointerEvents: "none" }}>{renderer("h-full w-full")}</div>;
 
   const handles = (Object.keys(HANDLE_STYLE) as Direction[]).map((direction) => (
     <div
@@ -420,7 +510,8 @@ export function RenderView({
   return (
     <div ref={hostRef} className="pointer-events-none absolute inset-0 z-20" data-render-view>
       <div
-        className="group pointer-events-auto absolute"
+        className="render-window group pointer-events-auto absolute"
+        onPointerLeave={() => setSettingsOpen(false)}
         style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
       >
         <div
@@ -431,71 +522,26 @@ export function RenderView({
               : undefined
           }
         >
-          {renderer("h-full w-full")}
+          {renderer(`h-full w-full ${pipOpen ? "opacity-0" : ""}`)}
 
           {feedback}
 
           <div
             onPointerDown={(event) => beginDrag(event, "move")}
             title="Перетащите окно рендера"
-            className="absolute left-2.5 top-2.5 z-30 flex h-5 w-9 cursor-grab items-center justify-center rounded-full border border-white/25 bg-[#141716]/85 backdrop-blur transition hover:border-white/50 active:cursor-grabbing"
+            className="render-hover-control absolute left-1/2 top-1 z-30 flex h-4 w-12 -translate-x-1/2 cursor-grab items-center justify-center transition active:cursor-grabbing"
           >
-            <span className="h-1 w-4 rounded-full bg-white/60" />
+            <span className="h-0.5 w-8 rounded-full bg-white/55" />
           </div>
 
-          <div className="pointer-events-none invisible absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-gradient-to-b from-black/60 to-transparent p-2.5 pt-9 opacity-0 transition-opacity group-hover:visible group-hover:opacity-100">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-md border border-white/10 bg-black/45 px-2 py-1 backdrop-blur">
-              <Icon name="activity" size={11} className="text-white/40" />
-              <span className="font-mono text-[10px] tracking-[0.14em] text-white/70">РЕНДЕР</span>
-              <span className={`h-1.5 w-1.5 rounded-full ${playing ? "bg-[var(--accent)] soft-pulse" : "bg-white/30"}`} />
-            </div>
+          <div className="render-hover-control pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end bg-gradient-to-b from-black/60 to-transparent p-2.5 pt-9 transition-opacity">
+
             <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/50 p-1 backdrop-blur">{controlButtons}</div>
           </div>
 
             {settingsOpen && settingsCard}
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-3">
-            <span className="rounded-lg border border-white/10 bg-black/55 px-3 py-1.5 font-mono text-[11px] text-white/70 backdrop-blur">
-              {Math.round(box.w)}×{Math.round(box.h)}
-            </span>
-            <div className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-black/65 p-1 pl-3 shadow-[0_12px_30px_-10px_rgba(0,0,0,.9)] backdrop-blur">
-              <button
-                type="button"
-                onClick={toggleRecording}
-                data-render-record
-                aria-label={recording ? "Остановить запись окна вывода" : "Записать окно вывода"}
-                title={recording ? "Остановить и скачать видео" : "Записать окно вывода в видео"}
-                className="flex items-center gap-2 rounded-full px-1 py-0.5 transition hover:bg-white/[0.06]"
-              >
-                <span className="relative grid h-4 w-4 place-items-center">
-                  {recording ? (
-                    <span className="h-2.5 w-2.5 rounded-[2px] bg-red-500" />
-                  ) : (
-                    <span className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,.6)]" />
-                  )}
-                </span>
-                <span className="font-mono text-[12px] font-medium text-white/90">{recording ? formatTime(recordTime) : "Запись"}</span>
-              </button>
-              <span className="h-5 w-px bg-white/15" />
-              <button
-                type="button"
-                onClick={() => setSettingsOpen((value) => !value)}
-                aria-label="Настройки записи и рендера"
-                title="Настройки рендера"
-                className={`grid h-7 w-7 place-items-center rounded-full transition hover:bg-white/10 ${settingsOpen ? "bg-white/10 text-white" : "text-white/65 hover:text-white"}`}
-              >
-                <Icon name="settings" size={13} />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => onTogglePresenting(true)}
-              title="Открыть окно вывода на весь экран"
-              className="pointer-events-auto grid h-8 w-8 place-items-center rounded-full border border-white/10 bg-black/55 text-white/70 backdrop-blur transition hover:bg-black/75 hover:text-white"
-            >
-              <Icon name="monitor" size={14} />
-            </button>
-          </div>
+
         </div>
 
         {handles}

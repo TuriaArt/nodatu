@@ -216,4 +216,20 @@ describe("the actual editor", () => {
     await waitFor(() => expect(stored().graph.nodes.find((n) => n.id === "n-wave")?.props.waveform).toBe("triangle"), { timeout: 3000 });
   });
 
+
+  it("saves independent frame and display settings and provides one recording control", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    expect(container.querySelectorAll("[data-render-record]")).toHaveLength(1);
+    fireEvent.click(screen.getByTitle("Настройки рендера"));
+    fireEvent.change(screen.getByLabelText("Соотношение кадра"), { target: { value: "9:16" } });
+    fireEvent.change(screen.getByLabelText("Разрешение кадра"), { target: { value: "540" } });
+    fireEvent.change(screen.getByLabelText("Показ сцены"), { target: { value: "fill" } });
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem(PROJECT_KEY)!);
+      expect(saved.settings).toMatchObject({ aspectRatio: "9:16", resolution: 540, displayMode: "fill" });
+    }, { timeout: 3000 });
+    expect((container.querySelector("[data-render-canvas]") as HTMLCanvasElement).style.objectFit).toBe("cover");
+  });
+
 });

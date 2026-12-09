@@ -34,6 +34,7 @@ import { disposeFileAudio, syncFileAudio, unlockFileAudio } from "./lib/audioFil
 import { deleteMedia, isLocalMedia, saveMedia } from "./lib/mediaAssets";
 import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
 import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
+import { normalizeRenderSettings } from "./lib/renderSettings";
 
 const STORAGE_KEY = "nodatu-project-v1";
 const SLOT_PREFIX = `${STORAGE_KEY}:slot:`;
@@ -97,12 +98,7 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
   }
 }
 
-function normalizeSettings(settings: Partial<RenderSettings> | undefined): RenderSettings {
-  return {
-    speed: typeof settings?.speed === "number" && Number.isFinite(settings.speed) ? Math.max(0, Math.min(3, settings.speed)) : 1,
-    transparency: Boolean(settings?.transparency),
-  };
-}
+const normalizeSettings = normalizeRenderSettings;
 
 type StoredProjectResult =
   | { status: "ok"; project: ProjectSnapshot; skipped: number }
@@ -756,7 +752,7 @@ export default function App() {
     setSelectedIds([]);
     setInspectId(null);
     setPending(null);
-    setRenderSettings({ speed: 0.5 + Math.random() * 1.6, transparency: false });
+    setRenderSettings({ ...DEFAULT_RENDER, speed: 0.5 + Math.random() * 1.6 });
     toast("Граф изменён — Ctrl+Z отменит");
   };
 

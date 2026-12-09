@@ -1,3 +1,4 @@
+import { normalizeRenderSettings, FRAME_RATIOS, FRAME_RESOLUTIONS, DISPLAY_MODES, type FrameRatio, type FrameResolution, type DisplayMode } from "./renderSettings";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode, RenderSettings } from "./types";
 
@@ -125,11 +126,14 @@ export function validateProjectImport(value: unknown): ProjectImportResult {
   if (!record(value.settings) || !finiteNumber(value.settings.speed) || typeof value.settings.transparency !== "boolean") {
     return invalid("Некорректные настройки проекта");
   }
+  if ((value.settings.aspectRatio !== undefined && !FRAME_RATIOS.includes(value.settings.aspectRatio as FrameRatio)) ||
+      (value.settings.resolution !== undefined && !FRAME_RESOLUTIONS.includes(value.settings.resolution as FrameResolution)) ||
+      (value.settings.displayMode !== undefined && !DISPLAY_MODES.includes(value.settings.displayMode as DisplayMode))) return invalid("Некорректные настройки проекта");
   return {
     ok: true,
     project: {
       title: value.title,
-      settings: { speed: value.settings.speed, transparency: value.settings.transparency },
+      settings: normalizeRenderSettings(value.settings as Partial<RenderSettings>),
       graph: graph.graph,
     },
   };

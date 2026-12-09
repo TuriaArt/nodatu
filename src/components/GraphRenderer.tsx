@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { Graph } from "../lib/types";
+import type { DisplayMode } from "../lib/renderSettings";
 import { GraphEvaluator, SceneRenderer, type FrameContext } from "../lib/engine";
 import { renderLayerComposition } from "../lib/layers";
 import { clearInspection, inspectFrame } from "../lib/liveInspection";
@@ -8,6 +9,8 @@ export interface RenderHandle {
   capture: () => string | null;
   /** Live canvas of the render view — used for MediaRecorder capture. */
   getCanvas: () => HTMLCanvasElement | null;
+  /** Draw one current frame, including while paused. */
+  refresh: () => void;
 }
 
 interface GraphRendererProps {
@@ -16,6 +19,9 @@ interface GraphRendererProps {
   speed: number;
   transparent: boolean;
   className?: string;
+  width: number;
+  height: number;
+  displayMode: DisplayMode;
 }
 
 /**
@@ -24,7 +30,7 @@ interface GraphRendererProps {
  * graph, settings or size changes.
  */
 export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(function GraphRenderer(
-  { graph, playing, speed, transparent, className },
+  { graph, playing, speed, transparent, className, width, height, displayMode },
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -35,18 +41,23 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     transparent,
     time: 0,
     pointer: { x: 0, y: 0 },
-    width: 1,
-    height: 1,
+    width,
+    height,
+    displayMode,
   });
   live.current.graph = graph;
   live.current.playing = playing;
   live.current.speed = speed;
   live.current.transparent = transparent;
+  live.current.width = width;
+  live.current.height = height;
+  live.current.displayMode = displayMode;
   const kickRef = useRef<() => void>(() => undefined);
 
   useImperativeHandle(ref, () => ({
     capture: () => canvasRef.current?.toDataURL("image/png") ?? null,
     getCanvas: () => canvasRef.current,
+    refresh: () => kickRef.current(),
   }));
 
   useEffect(() => {
@@ -95,32 +106,21 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     };
     kickRef.current = kick;
 
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.round(rect.width));
-      const h = Math.max(1, Math.round(rect.height));
-      live.current.width = w;
-      live.current.height = h;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      kick();
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
-
     const onMove = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
-      live.current.pointer.x = event.clientX - rect.left - rect.width / 2;
-      live.current.pointer.y = rect.height / 2 - (event.clientY - rect.top);
+      const s = live.current;
+      const scale = s.displayMode === "center" ? 1 : s.displayMode === "fill"
+        ? Math.max(rect.width / s.width, rect.height / s.height)
+        : Math.min(rect.width / s.width, rect.height / s.height);
+      if (!scale) return;
+      s.pointer.x = (event.clientX - (rect.left + rect.width / 2)) / scale;
+      s.pointer.y = ((rect.top + rect.height / 2) - event.clientY) / scale;
     };
     canvas.addEventListener("pointermove", onMove);
 
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
-      observer.disconnect();
       clearInspection(evaluator);
       renderer.dispose();
       canvas.removeEventListener("pointermove", onMove);
@@ -129,8 +129,13 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
   }, []);
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas && (canvas.width !== width || canvas.height !== height)) {
+      canvas.width = width;
+      canvas.height = height;
+    }
     kickRef.current();
-  }, [graph, playing, speed, transparent]);
+  }, [graph, playing, speed, transparent, width, height]);
 
-  return <canvas ref={canvasRef} className={className ?? "h-full w-full"} />;
+  return <canvas data-render-canvas ref={canvasRef} className={className ?? "h-full w-full"} style={{ objectFit: displayMode === "fit" ? "contain" : displayMode === "fill" ? "cover" : "none", objectPosition: "center" }} />;
 });
