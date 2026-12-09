@@ -286,4 +286,27 @@ describe("the actual editor", () => {
     expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
   });
 
+
+  it("routes two wires between the same nodes separately and clicks each before restoring the single route", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const original = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!.getAttribute("d");
+    connect("n-wave", "n-circle");
+    await waitFor(() => expect(stored().graph.connections.filter((c) => c.from === "n-wave" && c.to === "n-circle")).toHaveLength(2), { timeout: 3000 });
+    const wires = stored().graph.connections.filter((c) => c.from === "n-wave" && c.to === "n-circle");
+    const path = (id: string) => container.querySelector(`[data-wire-id="${id}"] .wire-hit`)!;
+    expect(path(wires[0].id).getAttribute("d")).not.toBe(path(wires[1].id).getAttribute("d"));
+    const labels = wires.map((wire) => container.querySelector<HTMLElement>(`[data-wire-label="${wire.id}"]`)!);
+    expect(labels[0].style.top).not.toBe(labels[1].style.top);
+    for (const wire of wires) {
+      fireEvent.click(path(wire.id), { clientX: 300, clientY: 300 });
+      expect(container.querySelector("[data-wire-menu]")?.getAttribute("data-wire-menu")).toBe(wire.id);
+      fireEvent.keyDown(window, { key: "Escape" });
+    }
+    fireEvent.pointerMove(path(wires[1].id), { pointerType: "mouse", clientX: 300, clientY: 300 });
+    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+    expect(container.querySelector(`[data-wire-id="${wires[1].id}"]`)).toBeNull();
+    expect(path(wires[0].id).getAttribute("d")).toBe(original);
+  });
+
 });
