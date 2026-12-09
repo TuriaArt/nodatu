@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import { DEFAULT_RENDER } from "./lib/initialGraph";
@@ -307,6 +307,113 @@ describe("the actual editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
     expect(container.querySelector(`[data-wire-id="${wires[1].id}"]`)).toBeNull();
     expect(path(wires[0].id).getAttribute("d")).toBe(original);
+  });
+
+
+  it("pins every main-menu action, persists globally across projects and reloads, and unpins immediately", async () => {
+    const view = render(<App />);
+    await waitForSave();
+    const quick = () => view.container.querySelector('[data-quick-actions]')!;
+    expect([...quick().querySelectorAll('[data-quick-action]')].map((e) => e.getAttribute('data-quick-action'))).toEqual(["undo", "redo"]);
+    expect((quick().querySelector('[data-quick-action="undo"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((quick().querySelector('[data-quick-action="redo"]') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTitle("Главное меню"));
+    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(20);
+    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(20);
+    fireEvent.click(screen.getByLabelText("Закрепить: Включить привязку к сетке"));
+    fireEvent.click(screen.getByLabelText("Открепить: Отменить"));
+    expect(quick().querySelector('[data-quick-action="undo"]')).toBeNull();
+    expect(quick().querySelector('[data-quick-action="snap"]')).not.toBeNull();
+    fireEvent.click(screen.getByTitle("Главное меню"));
+    fireEvent.click(quick().querySelector('[data-quick-action="snap"]')!);
+    expect(quick().querySelector('[data-quick-action="snap"]')?.getAttribute("title")).toBe("Отключить привязку к сетке");
+    menu("Сохранить копию");
+    expect(quick().querySelector('[data-quick-action="snap"]')).not.toBeNull();
+    const saved = JSON.parse(localStorage.getItem("nodatu-ui-prefs-v1")!);
+    expect(saved.pinnedActions).toEqual(["redo", "snap"]);
+    expect(localStorage.getItem(localStorage.getItem(ACTIVE_KEY)!)!).not.toContain("pinnedActions");
+    view.unmount();
+    const restored = render(<App />);
+    expect([...restored.container.querySelectorAll('[data-quick-action]')].map((e) => e.getAttribute('data-quick-action'))).toEqual(["redo", "snap"]);
+    fireEvent.click(screen.getByTitle("Главное меню"));
+    fireEvent.click(screen.getByLabelText("Открепить: Повторить"));
+    fireEvent.click(screen.getByLabelText("Открепить: Включить привязку к сетке"));
+    expect(restored.container.querySelector('[data-quick-actions]')).toBeNull();
+    restored.unmount();
+    const empty = render(<App />);
+    expect(empty.container.querySelector('[data-quick-actions]')).toBeNull();
+  });
+
+  it("undoes and redoes wire deletion and insertion as individual steps via the toolbar", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const quick = (id: string) => container.querySelector<HTMLButtonElement>(`[data-quick-action="${id}"]`)!;
+    const line = () => container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
+    fireEvent.pointerMove(line(), { pointerType: "mouse", clientX: 220, clientY: 500 });
+    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+    expect(line()).toBeNull();
+    expect(quick("undo").disabled).toBe(false);
+    fireEvent.click(quick("undo"));
+    expect(line()).not.toBeNull();
+    fireEvent.click(quick("redo"));
+    expect(line()).toBeNull();
+    fireEvent.click(quick("undo"));
+    fireEvent.pointerMove(line(), { pointerType: "mouse", clientX: 220, clientY: 500 });
+    fireEvent.click(screen.getByRole("button", { name: "Вставить узел в связь" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Вставить узел в связь" })).getByRole("button", { name: "Число" }));
+    const addedId = container.querySelector<HTMLElement>('[data-node-id].selected')!.dataset.nodeId!;
+    expect(container.querySelector(`[data-node-id="${addedId}"]`)).not.toBeNull();
+    fireEvent.click(quick("undo"));
+    expect(container.querySelector(`[data-node-id="${addedId}"]`)).toBeNull();
+    expect(line()).not.toBeNull();
+    fireEvent.click(quick("redo"));
+    expect(container.querySelector(`[data-node-id="${addedId}"]`)).not.toBeNull();
+    await waitFor(() => expect(stored().graph.nodes.some((node) => node.id === addedId)).toBe(true), { timeout: 3000 });
+  });
+
+  it("locks both history controls and keyboard shortcuts until recording stops", async () => {
+    class Recorder {
+      static isTypeSupported() { return true; }
+      state = "inactive";
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() { this.state = "recording"; }
+      stop() { this.state = "inactive"; this.onstop?.(); }
+    }
+    vi.stubGlobal("MediaRecorder", Recorder);
+    const capture = vi.spyOn(HTMLCanvasElement.prototype, "captureStream").mockReturnValue({ getTracks: () => [] } as unknown as MediaStream);
+    try {
+      const { container } = render(<App />);
+      await waitForSave();
+      const quick = (id: string) => container.querySelector<HTMLButtonElement>(`[data-quick-action="${id}"]`)!;
+      fireEvent.pointerMove(container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!, { pointerType: "mouse", clientX: 220, clientY: 500 });
+      fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+      expect(quick("undo").disabled).toBe(false);
+      fireEvent.click(quick("undo"));
+      fireEvent.click(quick("redo"));
+      // Create both a past and a future step so both controls would otherwise be enabled.
+      fireEvent.pointerMove(container.querySelector('[data-wire-id="c-color-fill"] .wire-hit')!, { pointerType: "mouse", clientX: 220, clientY: 500 });
+      fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+      fireEvent.click(quick("undo"));
+      expect(quick("undo").disabled).toBe(false);
+      expect(quick("redo").disabled).toBe(false);
+      fireEvent.click(screen.getByLabelText("Записать окно вывода"));
+      expect(quick("undo").disabled).toBe(true);
+      expect(quick("redo").disabled).toBe(true);
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+      fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+      expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
+      expect(container.querySelector('[data-wire-id="c-color-fill"]')).not.toBeNull();
+      fireEvent.click(screen.getByTitle("Главное меню"));
+      expect((container.querySelector('[data-menu-action="undo"] button') as HTMLButtonElement).disabled).toBe(true);
+      expect((container.querySelector('[data-menu-action="redo"] button') as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByTitle("Главное меню"));
+      fireEvent.click(screen.getByLabelText("Остановить запись окна вывода"));
+      expect(quick("undo").disabled).toBe(false);
+      fireEvent.click(quick("undo"));
+      expect(container.querySelector('[data-wire-id="c-wave-radius"]')).not.toBeNull();
+    } finally { capture.mockRestore(); vi.unstubAllGlobals(); }
   });
 
 });

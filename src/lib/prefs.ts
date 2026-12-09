@@ -1,10 +1,17 @@
 export type EditorBackground = "dots" | "grid" | "image" | "animated";
 
+export const QUICK_ACTION_IDS = [
+  "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize",
+  "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
+] as const;
+export type QuickActionId = typeof QUICK_ACTION_IDS[number];
+
 export interface UiPrefs {
   background: EditorBackground;
   /** Data URL of a user-uploaded background image (local only). */
   bgImage: string | null;
   accent: string;
+  pinnedActions: QuickActionId[];
 }
 
 export const ACCENT_PRESETS = [
@@ -22,6 +29,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   background: "dots",
   bgImage: null,
   accent: ACCENT_PRESETS[0],
+  pinnedActions: ["undo", "redo"],
 };
 
 const PREFS_KEY = "nodatu-ui-prefs-v1";
@@ -36,6 +44,9 @@ export function readPrefs(): UiPrefs {
         ? (parsed.background as EditorBackground)
         : "dots",
       bgImage: typeof parsed.bgImage === "string" ? parsed.bgImage : null,
+      pinnedActions: Array.isArray(parsed.pinnedActions)
+        ? [...new Set(parsed.pinnedActions.filter((id): id is QuickActionId => QUICK_ACTION_IDS.includes(id as QuickActionId)))]
+        : [...DEFAULT_PREFS.pinnedActions],
       accent: typeof parsed.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.accent) ? parsed.accent : DEFAULT_PREFS.accent,
     };
   } catch {

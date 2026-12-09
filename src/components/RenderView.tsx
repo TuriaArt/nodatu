@@ -22,6 +22,7 @@ interface RenderViewProps {
   onTogglePresenting: (value: boolean) => void;
   /** Increment to start recording the output window from another panel. */
   recordSignal?: number;
+  onRecordingChange: (recording: boolean) => void;
   layerFeedback?: { label: string; detail: string } | null;
 }
 
@@ -68,6 +69,7 @@ export function RenderView({
   presenting,
   onTogglePresenting,
   recordSignal = 0,
+  onRecordingChange,
   layerFeedback,
 }: RenderViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -155,7 +157,8 @@ export function RenderView({
   }, []);
 
   const startRecording = useCallback(() => {
-    if (recorderRef.current && recorderRef.current.state !== "inactive") return;
+    // Wait for onstop cleanup before starting another recorder.
+    if (recorderRef.current) return;
     if (typeof MediaRecorder === "undefined") {
       onToast("Браузер не поддерживает запись видео");
       return;
@@ -188,6 +191,7 @@ export function RenderView({
         streamRef.current = null;
         recorderRef.current = null;
         setRecording(false);
+        onRecordingChange(false);
         setRecordingFrame(null);
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
@@ -209,6 +213,7 @@ export function RenderView({
       recordTimeRef.current = 0;
       setRecordTime(0);
       setRecording(true);
+      onRecordingChange(true);
       onToast("Идёт запись окна вывода · 60 fps, высокий битрейт");
     } catch (error) {
       pendingStream?.getTracks().forEach((track) => track.stop());
@@ -217,7 +222,7 @@ export function RenderView({
       recorderRef.current = null;
       onToast(error instanceof Error ? `Не удалось начать запись: ${error.message}` : "Не удалось начать запись");
     }
-  }, [onToast, renderRef, title]);
+  }, [onRecordingChange, onToast, renderRef, title]);
 
   // Keep a synchronous copy of the timer for filenames inside onstop.
   const recordTimeRef = useRef(0);
