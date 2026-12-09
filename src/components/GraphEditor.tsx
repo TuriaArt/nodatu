@@ -528,18 +528,38 @@ export function GraphEditor({
   const [wireMenu, setWireMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [hoverWire, setHoverWire] = useState<{ id: string; x: number; y: number } | null>(null);
   const [insertionMenu, setInsertionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const wireHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelWireHide = () => { if (wireHideTimer.current) clearTimeout(wireHideTimer.current); wireHideTimer.current = null; };
-  const scheduleWireHide = () => { cancelWireHide(); wireHideTimer.current = setTimeout(() => setHoverWire(null), 350); };
+  // Anchor the panel just below the pointer. Keep it inside the canvas,
+  // but allow transitions between the wire, its label, and its own controls.
   const hoverConnection = (id: string, event: ReactPointerEvent) => {
-    if (event.pointerType === "touch") { cancelWireHide(); setHoverWire(null); return; }
+    if (event.pointerType === "touch") { setHoverWire(null); return; }
     if (event.buttons || insertionMenu || link || pendingLink) return;
-    cancelWireHide();
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setHoverWire({ id, x: Math.max(8, Math.min(rect.width - 76, event.clientX - rect.left + 12)), y: Math.max(8, Math.min(rect.height - 38, event.clientY - rect.top + 12)) });
+    const width = 66, height = 38;
+    setHoverWire({ id,
+      x: Math.max(0, Math.min(rect.width - width, event.clientX - rect.left - width / 2)),
+      y: Math.max(0, Math.min(rect.height - height, event.clientY - rect.top + 1)),
+    });
   };
-  useEffect(() => () => { if (wireHideTimer.current) clearTimeout(wireHideTimer.current); }, []);
+  const leaveConnection = (id: string, event: ReactPointerEvent) => {
+    const target = event.relatedTarget;
+    if (target instanceof Element && (target.closest(`[data-wire-actions]`)?.getAttribute("data-wire-actions") === id
+      || target.closest(`[data-wire-label]`)?.getAttribute("data-wire-label") === id
+      || target.closest(`[data-wire-id]`)?.getAttribute("data-wire-id") === id)) return;
+    setHoverWire(null);
+  };
+  const moveWireActions = (event: ReactPointerEvent) => {
+    if (!hoverWire) return;
+    // The panel may overlap the wire. Track the wire underneath so it follows
+    // pointer movement while remaining reachable for a click.
+    for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+      if (element.closest("[data-wire-actions]")) continue;
+      const id = element.classList.contains("wire-hit")
+        ? element.closest("[data-wire-id]")?.getAttribute("data-wire-id")
+        : element.closest("[data-wire-label]")?.getAttribute("data-wire-label");
+      if (id) { hoverConnection(id, event); break; }
+    }
+  };
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -971,9 +991,9 @@ export function GraphEditor({
                 <path
                   className="wire-hit"
                   d={geometry.path}
-                  onPointerDown={(event) => { event.stopPropagation(); if (event.pointerType === "touch") { cancelWireHide(); setHoverWire(null); } }}
+                  onPointerDown={(event) => { event.stopPropagation(); if (event.pointerType === "touch") setHoverWire(null); }}
                   onPointerMove={(event) => hoverConnection(connection.id, event)}
-                  onPointerLeave={() => scheduleWireHide()}
+                  onPointerLeave={(event) => leaveConnection(connection.id, event)}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -1024,7 +1044,7 @@ export function GraphEditor({
               aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
               onPointerDown={(event) => event.stopPropagation()}
               onPointerMove={(event) => hoverConnection(connection.id, event)}
-              onPointerLeave={() => scheduleWireHide()}
+              onPointerLeave={(event) => leaveConnection(connection.id, event)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1100,9 +1120,9 @@ export function GraphEditor({
       </div>
 
       {hoverWire && !insertionMenu && graph.connections.some((wire) => wire.id === hoverWire.id) && (
-        <div data-wire-actions={hoverWire.id} className="absolute z-40 flex items-center rounded-lg border border-white/20 bg-[#171b19]/95 p-1 shadow-xl" style={{ left: hoverWire.x, top: hoverWire.y }} onPointerEnter={cancelWireHide} onPointerLeave={scheduleWireHide} onPointerDown={(event) => event.stopPropagation()}>
-          <button type="button" aria-label="Удалить связь" title="Удалить связь" className="grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-red-400/15 hover:text-red-300" onClick={() => { cancelWireHide(); onDisconnect(hoverWire.id); setHoverWire(null); }}><Icon name="trash" size={15} /></button>
-          <button type="button" aria-label="Вставить узел в связь" title="Вставить узел" className="grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-white/10 hover:text-white" onClick={() => { cancelWireHide(); setInsertionMenu(hoverWire); setHoverWire(null); }}><Icon name="plus" size={15} /></button>
+        <div data-wire-actions={hoverWire.id} className="pointer-events-none absolute z-40 flex items-center rounded-lg border border-white/20 bg-[#171b19]/95 p-1 shadow-xl" style={{ left: hoverWire.x, top: hoverWire.y }} onPointerMove={moveWireActions} onPointerLeave={(event) => leaveConnection(hoverWire.id, event)} onPointerDown={(event) => event.stopPropagation()}>
+          <button type="button" aria-label="Удалить связь" title="Удалить связь" className="pointer-events-auto grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-red-400/15 hover:text-red-300" onClick={() => { onDisconnect(hoverWire.id); setHoverWire(null); }}><Icon name="trash" size={15} /></button>
+          <button type="button" aria-label="Вставить узел в связь" title="Вставить узел" className="pointer-events-auto grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-white/10 hover:text-white" onClick={() => { setInsertionMenu(hoverWire); setHoverWire(null); }}><Icon name="plus" size={15} /></button>
         </div>
       )}
       {insertionMenu && (() => {
