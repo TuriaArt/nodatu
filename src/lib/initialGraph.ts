@@ -1,4 +1,5 @@
 import type { Connection, Graph, GraphNode, RenderSettings } from "./types";
+import { DEFAULT_RENDER_SETTINGS } from "./renderSettings";
 import { defaultProps } from "./nodes";
 
 const node = (partial: Partial<GraphNode> & Pick<GraphNode, "id" | "type" | "x" | "y">): GraphNode => {
@@ -64,10 +65,7 @@ export const INITIAL_GRAPH: Graph = {
   connections: INITIAL_CONNECTIONS,
 };
 
-export const DEFAULT_RENDER: RenderSettings = {
-  speed: 1,
-  transparency: false,
-};
+export const DEFAULT_RENDER: RenderSettings = DEFAULT_RENDER_SETTINGS;
 
 export interface Template {
   id: string;
@@ -92,7 +90,7 @@ export const TEMPLATES: Template[] = [
     name: "Magnetic Bloom",
     author: "studio.noir",
     meta: "slow feedback patch",
-    settings: { speed: 1.6, transparency: false },
+    settings: { ...DEFAULT_RENDER, speed: 1.6 },
     tint: "from-[#0b2a1c] via-[#24123a] to-[#05080a]",
   },
   {
@@ -100,7 +98,7 @@ export const TEMPLATES: Template[] = [
     name: "Slow Orbit",
     author: "rheality",
     meta: "half-speed drift",
-    settings: { speed: 0.5, transparency: false },
+    settings: { ...DEFAULT_RENDER, speed: 0.5 },
     tint: "from-[#2a1140] via-[#101a2e] to-[#070809]",
   },
   {
@@ -108,7 +106,7 @@ export const TEMPLATES: Template[] = [
     name: "Signal Garden",
     author: "mira.wav",
     meta: "transparent overlay export",
-    settings: { speed: 1.1, transparency: true },
+    settings: { ...DEFAULT_RENDER, speed: 1.1, transparency: true },
     tint: "from-[#1a2c10] via-[#122a28] to-[#060a08]",
   },
 ];
