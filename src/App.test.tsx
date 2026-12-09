@@ -192,7 +192,7 @@ describe("the actual editor", () => {
     }, { timeout: 3000 });
   });
 
-  it("uses one inspector for right click and information, pinning, selection and connection arrows", async () => {
+  it("uses one inspector for right click, pinning, selection and connection arrows", async () => {
     const { container } = render(<App />);
     await waitForSave();
     const circle = container.querySelector('[data-node-id="n-circle"]')!;
@@ -216,6 +216,25 @@ describe("the actual editor", () => {
     await waitFor(() => expect(stored().graph.nodes.find((n) => n.id === "n-wave")?.props.waveform).toBe("triangle"), { timeout: 3000 });
   });
 
+
+  it("keeps only bypass and duplicate in node tools, while properties remain available by right click", () => {
+    const { container } = render(<App />);
+    const wave = container.querySelector('[data-node-id="n-wave"]')!;
+    fireEvent.pointerEnter(wave, { pointerType: "mouse" });
+    const tools = wave.querySelector<HTMLElement>('[data-node-tools]')!;
+    expect(tools.querySelectorAll("button")).toHaveLength(2);
+    expect(within(tools).queryByLabelText("Информация об узле")).toBeNull();
+    expect(within(tools).queryByLabelText(/Удалить/)).toBeNull();
+    fireEvent.click(within(tools).getByLabelText("Отключить узел (байпас)"));
+    expect(within(tools).getByLabelText("Включить узел")).toBeTruthy();
+    const count = container.querySelectorAll('[data-node-id]').length;
+    fireEvent.click(within(tools).getByLabelText("Дублировать узел"));
+    expect(container.querySelectorAll('[data-node-id]')).toHaveLength(count + 1);
+    fireEvent.contextMenu(wave, { clientX: 90, clientY: 600 });
+    expect(screen.getByRole("dialog", { name: "Параметры узла «Волна»" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Закрепить инспектор" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Удалить узел/ })).toBeTruthy();
+  });
 
   it("saves independent frame and display settings and provides one recording control", async () => {
     const { container } = render(<App />);

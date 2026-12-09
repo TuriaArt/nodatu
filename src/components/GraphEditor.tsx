@@ -318,7 +318,6 @@ interface CardProps {
   linkFrom: GraphNode | null;
   isTarget: boolean;
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
-  onOpenProperties: (id: string) => void;
   onDuplicate: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
@@ -334,7 +333,6 @@ export function GraphNodeCard({
   linkFrom,
   isTarget,
   onPointerDown,
-  onOpenProperties,
   onDuplicate,
   onToggleBypass,
   onToggleExpand,
@@ -453,6 +451,8 @@ export function GraphNodeCard({
         </>
       )}
 
+      {/* Keep the hover path connected across the gap above the node. */}
+      {showTools && <span aria-hidden="true" className="absolute -top-3 -left-1 right-0 h-3" />}
       {/* Быстрые действия выделенного узла. */}
       {showTools && (
         <div
@@ -460,18 +460,6 @@ export function GraphNodeCard({
           className="absolute -top-10 right-0 z-20 flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#141716]/95 p-0.5 shadow-lg backdrop-blur"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
-            aria-label="Информация об узле"
-            title="Свойства и справка"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenProperties(node.id);
-            }}
-            className="grid h-6 w-6 place-items-center rounded-md font-serif text-[15px] leading-none text-white/75 transition hover:bg-white/[0.08] hover:text-white"
-          >
-            i
-          </button>
           <button
             type="button"
             aria-label={node.bypassed ? "Включить узел" : "Отключить узел (байпас)"}
@@ -1084,7 +1072,6 @@ export function GraphEditor({
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
               onPointerDown={beginNodeDrag}
-              onOpenProperties={onOpenProperties}
               onDuplicate={onDuplicate}
               onToggleBypass={onToggleBypass}
               onToggleExpand={onToggleExpand}
