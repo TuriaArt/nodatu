@@ -233,6 +233,37 @@ describe("the actual editor", () => {
   });
 
 
+  it("tracks wire hover at the cursor, clamps to the canvas, and hides immediately on leave", () => {
+    const { container } = render(<App />);
+    const wire = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
+    const root = wire.closest("svg")!.parentElement!.parentElement!;
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, right: 810, bottom: 620, width: 800, height: 600, x: 10, y: 20, toJSON: () => ({}) });
+    const actions = () => container.querySelector<HTMLElement>('[data-wire-actions="c-wave-radius"]');
+    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 210, clientY: 320 });
+    expect(actions()?.style.left).toBe("167px");
+    expect(actions()?.style.top).toBe("301px");
+    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 310, clientY: 370 });
+    expect(actions()?.style.left).toBe("267px");
+    expect(actions()?.style.top).toBe("351px");
+    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 809, clientY: 21 });
+    expect(actions()?.style.left).toBe("734px");
+    expect(actions()?.style.top).toBe("2px");
+    fireEvent.pointerLeave(wire, { relatedTarget: actions() });
+    expect(actions()).not.toBeNull(); // Controls must remain clickable.
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [actions()!, wire] });
+    fireEvent.pointerMove(actions()!, { pointerType: "mouse", clientX: 400, clientY: 300 });
+    expect(actions()?.style.left).toBe("357px");
+    expect(actions()?.style.top).toBe("281px");
+    Reflect.deleteProperty(document, "elementsFromPoint");
+    fireEvent.pointerLeave(actions()!, { relatedTarget: root });
+    expect(actions()).toBeNull();
+    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 11, clientY: 619 });
+    expect(actions()?.style.left).toBe("0px");
+    expect(actions()?.style.top).toBe("562px");
+    fireEvent.pointerLeave(wire, { relatedTarget: root });
+    expect(actions()).toBeNull();
+  });
+
   it("deletes a wire with one click on its hover trash button", async () => {
     const { container } = render(<App />);
     await waitForSave();
