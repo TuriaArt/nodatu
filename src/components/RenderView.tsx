@@ -8,6 +8,7 @@ import { CornerBracket } from "./PanelHandles";
 interface RenderViewProps {
   graph: Graph;
   visible: boolean;
+  inspectionActive: boolean;
   settings: RenderSettings;
   onSettingsChange: (settings: RenderSettings) => void;
   playing: boolean;
@@ -54,6 +55,7 @@ const HANDLE_STYLE: Record<Direction, { className: string; cursor: string }> = {
 export function RenderView({
   graph,
   visible,
+  inspectionActive,
   settings,
   onSettingsChange,
   playing,
@@ -400,7 +402,8 @@ export function RenderView({
   }
 
 
-  if (!visible) return null;
+  if (!visible && !inspectionActive) return null;
+  if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0, pointerEvents: "none" }}><GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} className="h-full w-full" /></div>;
 
   const handles = (Object.keys(HANDLE_STYLE) as Direction[]).map((direction) => (
     <div

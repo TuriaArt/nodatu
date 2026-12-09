@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
-import { audioStore } from "../lib/stores";
+import { bindNodePreview } from "../lib/liveInspection";
 import type { Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
 
@@ -26,11 +26,9 @@ interface GraphEditorProps {
   onSetConnectionProperty: (id: string, property: string) => void;
   onDisconnect: (id: string) => void;
   onOpenProperties: (id: string) => void;
-  onOpenInfo: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onDuplicate: (id: string) => void;
-  onDeleteNode: (id: string) => void;
   onOpenLibraryAt: (world: Vec2) => void;
   onRequestLibrary: (fromId: string, point: Vec2) => void;
   pendingLink: PendingLink | null;
@@ -117,35 +115,13 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
 }
 
 function AudioThumb() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let raf = 0;
-    let last = 0;
-    let t = 0;
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      if (now - last < 70) return;
-      last = now;
-      t += 0.12;
-      const level = audioStore.enabled ? audioStore.level : 0;
-      const el = ref.current;
-      if (!el) return;
-      const bars = el.children;
-      for (let i = 0; i < bars.length; i += 1) {
-        const h = 16 + 84 * (0.1 + level * 1.3 + 0.22 * Math.abs(Math.sin(t * (0.5 + i * 0.12) + i * 0.8)));
-        (bars[i] as HTMLElement).style.height = `${Math.min(100, h)}%`;
-      }
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-  return (
-    <div ref={ref} className="flex h-6 items-end gap-[2px] px-0.5" aria-hidden="true">
-      {Array.from({ length: 7 }).map((_, i) => (
-        <span key={i} className="w-[2.5px] flex-none rounded-sm bg-[var(--accent)]" style={{ height: "30%" }} />
-      ))}
-    </div>
-  );
+  return <Icon name="audio" size={18} className="text-white/75" />;
+}
+
+function NodePreview({ node }: { node: GraphNode }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => ref.current ? bindNodePreview(node.id, ref.current) : undefined, [node.id]);
+  return <canvas ref={ref} data-node-preview={node.id} width={128} height={56} className="h-full w-full" aria-label={`Превью ${NODE_MAP[node.type]?.label ?? node.type}`} />;
 }
 
 function NoiseThumb() {
@@ -182,12 +158,7 @@ function WaveThumb() {
 }
 
 function CounterThumb() {
-  const [value, setValue] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setValue((current) => (current + 1) % 100), 130);
-    return () => window.clearInterval(id);
-  }, []);
-  return <span className="font-mono text-[10px] leading-none text-white/75" aria-hidden="true">{String(value).padStart(2, "0")}</span>;
+  return <Icon name="counter" size={18} className="text-white/75" />;
 }
 
 function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }) {
@@ -274,7 +245,8 @@ interface CardProps {
   linkFrom: GraphNode | null;
   isTarget: boolean;
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
-  onOpenInfo: (id: string) => void;
+  onOpenProperties: (id: string) => void;
+  onDuplicate: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onNodeContext: (node: GraphNode, event: ReactMouseEvent) => void;
@@ -289,7 +261,8 @@ export function GraphNodeCard({
   linkFrom,
   isTarget,
   onPointerDown,
-  onOpenInfo,
+  onOpenProperties,
+  onDuplicate,
   onToggleBypass,
   onToggleExpand,
   onNodeContext,
@@ -339,12 +312,7 @@ export function GraphNodeCard({
       <NodeBody node={node} selected={selected} hovered={hot} />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
         {expanded ? (
-          <div className="flex w-full items-center gap-2.5 px-3.5">
-            <span className="grid h-6 w-6 shrink-0 place-items-center text-white/85">
-              <NodeGlyph node={node} large />
-            </span>
-            <span className="min-w-0 truncate text-[13px] font-medium text-white/90">{def?.label ?? node.type}</span>
-          </div>
+          <NodePreview node={node} />
         ) : hot ? (
           <span className="max-w-[104px] truncate px-1 text-center text-[12px] font-medium text-white/90">
             {def?.label ?? node.type}
@@ -412,7 +380,7 @@ export function GraphNodeCard({
         </>
       )}
 
-      {/* «i» и «ø» рядом с узлом, как в Nodalin */}
+      {/* Быстрые действия выделенного узла. */}
       {showTools && (
         <div
           data-node-tools
@@ -422,10 +390,10 @@ export function GraphNodeCard({
           <button
             type="button"
             aria-label="Информация об узле"
-            title="Справка по узлу"
+            title="Свойства и справка"
             onClick={(event) => {
               event.stopPropagation();
-              onOpenInfo(node.id);
+              onOpenProperties(node.id);
             }}
             className="grid h-6 w-6 place-items-center rounded-md font-serif text-[15px] leading-none text-white/75 transition hover:bg-white/[0.08] hover:text-white"
           >
@@ -443,8 +411,9 @@ export function GraphNodeCard({
               node.bypassed ? "text-[#ffce87]" : "text-white/75 hover:text-white"
             }`}
           >
-            ø
+            <Icon name={node.bypassed ? "eyeOff" : "eye"} size={14} />
           </button>
+          <button type="button" aria-label="Дублировать узел" title="Дублировать" className="grid h-6 w-6 place-items-center rounded-md text-white/75 hover:bg-white/[0.08]" onClick={(event) => { event.stopPropagation(); onDuplicate(node.id); }}><Icon name="copy" size={13} /></button>
         </div>
       )}
 
@@ -466,11 +435,9 @@ export function GraphEditor({
   onSetConnectionProperty,
   onDisconnect,
   onOpenProperties,
-  onOpenInfo,
   onToggleBypass,
   onToggleExpand,
   onDuplicate,
-  onDeleteNode,
   onOpenLibraryAt,
   onRequestLibrary,
   pendingLink,
@@ -492,7 +459,6 @@ export function GraphEditor({
   const [link, setLink] = useState<{ from: string; cursor: Vec2; hovered: string | null } | null>(null);
   const [wireMenu, setWireMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
-  const [nodeMenu, setNodeMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [panReady, setPanReady] = useState(false);
@@ -507,7 +473,6 @@ export function GraphEditor({
       if (event.key === "Escape") {
         setTargetMenu(null);
         setWireMenu(null);
-        setNodeMenu(null);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -612,7 +577,6 @@ export function GraphEditor({
     (document.activeElement as HTMLElement | null)?.blur();
     setWireMenu(null);
     setTargetMenu(null);
-    setNodeMenu(null);
 
     if (pendingLink?.direction === "modify") onPendingLinkChange(null);
     if (pendingLink && pendingLink.direction !== "modify") {
@@ -675,7 +639,6 @@ export function GraphEditor({
     (document.activeElement as HTMLElement | null)?.blur();
     setWireMenu(null);
     setTargetMenu(null);
-    setNodeMenu(null);
     cancelLink.current();
     const origin = toWorld(event.clientX, event.clientY);
     setLink({ from: node.id, cursor: origin, hovered: null });
@@ -723,7 +686,6 @@ export function GraphEditor({
     (document.activeElement as HTMLElement | null)?.blur();
     setWireMenu(null);
     setTargetMenu(null);
-    setNodeMenu(null);
     cancelLink.current();
 
     const isMiddle = event.button === 1;
@@ -773,13 +735,12 @@ export function GraphEditor({
     const fromId = link?.from ?? (pendingLink?.direction !== "modify" ? pendingLink?.from : undefined);
     if (fromId && fromId !== node.id && compatibleTarget(fromId, node.id)) {
       cancelLink.current();
-      setNodeMenu(null);
       setTargetMenu({ from: fromId, to: node.id, x: event.clientX - rect.left, y: event.clientY - rect.top });
       return;
     }
     setWireMenu(null);
     setTargetMenu(null);
-    setNodeMenu({ id: node.id, x: event.clientX - rect.left, y: event.clientY - rect.top });
+    onOpenProperties(node.id);
   };
 
   const fitView = () => {
@@ -813,7 +774,7 @@ export function GraphEditor({
   };
 
   const linkingNode = link ? nodeById.get(link.from) ?? null : null;
-    const pendingNode = pendingLink && pendingLink.direction !== "modify" ? nodeById.get(pendingLink.from) ?? null : null;
+  const pendingNode = pendingLink && pendingLink.direction !== "modify" ? nodeById.get(pendingLink.from) ?? null : null;
   const activeFrom = linkingNode ?? pendingNode;
   const hoveredTarget = linkingNode ? link?.hovered ?? null : pendingNode ? compatibleTarget(pendingNode.id, hoverId) : null;
 
@@ -824,7 +785,6 @@ export function GraphEditor({
   const targetMenuProps = targetMenu
     ? compatibleProps(nodeById.get(targetMenu.from)?.type ?? "", nodeById.get(targetMenu.to)?.type ?? "")
     : [];
-  const menuNode = nodeMenu ? nodeById.get(nodeMenu.id) ?? null : null;
 
   const selectionNodes = graph.nodes
     .filter((node) => selectedIds.includes(node.id))
@@ -1024,7 +984,8 @@ export function GraphEditor({
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
               onPointerDown={beginNodeDrag}
-              onOpenInfo={onOpenInfo}
+              onOpenProperties={onOpenProperties}
+              onDuplicate={onDuplicate}
               onToggleBypass={onToggleBypass}
               onToggleExpand={onToggleExpand}
               onNodeContext={onNodeContext}
@@ -1165,68 +1126,6 @@ export function GraphEditor({
             <Icon name="close" size={12} />
             Отмена · Esc
           </button>
-        </div>
-      )}
-
-      {nodeMenu && menuNode && (
-        <div
-          data-node-menu
-          className="glass-panel modal-in absolute z-40 w-[220px] overflow-hidden rounded-xl p-1.5"
-          style={{ left: Math.min(nodeMenu.x, (rootRef.current?.clientWidth ?? 1200) - 236), top: Math.min(nodeMenu.y, (rootRef.current?.clientHeight ?? 800) - 250) }}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <div className="flex items-center justify-between px-2 py-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/40">{NODE_MAP[menuNode.type]?.label ?? menuNode.type}</span>
-            <span className="flex items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="Информация об узле"
-                title="Справка"
-                onClick={() => {
-                  onOpenInfo(menuNode.id);
-                  setNodeMenu(null);
-                }}
-                className="grid h-5 w-5 place-items-center rounded font-serif text-[13px] text-white/65 hover:bg-white/[0.08] hover:text-white"
-              >
-                i
-              </button>
-              <button
-                type="button"
-                aria-label="Байпас узла"
-                title="Байпас"
-                onClick={() => {
-                  onToggleBypass(menuNode.id);
-                  setNodeMenu(null);
-                }}
-                className="grid h-5 w-5 place-items-center rounded text-[14px] text-white/65 hover:bg-white/[0.08] hover:text-white"
-              >
-                ø
-              </button>
-            </span>
-          </div>
-          <div className="my-1 h-px bg-white/10" />
-          {[
-            { label: "Свойства", icon: "sliders", action: () => onOpenProperties(menuNode.id) },
-            { label: menuNode.expanded ? "Свернуть узел" : "Развернуть узел", icon: menuNode.expanded ? "minus" : "plus", action: () => onToggleExpand(menuNode.id) },
-            { label: menuNode.bypassed ? "Включить узел" : "Байпас (ø)", icon: menuNode.bypassed ? "eye" : "eyeOff", action: () => onToggleBypass(menuNode.id) },
-            { label: "Дублировать", icon: "copy", action: () => onDuplicate(menuNode.id) },
-            { label: "Удалить узел", icon: "trash", action: () => onDeleteNode(menuNode.id), danger: true },
-          ].map((row) => (
-            <button
-              key={row.label}
-              type="button"
-              onClick={() => {
-                setNodeMenu(null);
-                row.action();
-              }}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition ${
-                row.danger ? "text-[#ffb0b0] hover:bg-[#ff9b9b]/10" : "text-white/75 hover:bg-white/[0.07] hover:text-white"
-              }`}
-            >
-              <Icon name={row.icon} size={12} className={row.danger ? "text-[#ff9b9b]" : "text-white/45"} />
-              {row.label}
-            </button>
-          ))}
         </div>
       )}
 

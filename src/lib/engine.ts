@@ -3,6 +3,7 @@ import type { Connection, Graph, GraphNode } from "./types";
 import { liveAudioLevel, midiStore } from "./stores";
 import { fileAudioLevel } from "./audioFiles";
 import { audioOutput } from "./audioAnalysis";
+import { waveSample } from "./wave";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -467,6 +468,14 @@ export class GraphEvaluator {
     return out;
   }
 
+  /** Values from the same evaluation and frame as the main output. */
+  inspectProps(id: string): Record<string, unknown> {
+    const node = this.byId.get(id);
+    return node ? this.props(node) : {};
+  }
+
+  inspectValue(id: string): StreamValue { return this.evalNode(id); }
+
   private evalNode(id: string): StreamValue {
     const cached = this.memo.get(id);
     if (cached) return cached;
@@ -519,7 +528,7 @@ export class GraphEvaluator {
       case "Wave":
         return {
           type: "number",
-          value: num(p.offset) + num(p.amplitude) * Math.sin(TAU * num(p.frequency) * t + num(p.phase) * DEG),
+          value: num(p.offset) + num(p.amplitude) * waveSample(TAU * num(p.frequency) * t + num(p.phase) * DEG, str(p.waveform, "sine")),
         };
       case "Color":
         return {
@@ -815,6 +824,8 @@ export class SceneRenderer {
   private sampler = document.createElement("canvas");
 
   constructor(private onMediaReady: () => void = () => undefined) {}
+  /** Called immediately after a figure has been rendered, without rendering it again. */
+  onFigureDrawn: ((id: string, canvas: HTMLCanvasElement) => void) | null = null;
 
   dispose(): void {
     for (const video of this.videos.values()) {
@@ -984,6 +995,7 @@ export class SceneRenderer {
         this.draw(ctx, f.child, W, H, frame, { x: pts[i].x, y: pts[i].y, s: f.scale * jitter });
       }
     } else this.leaf(ctx, f, W, H, frame, at ?? { x: 0, y: 0, s: 1 });
+    this.onFigureDrawn?.(f.id, ctx.canvas);
     ctx.restore();
   }
 

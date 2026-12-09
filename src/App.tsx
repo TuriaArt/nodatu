@@ -4,7 +4,6 @@ import { GraphEditor, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
 import { AvailableNodes } from "./components/AvailableNodes";
-import { NodeInfoPanel } from "./components/NodeInfoPanel";
 import { LayersPanel } from "./components/LayersMenu";
 import { buildLayerChains, reorderLayerGraph } from "./lib/layers";
 import { PropertiesPanel } from "./components/PropertiesPanel";
@@ -25,7 +24,7 @@ import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
@@ -267,7 +266,11 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
   const [libraryFocus, setLibraryFocus] = useState(0);
-  const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
+  const [inspectorPinned, setInspectorPinned] = useState(false);
+  const [inspectorVisible, setInspectorVisible] = useState(true);
+  useEffect(() => {
+    if (inspectorPinned && selectedIds.length) setInspectId(selectedIds[selectedIds.length - 1]);
+  }, [inspectorPinned, selectedIds]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
   const [layerPreviewOrder, setLayerPreviewOrder] = useState<string[] | null>(null);
@@ -423,7 +426,6 @@ export default function App() {
     setSavedAt(project.savedAt);
     setSelectedIds([]);
     setInspectId(null);
-    setInfoNodeId(null);
     setPendingLink(null);
     setModal(null);
     toast(`Открыт проект «${project.title}»`);
@@ -448,7 +450,6 @@ export default function App() {
       setRenderSettings(normalizeSettings(settings));
       setSelectedIds([]);
       setInspectId(null);
-      setInfoNodeId(null);
       setPendingLink(null);
       toast(`Импортирован ${file.name}`);
     } catch {
@@ -777,23 +778,17 @@ export default function App() {
     const chain = layerChains.find((item) => item.id === activeLayerId);
     if (!chain || ids.length !== chain.nodes.length || !ids.every((id) => chain.nodes.includes(id))) setActiveLayerId(null);
     setSelectedIds(ids);
-    if (!ids.length) setInspectId(null);
+    if (!ids.length && !inspectorPinned) setInspectId(null);
   };
 
   const openProperties = (id: string) => {
-    setInfoNodeId(null);
     setInspectId(id);
-    setSelectedIds((current) => (current.includes(id) ? current : [id]));
-  };
-
-  const openInfo = (id: string) => {
-    setInspectId(null);
-    setInfoNodeId(id);
+    setInspectorVisible(true);
     setSelectedIds((current) => (current.includes(id) ? current : [id]));
   };
 
   const openSelectedParams = () => {
-    const id = selectedIds[selectedIds.length - 1] ?? inspectId ?? infoNodeId ?? null;
+    const id = selectedIds[selectedIds.length - 1] ?? inspectId ?? null;
     if (!id) {
       toast("Сначала выделите узел на поле");
       return;
@@ -815,7 +810,6 @@ export default function App() {
     setActiveLayerId(id);
     setSelectedIds(chain.nodes);
     setInspectId(null);
-    setInfoNodeId(null);
   };
 
   const showLayerFeedback = (id: string, order = layerChains.map((chain) => chain.id), patch: Record<string, PropValue> = {}) => {
@@ -861,10 +855,9 @@ export default function App() {
           setLayersOpen(false);
           return;
         }
-        if (modal || inspectId || infoNodeId) {
+        if (modal || inspectId) {
           setModal(null);
-          setInspectId(null);
-          setInfoNodeId(null);
+          if (inspectorPinned) setInspectorVisible(false); else setInspectId(null);
           return;
         }
         if (pendingLink) {
@@ -969,6 +962,8 @@ export default function App() {
           property: connection.property,
           connectionId: connection.id,
           fromLabel: from ? NODE_MAP[from.type]?.label ?? from.type : "node",
+          previous: adjacentConnectionProperty(graph, connection, -1),
+          next: adjacentConnectionProperty(graph, connection, 1),
         };
       });
   }, [graph.connections, graph.nodes, inspected]);
@@ -995,11 +990,9 @@ export default function App() {
         onSetConnectionProperty={setConnectionProperty}
         onDisconnect={disconnect}
         onOpenProperties={openProperties}
-        onOpenInfo={openInfo}
         onToggleBypass={toggleBypass}
         onToggleExpand={toggleExpand}
         onDuplicate={duplicateNode}
-        onDeleteNode={(id) => deleteNodes([id])}
         onOpenLibraryAt={(world) => {
           setPendingLink(null);
           setLibraryAnchor(world);
@@ -1019,6 +1012,7 @@ export default function App() {
       <RenderView
         graph={renderGraph}
         visible={renderVisible}
+        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded))}
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}
@@ -1156,29 +1150,26 @@ export default function App() {
         Есть отзыв?_
       </button>
 
-      {inspected && (
+      {inspected && inspectorVisible && (
         <PropertiesPanel
           node={inspected}
           position={inspectedPosition}
           connectedInputs={connectedInputs}
-          onClose={() => setInspectId(null)}
+          onClose={() => { if (inspectorPinned) setInspectorVisible(false); else setInspectId(null); }}
           onUpdate={updateNodeProp}
           onUpdateMany={updateNodeProps}
-          onToggleBypass={toggleBypass}
-          onDuplicate={duplicateNode}
           onDelete={(id) => deleteNodes([id])}
           onDisconnect={disconnect}
           onAttachMedia={attachMedia}
           onDetachMedia={detachMedia}
           mediaStatus={typeof inspected.props.src === "string" ? mediaStatuses[inspected.props.src] : undefined}
+          pinned={inspectorPinned}
+          onTogglePin={() => setInspectorPinned((value) => !value)}
+          onSwitchConnection={setConnectionProperty}
         />
       )}
 
-      {infoNodeId && (() => {
-        const infoNode = graph.nodes.find((node) => node.id === infoNodeId);
-        if (!infoNode) return null;
-        return <NodeInfoPanel node={infoNode} onClose={() => setInfoNodeId(null)} onOpenDocs={() => { setInfoNodeId(null); setModal("learn"); }} />;
-      })()}
+      {inspectorPinned && !inspectorVisible && inspected && <button type="button" onClick={() => setInspectorVisible(true)} className="fixed right-0 top-24 z-[65] rounded-l-md border border-white/20 bg-[#141716] p-2 text-white/75" aria-label="Открыть инспектор">Инспектор</button>}
 
       <DocsModal open={modal === "learn"} onClose={() => setModal(null)} />
       <ShortcutsModal open={modal === "shortcuts"} onClose={() => setModal(null)} />

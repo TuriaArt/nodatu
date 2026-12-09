@@ -191,4 +191,29 @@ describe("the actual editor", () => {
       expect(connections.find((item) => item.from === "n-counter-hue" && item.to === "n-circle")?.property).toBe("x");
     }, { timeout: 3000 });
   });
+
+  it("uses one inspector for right click and information, pinning, selection and connection arrows", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const circle = container.querySelector('[data-node-id="n-circle"]')!;
+    fireEvent.contextMenu(circle, { clientX: 490, clientY: 420 });
+    expect(screen.getByRole("dialog", { name: "Параметры узла «Круг»" })).toBeTruthy();
+    expect(container.querySelector("[data-node-info]")).toBeNull();
+    expect(container.querySelector('[data-live-value="radius"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Следующее свойство связи Радиус" }));
+    expect(wireProperty("c-wave-radius")).toBe("X");
+    expect(container.querySelector('[data-live-value="x"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Закрепить инспектор" }));
+    const wave = container.querySelector('[data-node-id="n-wave"]')!;
+    fireEvent.pointerDown(wave, { button: 0, clientX: 90, clientY: 600 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 90, clientY: 600 });
+    expect(screen.getByRole("dialog", { name: "Параметры узла «Волна»" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть параметры" }));
+    expect(screen.getByRole("button", { name: "Открыть инспектор" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Открыть инспектор" }));
+    const selector = container.querySelector('[data-property="waveform"] select')!;
+    fireEvent.change(selector, { target: { value: "triangle" } });
+    await waitFor(() => expect(stored().graph.nodes.find((n) => n.id === "n-wave")?.props.waveform).toBe("triangle"), { timeout: 3000 });
+  });
+
 });

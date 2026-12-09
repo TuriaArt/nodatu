@@ -93,6 +93,7 @@ export const NODE_DEFS: NodeDef[] = [
     outputs: "number",
     description: "Непрерывный поток колеблющихся значений — для плавной циклической анимации.",
     props: [
+      select("waveform", "sine", ["sine", "triangle", "square", "sawtooth"]),
       n("frequency", 0.4, 0.01, 20, 0.01, "hz"),
       n("amplitude", 100, 0, 4000, 1, "px"),
       n("offset", 0, -4000, 4000, 1, "px"),
