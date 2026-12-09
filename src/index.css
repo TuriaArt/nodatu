@@ -322,7 +322,7 @@ input[type="range"] {
   opacity: 1;
 }
 
-[data-wire]:hover .wire-line { stroke-width: 2.2; opacity: 1; }
+[data-wire]:hover .wire-line, [data-wire][data-highlighted="true"] .wire-line { stroke-width: 2.5; opacity: 1; filter: drop-shadow(0 0 4px rgba(163,240,176,.8)); }
 [data-node-id] { will-change: transform; }
 [data-available-nodes] input { font-size: 12px; }
 

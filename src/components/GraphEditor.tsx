@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
 import { bindNodePreview } from "../lib/liveInspection";
+import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
 
@@ -25,6 +26,7 @@ interface GraphEditorProps {
   onAddConnection: (from: string, to: string, property?: string) => void;
   onSetConnectionProperty: (id: string, property: string) => void;
   onDisconnect: (id: string) => void;
+  onInsertWireNode: (id: string, type: string) => void;
   onOpenProperties: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
@@ -434,6 +436,7 @@ export function GraphEditor({
   onAddConnection,
   onSetConnectionProperty,
   onDisconnect,
+  onInsertWireNode,
   onOpenProperties,
   onToggleBypass,
   onToggleExpand,
@@ -458,6 +461,20 @@ export function GraphEditor({
   const [dragOffset, setDragOffset] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
   const [link, setLink] = useState<{ from: string; cursor: Vec2; hovered: string | null } | null>(null);
   const [wireMenu, setWireMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [hoverWire, setHoverWire] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [insertionMenu, setInsertionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const wireHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelWireHide = () => { if (wireHideTimer.current) clearTimeout(wireHideTimer.current); wireHideTimer.current = null; };
+  const scheduleWireHide = () => { cancelWireHide(); wireHideTimer.current = setTimeout(() => setHoverWire(null), 350); };
+  const hoverConnection = (id: string, event: ReactPointerEvent) => {
+    if (event.pointerType === "touch") { cancelWireHide(); setHoverWire(null); return; }
+    if (event.buttons || insertionMenu || link || pendingLink) return;
+    cancelWireHide();
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setHoverWire({ id, x: Math.max(8, Math.min(rect.width - 76, event.clientX - rect.left + 12)), y: Math.max(8, Math.min(rect.height - 38, event.clientY - rect.top + 12)) });
+  };
+  useEffect(() => () => { if (wireHideTimer.current) clearTimeout(wireHideTimer.current); }, []);
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -473,6 +490,8 @@ export function GraphEditor({
       if (event.key === "Escape") {
         setTargetMenu(null);
         setWireMenu(null);
+        setInsertionMenu(null);
+        setHoverWire(null);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -682,9 +701,11 @@ export function GraphEditor({
 
   const beginCanvasPointer = (event: ReactPointerEvent) => {
     const target = event.target as HTMLElement;
-    if (target.closest("[data-node-id], [data-wire-menu], [data-target-menu], [data-node-menu]")) return;
+    if (target.closest("[data-node-id], [data-wire-menu], [data-wire-actions], [data-wire-insert-menu], [data-target-menu], [data-node-menu]")) return;
     (document.activeElement as HTMLElement | null)?.blur();
     setWireMenu(null);
+    setInsertionMenu(null);
+    setHoverWire(null);
     setTargetMenu(null);
     cancelLink.current();
 
@@ -721,7 +742,7 @@ export function GraphEditor({
 
   const openEmptyMenu = (event: ReactMouseEvent) => {
     const target = event.target as HTMLElement;
-    if (target.closest("[data-node-id], [data-wire-menu], [data-target-menu], [data-node-menu]")) return;
+    if (target.closest("[data-node-id], [data-wire-menu], [data-wire-actions], [data-wire-insert-menu], [data-target-menu], [data-node-menu]")) return;
     event.preventDefault();
     onOpenLibraryAt(toWorld(event.clientX, event.clientY));
   };
@@ -878,11 +899,13 @@ export function GraphEditor({
             const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
             const marker = scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)";
             return (
-              <g key={connection.id} data-wire>
+              <g key={connection.id} data-wire data-wire-id={connection.id} data-highlighted={hoverWire?.id === connection.id || insertionMenu?.id === connection.id ? "true" : undefined}>
                 <path
                   className="wire-hit"
                   d={geometry.path}
-                  onPointerDown={(event) => event.stopPropagation()}
+                  onPointerDown={(event) => { event.stopPropagation(); if (event.pointerType === "touch") { cancelWireHide(); setHoverWire(null); } }}
+                  onPointerMove={(event) => hoverConnection(connection.id, event)}
+                  onPointerLeave={() => scheduleWireHide()}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -930,6 +953,8 @@ export function GraphEditor({
               tabIndex={0}
               aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
               onPointerDown={(event) => event.stopPropagation()}
+              onPointerMove={(event) => hoverConnection(connection.id, event)}
+              onPointerLeave={() => scheduleWireHide()}
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1003,6 +1028,28 @@ export function GraphEditor({
           />
         )}
       </div>
+
+      {hoverWire && !insertionMenu && graph.connections.some((wire) => wire.id === hoverWire.id) && (
+        <div data-wire-actions={hoverWire.id} className="absolute z-40 flex items-center rounded-lg border border-white/20 bg-[#171b19]/95 p-1 shadow-xl" style={{ left: hoverWire.x, top: hoverWire.y }} onPointerEnter={cancelWireHide} onPointerLeave={scheduleWireHide} onPointerDown={(event) => event.stopPropagation()}>
+          <button type="button" aria-label="Удалить связь" title="Удалить связь" className="grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-red-400/15 hover:text-red-300" onClick={() => { cancelWireHide(); onDisconnect(hoverWire.id); setHoverWire(null); }}><Icon name="trash" size={15} /></button>
+          <button type="button" aria-label="Вставить узел в связь" title="Вставить узел" className="grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-white/10 hover:text-white" onClick={() => { cancelWireHide(); setInsertionMenu(hoverWire); setHoverWire(null); }}><Icon name="plus" size={15} /></button>
+        </div>
+      )}
+      {insertionMenu && (() => {
+        const connection = graph.connections.find((item) => item.id === insertionMenu.id);
+        if (!connection) return null;
+        const options = wireInsertionOptions(graph, connection);
+        const root = rootRef.current;
+        const left = Math.max(8, Math.min(insertionMenu.x, (root?.clientWidth ?? 1200) - 232));
+        const top = Math.max(8, Math.min(insertionMenu.y, (root?.clientHeight ?? 800) - 200));
+        return (
+          <div data-wire-insert-menu role="dialog" aria-label="Вставить узел в связь" className="glass-panel absolute z-40 w-[224px] overflow-y-auto rounded-xl p-1.5" style={{ left, top, maxHeight: "min(320px, calc(100% - 16px))" }} onPointerDown={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between px-2 py-1.5 text-[11px] text-white/50"><span>Вставить в связь</span><button type="button" aria-label="Закрыть список узлов" onClick={() => setInsertionMenu(null)}><Icon name="close" size={13} /></button></div>
+            {options.map(({ def }) => <button key={def.type} type="button" data-wire-insert-type={def.type} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] text-white/80 hover:bg-white/[0.08]" onClick={() => { onInsertWireNode(connection.id, def.type); setInsertionMenu(null); }}><Icon name={def.icon} size={14} /><span>{def.label}</span></button>)}
+            {!options.length && <p className="px-2 py-2 text-[12px] text-white/50">Нет подходящих узлов для этой связи</p>}
+          </div>
+        );
+      })()}
 
       {marquee && (
         <div
