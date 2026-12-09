@@ -1,4 +1,4 @@
-import type { GraphEvaluator, FrameContext } from "./engine";
+import { colorCss, type GraphEvaluator, type FrameContext } from "./engine";
 import type { Graph } from "./types";
 import { waveSample } from "./wave";
 import { NODE_MAP } from "./nodes";
@@ -7,6 +7,7 @@ import { fileAudioLevel } from "./audioFiles";
 
 type Binding = { nodeId: string; property: string; text: HTMLElement; slider?: HTMLInputElement | null; figure?: boolean };
 const bindings = new Set<Binding>();
+const wireColors = new Set<{ nodeId: string; path: SVGPathElement }>();
 const previews = new Map<string, HTMLCanvasElement>();
 const histories = new Map<string, number[]>();
 const audioMeters = new Set<{ nodeId: string; label: HTMLElement; bar: HTMLElement }>();
@@ -38,6 +39,12 @@ export function bindLiveValue(binding: Binding): () => void {
   bindings.add(binding);
   if (lastEvaluator) updateBinding(binding, lastEvaluator);
   return () => { bindings.delete(binding); };
+}
+
+export function bindWireColor(nodeId: string, path: SVGPathElement): () => void {
+  const binding = { nodeId, path };
+  wireColors.add(binding);
+  return () => { wireColors.delete(binding); };
 }
 
 export function bindAudioMeter(nodeId: string, label: HTMLElement, bar: HTMLElement): () => void {
@@ -72,6 +79,10 @@ export type FigureInspection = ((id: string, canvas: HTMLCanvasElement) => void)
 export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: FrameContext): FigureInspection | null {
   lastEvaluator = evaluator;
   for (const binding of bindings) updateBinding(binding, evaluator);
+  for (const { nodeId, path } of wireColors) {
+    const value = evaluator.inspectValue(nodeId);
+    if (value.type === "color") path.setAttribute("stroke", colorCss(value.value));
+  }
   for (const meter of audioMeters) {
     const node = graph.nodes.find((item) => item.id === meter.nodeId);
     if (!node) continue;

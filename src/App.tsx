@@ -26,7 +26,7 @@ import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
 import { NODE_MAP, adjacentConnectionProperty, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
-import { insertIntoWire } from "./lib/wireInsertion";
+import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
@@ -597,6 +597,7 @@ export default function App() {
     const next = insertIntoWire(graph, connectionId, node);
     if (!next) { toast("Этот узел нельзя вставить в связь"); return; }
     commit(next);
+    recordWireInsertion(type);
     setSelectedIds([node.id]);
     setInspectId(node.id);
     setInspectorVisible(true);
@@ -1026,7 +1027,7 @@ export default function App() {
       <RenderView
         graph={renderGraph}
         visible={renderVisible}
-        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded))}
+        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded) || graph.connections.some((wire) => NODE_MAP[graph.nodes.find((node) => node.id === wire.from)?.type ?? ""]?.outputs === "color"))}
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}

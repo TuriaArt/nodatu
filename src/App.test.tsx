@@ -233,47 +233,54 @@ describe("the actual editor", () => {
   });
 
 
-  it("tracks wire hover at the cursor, clamps to the canvas, and hides immediately on leave", () => {
+  it("highlights on hover, leaves single clicks inert and deletes only on double click", () => {
     const { container } = render(<App />);
     const wire = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
-    const root = wire.closest("svg")!.parentElement!.parentElement!;
-    vi.spyOn(root, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, right: 810, bottom: 620, width: 800, height: 600, x: 10, y: 20, toJSON: () => ({}) });
-    const actions = () => container.querySelector<HTMLElement>('[data-wire-actions="c-wave-radius"]');
-    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 210, clientY: 320 });
-    expect(actions()?.style.left).toBe("167px");
-    expect(actions()?.style.top).toBe("301px");
-    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 310, clientY: 370 });
-    expect(actions()?.style.left).toBe("267px");
-    expect(actions()?.style.top).toBe("351px");
-    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 809, clientY: 21 });
-    expect(actions()?.style.left).toBe("734px");
-    expect(actions()?.style.top).toBe("2px");
-    fireEvent.pointerLeave(wire, { relatedTarget: actions() });
-    expect(actions()).not.toBeNull(); // Controls must remain clickable.
-    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [actions()!, wire] });
-    fireEvent.pointerMove(actions()!, { pointerType: "mouse", clientX: 400, clientY: 300 });
-    expect(actions()?.style.left).toBe("357px");
-    expect(actions()?.style.top).toBe("281px");
-    Reflect.deleteProperty(document, "elementsFromPoint");
-    fireEvent.pointerLeave(actions()!, { relatedTarget: root });
-    expect(actions()).toBeNull();
-    fireEvent.pointerMove(wire, { pointerType: "mouse", clientX: 11, clientY: 619 });
-    expect(actions()?.style.left).toBe("0px");
-    expect(actions()?.style.top).toBe("562px");
-    fireEvent.pointerLeave(wire, { relatedTarget: root });
-    expect(actions()).toBeNull();
+    fireEvent.pointerMove(wire, { pointerType: "mouse" });
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')?.getAttribute("data-highlighted")).toBe("true");
+    expect(container.querySelector('[data-wire-actions]')).toBeNull();
+    fireEvent.click(wire, { detail: 1 });
+    fireEvent.click(wire, { detail: 1 });
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).not.toBeNull();
+    expect(container.querySelector('[data-wire-menu], [data-wire-insert-menu]')).toBeNull();
+    fireEvent.doubleClick(wire, { button: 0 });
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
+    fireEvent.click(container.querySelector('[data-quick-action="undo"]')!);
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).not.toBeNull();
+    fireEvent.click(container.querySelector('[data-quick-action="redo"]')!);
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
   });
 
-  it("deletes a wire with one click on its hover trash button", async () => {
+  it("shows all compatible nodes without scrolling near the canvas edge and dismisses on outside click or Escape", () => {
     const { container } = render(<App />);
-    await waitForSave();
+    const line = container.querySelector('[data-wire-id="c-circle-bloom"] .wire-hit')!;
+    const root = line.closest("svg")!.parentElement!.parentElement!;
+    vi.spyOn(root, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(root, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, right: 800, bottom: 300, width: 800, height: 300, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.contextMenu(line, { clientX: 790, clientY: 290 });
+    const menu = container.querySelector<HTMLElement>('[data-wire-insert-menu]')!;
+    expect(menu.querySelectorAll('[data-wire-insert-type]').length).toBeGreaterThan(10);
+    expect(menu.className).not.toContain("overflow-y-auto");
+    expect(parseFloat(menu.style.left) + parseFloat(menu.style.width)).toBeLessThanOrEqual(800);
+    expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(0);
+    fireEvent.pointerDown(root, { button: 0 });
+    expect(container.querySelector('[data-wire-insert-menu]')).toBeNull();
+    fireEvent.contextMenu(line, { clientX: 790, clientY: 290 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(container.querySelector('[data-wire-insert-menu]')).toBeNull();
+  });
+
+  it("allows middle-button panning from a wire", () => {
+    const { container } = render(<App />);
     const line = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
-    fireEvent.pointerMove(line, { pointerType: "mouse", clientX: 220, clientY: 500 });
-    expect(container.querySelector('[data-wire-id="c-wave-radius"]')?.getAttribute("data-highlighted")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
-    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
-    expect(container.querySelector("[data-wire-menu]")).toBeNull();
-    await waitFor(() => expect(stored().graph.connections.some((c) => c.id === "c-wave-radius")).toBe(false), { timeout: 3000 });
+    const world = line.closest("svg")!.parentElement!;
+    const before = world.style.transform;
+    fireEvent.pointerDown(line, { button: 1, pointerType: "mouse", clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(window, { buttons: 4, clientX: 250, clientY: 320 });
+    fireEvent.pointerUp(window, { button: 1 });
+    expect(world.style.transform).not.toBe(before);
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).not.toBeNull();
   });
 
   it.each([
@@ -285,8 +292,7 @@ describe("the actual editor", () => {
     const before = stored().graph;
     const wire = before.connections.find((c) => c.id === wireId)!;
     const from = before.nodes.find((n) => n.id === wire.from)!, to = before.nodes.find((n) => n.id === wire.to)!;
-    fireEvent.pointerMove(container.querySelector(`[data-wire-id="${wireId}"] .wire-hit`)!, { pointerType: "mouse", clientX: 200, clientY: 450 });
-    fireEvent.click(screen.getByRole("button", { name: "Вставить узел в связь" }));
+    fireEvent.contextMenu(container.querySelector(`[data-wire-id="${wireId}"] .wire-hit`)!, { clientX: 200, clientY: 450 });
     const menu = screen.getByRole("dialog", { name: "Вставить узел в связь" });
     fireEvent.click(within(menu).getByRole("button", { name: label }));
     expect(screen.getByRole("dialog", { name: `Параметры узла «${label}»` })).toBeTruthy();
@@ -309,6 +315,7 @@ describe("the actual editor", () => {
     await waitForSave();
     const line = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
     fireEvent.pointerMove(line, { pointerType: "touch", clientX: 200, clientY: 500 });
+    fireEvent.pointerDown(line, { pointerType: "touch", clientX: 200, clientY: 500 });
     expect(container.querySelector("[data-wire-actions]")).toBeNull();
     fireEvent.click(line, { clientX: 200, clientY: 500 });
     const menu = container.querySelector('[data-wire-menu]')!;
@@ -330,12 +337,11 @@ describe("the actual editor", () => {
     const labels = wires.map((wire) => container.querySelector<HTMLElement>(`[data-wire-label="${wire.id}"]`)!);
     expect(labels[0].style.top).not.toBe(labels[1].style.top);
     for (const wire of wires) {
-      fireEvent.click(path(wire.id), { clientX: 300, clientY: 300 });
-      expect(container.querySelector("[data-wire-menu]")?.getAttribute("data-wire-menu")).toBe(wire.id);
+      fireEvent.contextMenu(path(wire.id), { clientX: 300, clientY: 300 });
+      expect(container.querySelector("[data-wire-insert-menu]")).not.toBeNull();
       fireEvent.keyDown(window, { key: "Escape" });
     }
-    fireEvent.pointerMove(path(wires[1].id), { pointerType: "mouse", clientX: 300, clientY: 300 });
-    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+    fireEvent.doubleClick(path(wires[1].id), { button: 0 });
     expect(container.querySelector(`[data-wire-id="${wires[1].id}"]`)).toBeNull();
     expect(path(wires[0].id).getAttribute("d")).toBe(original);
   });
@@ -380,8 +386,7 @@ describe("the actual editor", () => {
     await waitForSave();
     const quick = (id: string) => container.querySelector<HTMLButtonElement>(`[data-quick-action="${id}"]`)!;
     const line = () => container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
-    fireEvent.pointerMove(line(), { pointerType: "mouse", clientX: 220, clientY: 500 });
-    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+    fireEvent.doubleClick(line(), { button: 0 });
     expect(line()).toBeNull();
     expect(quick("undo").disabled).toBe(false);
     fireEvent.click(quick("undo"));
@@ -389,8 +394,7 @@ describe("the actual editor", () => {
     fireEvent.click(quick("redo"));
     expect(line()).toBeNull();
     fireEvent.click(quick("undo"));
-    fireEvent.pointerMove(line(), { pointerType: "mouse", clientX: 220, clientY: 500 });
-    fireEvent.click(screen.getByRole("button", { name: "Вставить узел в связь" }));
+    fireEvent.contextMenu(line(), { clientX: 220, clientY: 500 });
     fireEvent.click(within(screen.getByRole("dialog", { name: "Вставить узел в связь" })).getByRole("button", { name: "Число" }));
     const addedId = container.querySelector<HTMLElement>('[data-node-id].selected')!.dataset.nodeId!;
     expect(container.querySelector(`[data-node-id="${addedId}"]`)).not.toBeNull();
@@ -417,14 +421,12 @@ describe("the actual editor", () => {
       const { container } = render(<App />);
       await waitForSave();
       const quick = (id: string) => container.querySelector<HTMLButtonElement>(`[data-quick-action="${id}"]`)!;
-      fireEvent.pointerMove(container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!, { pointerType: "mouse", clientX: 220, clientY: 500 });
-      fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+      fireEvent.doubleClick(container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!, { button: 0 });
       expect(quick("undo").disabled).toBe(false);
       fireEvent.click(quick("undo"));
       fireEvent.click(quick("redo"));
       // Create both a past and a future step so both controls would otherwise be enabled.
-      fireEvent.pointerMove(container.querySelector('[data-wire-id="c-color-fill"] .wire-hit')!, { pointerType: "mouse", clientX: 220, clientY: 500 });
-      fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+      fireEvent.doubleClick(container.querySelector('[data-wire-id="c-color-fill"] .wire-hit')!, { button: 0 });
       fireEvent.click(quick("undo"));
       expect(quick("undo").disabled).toBe(false);
       expect(quick("redo").disabled).toBe(false);

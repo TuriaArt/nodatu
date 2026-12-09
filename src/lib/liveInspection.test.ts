@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindLiveValue, bindNodePreview, clearInspection, inspectFrame } from "./liveInspection";
+import { bindLiveValue, bindNodePreview, bindWireColor, clearInspection, inspectFrame } from "./liveInspection";
 import { GraphEvaluator } from "./engine";
 import { defaultProps } from "./nodes";
 import type { Graph, GraphNode } from "./types";
@@ -24,6 +24,19 @@ describe("live inspection", () => {
     expect(text.textContent).toBe("37");
     expect(slider.value).toBe("37");
     expect(graph.nodes[1].props.radius).toBe(defaultProps("Circle").radius);
+    unbind(); clearInspection(evaluator);
+  });
+  it("updates a color wire from the evaluated source, including connected inputs", () => {
+    const number: GraphNode = { ...node("number", 0), type: "Number", props: { value: 0 } };
+    const color: GraphNode = { ...node("color", 0), type: "Color", props: { ...defaultProps("Color"), saturation: 100, luminosity: 50 } };
+    const graph: Graph = { nodes: [number, color], connections: [{ id: "hue", from: "number", to: "color", property: "hue" }] };
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const unbind = bindWireColor("color", path), evaluator = new GraphEvaluator();
+    evaluator.evaluate(graph, frame); inspectFrame(evaluator, graph, frame);
+    expect(path.getAttribute("stroke")).toBe("rgb(255, 0, 0)");
+    number.props.value = 120;
+    evaluator.evaluate(graph, frame); inspectFrame(evaluator, graph, frame);
+    expect(path.getAttribute("stroke")).toBe("rgb(0, 255, 0)");
     unbind(); clearInspection(evaluator);
   });
   it("draws only connected, expanded canvases inside the viewport", () => {
