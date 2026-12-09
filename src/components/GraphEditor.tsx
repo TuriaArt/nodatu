@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
 import { bindNodePreview } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
-import type { Graph, GraphNode, Vec2, ViewState } from "../lib/types";
+import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
 
 export interface PendingLink {
@@ -43,6 +43,7 @@ interface GraphEditorProps {
 interface WireGeometry {
   path: string;
   midpoint: Vec2;
+  labelAnchor?: Vec2;
 }
 
 /** Every compact node is the same size; expanded cards show icon + label. */
@@ -72,7 +73,7 @@ export function nodeSize(_node: GraphNode) {
   return NODE_COMPACT;
 }
 
-export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>): WireGeometry {
+export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }): WireGeometry {
   const fromOffset = offset?.get(from.id) ?? { x: 0, y: 0 };
   const toOffset = offset?.get(to.id) ?? { x: 0, y: 0 };
   const ax = from.x + fromOffset.x;
@@ -108,12 +109,76 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
     c2 = { x: end.x, y: end.y - bend * dir };
   }
 
-  const path = `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`;
-  const midpoint = {
-    x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8,
-    y: (start.y + 3 * c1.y + 3 * c2.y + end.y) / 8,
+  if (lane && lane.count > 1) {
+    // Parallel curves share a canonical direction even for opposite-flow wires.
+    // Their perpendicular displacement has the same ordering at every t.
+    const gap = 32;
+    const displacement = (lane.index - (lane.count - 1) / 2) * gap;
+    const maxDisplacement = (lane.count - 1) * gap / 2;
+    const halfEdge = Math.max(1, Math.min(horizontal ? aBox.h : aBox.w, horizontal ? bBox.h : bBox.w) / 2 - 8);
+    const endFactor = Math.min(1, halfEdge / maxDisplacement);
+    const controlFactor = (1 - endFactor / 4) / 0.75;
+    const shift = (point: Vec2, factor: number): Vec2 => horizontal
+      ? { x: point.x, y: point.y + displacement * factor }
+      : { x: point.x + displacement * factor, y: point.y };
+    // A monotonic main axis makes the ordered curves unable to cross.
+    const distance = horizontal ? Math.abs(end.x - start.x) : Math.abs(end.y - start.y);
+    const dir = horizontal ? Math.sign(end.x - start.x) : Math.sign(end.y - start.y);
+    if (horizontal) { c1.x = start.x + dir * distance * 0.44; c2.x = end.x - dir * distance * 0.44; }
+    else { c1.y = start.y + dir * distance * 0.44; c2.y = end.y - dir * distance * 0.44; }
+    start = shift(start, endFactor); end = shift(end, endFactor);
+    c1 = shift(c1, controlFactor); c2 = shift(c2, controlFactor);
+  }
+
+  const pointAt = (t: number): Vec2 => {
+    const u = 1 - t;
+    return { x: u ** 3 * start.x + 3 * u ** 2 * t * c1.x + 3 * u * t ** 2 * c2.x + t ** 3 * end.x,
+      y: u ** 3 * start.y + 3 * u ** 2 * t * c1.y + 3 * u * t ** 2 * c2.y + t ** 3 * end.y };
   };
-  return { path, midpoint };
+  let midpoint = pointAt(0.5);
+  let labelAnchor: Vec2 | undefined;
+  if (lane && lane.count > 1 && !horizontal) {
+    // Vertical wires are separated horizontally, so place the labels on
+    // different rows along their curves, avoiding overlap of long captions.
+    const targetY = midpoint.y + (lane.index - (lane.count - 1) / 2) * 32;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const t = (lo + hi) / 2;
+      if ((pointAt(t).y < targetY) === (end.y >= start.y)) lo = t; else hi = t;
+    }
+    const onCurve = pointAt((lo + hi) / 2);
+    // If the nodes are too close to fit every row on the curve, retain
+    // the spaced label and draw a short leader back to the actual curve.
+    if (targetY < Math.min(start.y, end.y) || targetY > Math.max(start.y, end.y)) {
+      labelAnchor = onCurve;
+      midpoint = { x: onCurve.x, y: targetY };
+    } else midpoint = onCurve;
+  }
+  const [a, b, c, d] = lane?.reverse ? [end, c2, c1, start] : [start, c1, c2, end];
+  const path = `M ${a.x} ${a.y} C ${b.x} ${b.y}, ${c.x} ${c.y}, ${d.x} ${d.y}`;
+  return labelAnchor ? { path, midpoint, labelAnchor } : { path, midpoint };
+}
+
+/** Group by unordered node pair so reverse-flow wires use the same lane ordering. */
+export function getWireGeometries(connections: Connection[], nodes: Map<string, GraphNode>, offset?: Map<string, Vec2>): Map<string, WireGeometry> {
+  const groups = new Map<string, Connection[]>();
+  for (const connection of connections) {
+    const key = JSON.stringify([connection.from, connection.to].sort());
+    const group = groups.get(key) ?? [];
+    group.push(connection); groups.set(key, group);
+  }
+  const result = new Map<string, WireGeometry>();
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    group.forEach((connection, index) => {
+      const from = nodes.get(connection.from), to = nodes.get(connection.to);
+      if (!from || !to) return;
+      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset)); return; }
+      const reverse = from.id > to.id;
+      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }));
+    });
+  }
+  return result;
 }
 
 function AudioThumb() {
@@ -533,6 +598,8 @@ export function GraphEditor({
     return new Map(dragOffset.ids.map((id) => [id, { x: dragOffset.dx, y: dragOffset.dy }]));
   }, [dragOffset]);
 
+  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap), [graph.connections, nodeById, offsetMap]);
+
   const toWorld = (clientX: number, clientY: number): Vec2 => {
     const root = rootRef.current;
     const rect = root?.getBoundingClientRect();
@@ -893,7 +960,8 @@ export function GraphEditor({
             const from = nodeById.get(connection.from);
             const to = nodeById.get(connection.to);
             if (!from || !to) return null;
-            const geometry = getWireGeometry(from, to, offsetMap);
+            const geometry = wireGeometries.get(connection.id);
+            if (!geometry) return null;
             const scene = connection.accent === "scene";
             const post = connection.accent === "post";
             const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
@@ -918,6 +986,7 @@ export function GraphEditor({
                     setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
                   }}
                 />
+                {geometry.labelAnchor && <path d={`M ${geometry.labelAnchor.x} ${geometry.labelAnchor.y} L ${geometry.midpoint.x} ${geometry.midpoint.y}`} fill="none" stroke={stroke} strokeWidth={1} opacity={0.6} pointerEvents="none" />}
                 <path
                   className="wire-line"
                   d={geometry.path}
@@ -938,7 +1007,8 @@ export function GraphEditor({
           const from = nodeById.get(connection.from);
           const to = nodeById.get(connection.to);
           if (!from || !to) return null;
-          const geometry = getWireGeometry(from, to, offsetMap);
+          const geometry = wireGeometries.get(connection.id);
+          if (!geometry) return null;
           const scene = connection.accent === "scene";
           const post = connection.accent === "post";
           const color = scene ? "text-[#d5f9dc]" : post ? "text-[#e5d2fa]" : "text-white/80";
@@ -1078,7 +1148,7 @@ export function GraphEditor({
 
       {wireMenu && wireMenuConnection && (
         <div
-          data-wire-menu
+          data-wire-menu={wireMenuConnection.id}
           className="glass-panel modal-in absolute z-40 w-[228px] overflow-hidden rounded-xl p-1.5"
           style={{ left: Math.min(wireMenu.x, (rootRef.current?.clientWidth ?? 1200) - 240), top: Math.min(wireMenu.y, (rootRef.current?.clientHeight ?? 800) - 280) }}
           onPointerDown={(event) => event.stopPropagation()}
