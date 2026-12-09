@@ -26,6 +26,7 @@ import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
 import { NODE_MAP, adjacentConnectionProperty, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
+import { insertIntoWire } from "./lib/wireInsertion";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
@@ -586,6 +587,21 @@ export default function App() {
     toast(connected ? `${def.label} добавлен и подключён` : `${def.label} добавлен в граф`);
   };
 
+  const insertWireNode = (connectionId: string, type: string) => {
+    const wire = graph.connections.find((item) => item.id === connectionId);
+    const from = wire && graph.nodes.find((node) => node.id === wire.from);
+    const to = wire && graph.nodes.find((node) => node.id === wire.to);
+    if (!wire || !from || !to || !NODE_MAP[type]) return;
+    const node = makeNode(type, (from.x + to.x) / 2, (from.y + to.y) / 2);
+    const next = insertIntoWire(graph, connectionId, node);
+    if (!next) { toast("Этот узел нельзя вставить в связь"); return; }
+    commit(next);
+    setSelectedIds([node.id]);
+    setInspectId(node.id);
+    setInspectorVisible(true);
+    toast(`${NODE_MAP[type].label} вставлен в связь`);
+  };
+
   const setConnectionProperty = (id: string, property: string) => {
     const connection = graph.connections.find((item) => item.id === id);
     if (!connection) return;
@@ -985,6 +1001,7 @@ export default function App() {
         onAddConnection={addConnection}
         onSetConnectionProperty={setConnectionProperty}
         onDisconnect={disconnect}
+        onInsertWireNode={insertWireNode}
         onOpenProperties={openProperties}
         onToggleBypass={toggleBypass}
         onToggleExpand={toggleExpand}

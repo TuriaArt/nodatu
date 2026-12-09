@@ -232,4 +232,58 @@ describe("the actual editor", () => {
     expect((container.querySelector("[data-render-canvas]") as HTMLCanvasElement).style.objectFit).toBe("cover");
   });
 
+
+  it("deletes a wire with one click on its hover trash button", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const line = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
+    fireEvent.pointerMove(line, { pointerType: "mouse", clientX: 220, clientY: 500 });
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')?.getAttribute("data-highlighted")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Удалить связь" }));
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
+    expect(container.querySelector("[data-wire-menu]")).toBeNull();
+    await waitFor(() => expect(stored().graph.connections.some((c) => c.id === "c-wave-radius")).toBe(false), { timeout: 3000 });
+  });
+
+  it.each([
+    ["c-wave-radius", "Number", "value", "radius", "Число"],
+    ["c-color-fill", "Color Adjust", "inputColor", "color", "Коррекция цвета"],
+  ])("inserts into %s and selects its properties", async (wireId, type, input, targetProperty, label) => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const before = stored().graph;
+    const wire = before.connections.find((c) => c.id === wireId)!;
+    const from = before.nodes.find((n) => n.id === wire.from)!, to = before.nodes.find((n) => n.id === wire.to)!;
+    fireEvent.pointerMove(container.querySelector(`[data-wire-id="${wireId}"] .wire-hit`)!, { pointerType: "mouse", clientX: 200, clientY: 450 });
+    fireEvent.click(screen.getByRole("button", { name: "Вставить узел в связь" }));
+    const menu = screen.getByRole("dialog", { name: "Вставить узел в связь" });
+    fireEvent.click(within(menu).getByRole("button", { name: label }));
+    expect(screen.getByRole("dialog", { name: `Параметры узла «${label}»` })).toBeTruthy();
+    await waitFor(() => {
+      const graph = stored().graph;
+      const middle = graph.nodes.find((n) => n.type === type && !before.nodes.some((old) => old.id === n.id))!;
+      expect(middle).toBeTruthy();
+      expect(middle.x).toBe((from.x + to.x) / 2); expect(middle.y).toBe((from.y + to.y) / 2);
+      expect(graph.connections.some((c) => c.from === wire.from && c.to === middle.id && c.property === input)).toBe(true);
+      expect(graph.connections.some((c) => c.id === wireId && c.from === middle.id && c.to === wire.to && c.property === targetProperty)).toBe(true);
+      expect(container.querySelector(`[data-node-id="${middle.id}"]`)?.className).toContain("selected");
+    }, { timeout: 3000 });
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(stored().graph.connections.find((c) => c.id === wireId)?.from).toBe(wire.from), { timeout: 3000 });
+  });
+
+
+  it("keeps the connection menu and disconnect action for touch", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const line = container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!;
+    fireEvent.pointerMove(line, { pointerType: "touch", clientX: 200, clientY: 500 });
+    expect(container.querySelector("[data-wire-actions]")).toBeNull();
+    fireEvent.click(line, { clientX: 200, clientY: 500 });
+    const menu = container.querySelector('[data-wire-menu]')!;
+    expect(menu).not.toBeNull();
+    fireEvent.click(within(menu as HTMLElement).getByText("Отключить"));
+    expect(container.querySelector('[data-wire-id="c-wave-radius"]')).toBeNull();
+  });
+
 });

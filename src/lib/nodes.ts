@@ -85,6 +85,20 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "orange",
   },
   {
+    type: "Color Adjust",
+    label: "Коррекция цвета",
+    family: "streams",
+    icon: "color",
+    shape: "circle",
+    outputs: "color",
+    description: "Изменяет оттенок, насыщенность и яркость входящего цвета. При нулевых значениях цвет проходит без изменений.",
+    props: [
+      { name: "inputColor", type: "color", default: "#a3f0b0" },
+      deg("hueShift", 0), n("saturationShift", 0, -100, 100), n("lightnessShift", 0, -100, 100),
+    ],
+    accent: "orange",
+  },
+  {
     type: "Wave",
     label: "Волна",
     family: "streams",
@@ -506,6 +520,17 @@ export const NODE_DEFS: NodeDef[] = [
     outputs: "number",
     description: "Считывает яркость входа в точке и выдаёт число от min до max.",
     props: [n("min", 0, -10000, 10000), n("max", 100, -10000, 10000), { name: "sample", type: "point", default: "0, 0", hidden: true }],
+    accent: "green",
+  },
+  {
+    type: "Geometry Transform",
+    label: "Преобразование геометрии",
+    family: "tools",
+    icon: "move",
+    shape: "hex",
+    outputs: "figure",
+    description: "Сдвигает, масштабирует и поворачивает геометрию инстансов, не превращая её в изображение.",
+    props: [n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), n("scale", 100, 0, 400, 1, "%"), deg("rot", 0)],
     accent: "green",
   },
   {

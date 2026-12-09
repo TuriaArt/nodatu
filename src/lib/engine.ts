@@ -256,6 +256,16 @@ export function colorToRgb(v: unknown): [number, number, number] {
   return [163, 240, 176];
 }
 
+function colorToHsl(v: unknown): ColorValue {
+  if (isColorValue(v)) return v;
+  const [r, g, b] = colorToRgb(v).map((component) => component / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+  const lightness = (max + min) / 2;
+  if (!delta) return { h: 0, s: 0, l: lightness * 100 };
+  const hue = max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return { h: ((hue * 60) + 360) % 360, s: delta / (1 - Math.abs(2 * lightness - 1)) * 100, l: lightness * 100 };
+}
+
 export function colorCss(v: unknown, alpha = 1): string {
   const [r, g, b] = colorToRgb(v);
   return alpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
@@ -539,6 +549,14 @@ export class GraphEvaluator {
             l: clamp(num(p.luminosity, 60), 0, 100),
           },
         };
+      case "Color Adjust": {
+        const color = colorToHsl(p.inputColor);
+        return { type: "color", value: {
+          h: ((color.h + num(p.hueShift)) % 360 + 360) % 360,
+          s: clamp(color.s + num(p.saturationShift), 0, 100),
+          l: clamp(color.l + num(p.lightnessShift), 0, 100),
+        } };
+      }
       case "Point":
         return { type: "point", value: { x: num(p.x), y: num(p.y), rot: num(p.rot) } };
       case "Mouse": {
@@ -754,6 +772,21 @@ export class GraphEvaluator {
       case "ISF Parser":
         fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF shader · load a preset in Properties" };
         break;
+      case "Geometry Transform": {
+        const child = this.childOf(node);
+        if (!child) return null;
+        const factor = num(p.scale, 100) / 100;
+        const angle = num(p.rot);
+        if (child.kind === "wire") {
+          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, rotZ: child.rotZ + angle };
+        } else if (child.kind === "grid") {
+          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, spacing: child.spacing * factor, rot: child.rot + angle };
+        } else if (child.kind === "instances") {
+          const a = angle * DEG, cs = Math.cos(a), sn = Math.sin(a);
+          fig = { ...child, id: node.id, points: child.points.map((point) => ({ x: x + factor * (point.x * cs - point.y * sn), y: y + factor * (point.x * sn + point.y * cs), rot: point.rot + angle })) };
+        } else fig = { ...child, id: node.id };
+        break;
+      }
       case "Instancing": {
         const child = this.childOf(node);
         if (!child) return null;

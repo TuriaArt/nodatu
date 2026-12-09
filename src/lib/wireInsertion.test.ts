@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { GraphEvaluator } from "./engine";
+import { defaultProps } from "./nodes";
+import { insertIntoWire, wireInsertionOptions } from "./wireInsertion";
+import { validateProjectImport } from "./projectImport";
+import { DEFAULT_RENDER } from "./initialGraph";
+import type { Graph, GraphNode } from "./types";
+
+const node = (id: string, type: string): GraphNode => ({ id, type, x: 0, y: 0, shape: "circle", props: defaultProps(type) });
+const frame = { time: 0.5, width: 600, height: 400, pointer: { x: 0, y: 0 }, playing: true };
+
+describe("wire insertion", () => {
+  it("offers useful compatible number nodes and preserves the actual signal and target input", () => {
+    const number = node("source", "Number"); number.props.value = 42;
+    const circle = node("target", "Circle");
+    const graph: Graph = { nodes: [number, circle], connections: [{ id: "wire", from: "source", to: "target", property: "x", accent: "data" }] };
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(["Number", "Wave", "Counter"]);
+    const updated = insertIntoWire(graph, "wire", node("middle", "Number"))!;
+    expect(updated.connections).toEqual([{ id: "c-middle-input", from: "source", to: "middle", property: "value", accent: "data" }, { id: "wire", from: "middle", to: "target", property: "x", accent: "data" }]);
+    const e = new GraphEvaluator(); e.evaluate(updated, frame);
+    expect(e.inspectProps("target").x).toBe(42);
+    expect(insertIntoWire(graph, "wire", node("bad", "Color"))).toBeNull();
+    expect(graph.nodes).toHaveLength(2);
+  });
+  it("passes and adjusts a color without changing the target property, including .nod import", () => {
+    const color = node("color", "Color"); color.props.hue = 45; color.props.saturation = 80; color.props.luminosity = 50;
+    const circle = node("circle", "Circle");
+    const graph: Graph = { nodes: [color, circle], connections: [{ id: "wire", from: "color", to: "circle", property: "color" }] };
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(["Color Adjust"]);
+    const adjusted = node("adjust", "Color Adjust");
+    const result = insertIntoWire(graph, "wire", adjusted)!;
+    const e = new GraphEvaluator(); e.evaluate(result, frame);
+    expect(e.inspectProps("circle").color).toEqual({ h: 45, s: 80, l: 50 });
+    adjusted.props.hueShift = 90; adjusted.props.saturationShift = -10;
+    e.evaluate(result, frame); expect(e.inspectProps("circle").color).toEqual({ h: 135, s: 70, l: 50 });
+    expect(validateProjectImport({ app: "NodaTU", version: 2, title: "test", settings: DEFAULT_RENDER, graph: result }).ok).toBe(true);
+  });
+  it("keeps instance geometry and permits transforming it instead of offering image effects", () => {
+    const graph: Graph = { nodes: [node("sphere", "Sphere"), node("circle", "Circle")], connections: [{ id: "wire", from: "sphere", to: "circle", property: "instance" }] };
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(["Geometry Transform"]);
+    const transform = node("transform", "Geometry Transform");
+    const result = insertIntoWire(graph, "wire", transform)!;
+    const e = new GraphEvaluator(); e.evaluate(graph, frame);
+    const before = e.inspectValue("circle");
+    e.evaluate(result, frame); const after = e.inspectValue("circle");
+    if (before.type !== "figure" || after.type !== "figure" || before.value?.kind !== "instances" || after.value?.kind !== "instances") throw Error("missing instances");
+    expect(after.value.points).toEqual(before.value.points);
+    transform.props.x = 20; e.evaluate(result, frame);
+    const shifted = e.inspectValue("circle");
+    if (shifted.type !== "figure" || shifted.value?.kind !== "instances") throw Error("missing shifted instances");
+    expect(shifted.value.points[0].x).toBeCloseTo(before.value.points[0].x + 20);
+  });
+});
