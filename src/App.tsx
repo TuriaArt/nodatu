@@ -273,6 +273,7 @@ export default function App() {
   const [layerPreviewOrder, setLayerPreviewOrder] = useState<string[] | null>(null);
   const [layerFeedback, setLayerFeedback] = useState<{ label: string; detail: string } | null>(null);
   const [recordSignal, setRecordSignal] = useState(0);
+  const [recording, setRecording] = useState(false);
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const [modal, setModal] = useState<ModalName>(null);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -888,12 +889,12 @@ export default function App() {
       if (modal || presenting) return;
       if (modifier && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        historyDispatch({ type: event.shiftKey ? "redo" : "undo" });
+        if (!recording) historyDispatch({ type: event.shiftKey ? "redo" : "undo" });
         return;
       }
       if (modifier && event.key.toLowerCase() === "y") {
         event.preventDefault();
-        historyDispatch({ type: "redo" });
+        if (!recording) historyDispatch({ type: "redo" });
         return;
       }
       if (typing) return;
@@ -1038,6 +1039,7 @@ export default function App() {
         onTogglePresenting={setPresenting}
         layerFeedback={layerFeedback}
         recordSignal={recordSignal}
+        onRecordingChange={setRecording}
       />
 
       {!renderVisible && !presenting && (
@@ -1096,10 +1098,13 @@ export default function App() {
         onImport={importProject}
         onExportProject={downloadProject}
         onRandomize={randomize}
-        onUndo={() => historyDispatch({ type: "undo" })}
-        onRedo={() => historyDispatch({ type: "redo" })}
-        canUndo={history.past.length > 0}
-        canRedo={history.future.length > 0}
+        onUndo={() => { if (!recording) historyDispatch({ type: "undo" }); }}
+        onRedo={() => { if (!recording) historyDispatch({ type: "redo" }); }}
+        canUndo={!recording && history.past.length > 0}
+        canRedo={!recording && history.future.length > 0}
+        pinnedActions={uiPrefs.pinnedActions}
+        onTogglePin={(id) => setUiPrefs((prefs) => ({ ...prefs, pinnedActions: prefs.pinnedActions.includes(id)
+          ? prefs.pinnedActions.filter((pinned) => pinned !== id) : [...prefs.pinnedActions, id] }))}
         snap={snap}
         onToggleSnap={() => {
           setSnap((value) => !value);

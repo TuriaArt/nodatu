@@ -28,6 +28,7 @@ type IconName =
   | "login"
   | "copy"
   | "trash"
+  | "pin"
   | "undo"
   | "redo"
   | "save"
@@ -200,6 +201,7 @@ const glyphs: Record<IconName, ReactNode> = {
     </>
   ),
   trash: <path d="M4.5 6.5h15M9.5 3.5h5l1 3h-7l1-3ZM6.5 6.5l1 14h9l1-14M10 10.5v6M14 10.5v6" />,
+  pin: <path d="M9 3.5h6l-.5 5 3 3v2h-4.5V21l-1 1-1-1v-7.5H6.5v-2l3-3-.5-5Z" />,
   undo: <path d="M8.5 5.5 4 10l4.5 4.5M4 10h9.5a6.5 6.5 0 0 1 0 13H9" />,
   redo: <path d="M15.5 5.5 20 10l-4.5 4.5M20 10h-9.5a6.5 6.5 0 0 0 0 13H15" />,
   save: <path d="M4 4h13l3 3v13H4V4Zm3 0v6h9V4M8 20v-6h8v6" />,

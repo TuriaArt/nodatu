@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BrandMark, Icon } from "./Icons";
+import type { QuickActionId } from "../lib/prefs";
 
 interface TopBarProps {
   title: string;
@@ -28,6 +29,8 @@ interface TopBarProps {
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  pinnedActions: QuickActionId[];
+  onTogglePin: (id: QuickActionId) => void;
   snap: boolean;
   onToggleSnap: () => void;
   onHomeView: () => void;
@@ -133,6 +136,52 @@ export function TopBar(props: TopBarProps) {
     </button>
   );
 
+  // One descriptor per action drives both its menu row and its toolbar button.
+  // Stable IDs persist across dynamic labels, e.g. enabling/disabling snap.
+  const actions: Record<QuickActionId, { icon: string; label: string; action: () => void; shortcut?: string; disabled?: boolean; danger?: boolean }> = {
+    new: { icon: "file", label: "Новый проект", action: props.onNew },
+    open: { icon: "folder", label: "Открыть проект…", action: props.onDashboard, shortcut: "⌘O" },
+    save: { icon: "save", label: "Сохранить", action: props.onSave, shortcut: "⌘S" },
+    saveAs: { icon: "copy", label: "Сохранить копию", action: props.onSaveAs },
+    import: { icon: "upload", label: "Импорт проекта (.nod)", action: props.onImport },
+    exportProject: { icon: "download", label: "Экспорт проекта (.nod)", action: props.onExportProject },
+    undo: { icon: "undo", label: "Отменить", action: props.onUndo, shortcut: "⌘Z", disabled: !props.canUndo },
+    redo: { icon: "redo", label: "Повторить", action: props.onRedo, shortcut: "⇧⌘Z", disabled: !props.canRedo },
+    randomize: { icon: "dice", label: "Случайный граф", action: props.onRandomize, shortcut: "⌘E" },
+    home: { icon: "home", label: "Домашний вид", action: props.onHomeView, shortcut: "H" },
+    snap: { icon: "grid", label: `${props.snap ? "Отключить" : "Включить"} привязку к сетке`, action: props.onToggleSnap, shortcut: "G" },
+    autosave: { icon: "save", label: `${props.autosave ? "Отключить" : "Включить"} автосохранение`, action: props.onToggleAutosave },
+    settings: { icon: "settings", label: "Настройки", action: props.onSettings },
+    midi: { icon: "midi", label: "Настройки MIDI", action: props.onMidi },
+    audio: { icon: "volume", label: "Настройки аудио", action: props.onAudio },
+    learn: { icon: "book", label: "Документация", action: props.onLearn },
+    shortcuts: { icon: "command", label: "Горячие клавиши", action: props.onShortcuts },
+    docs: { icon: "external", label: "Документация Nodalin ↗", action: () => window.open("https://codalin.gitbook.io/nodalin-docs", "_blank") },
+    about: { icon: "info", label: "О NodaTU", action: () => props.onToast("NodaTU · визуальная нод-система · v1.0") },
+    account: props.user
+      ? { icon: "login", label: "Выйти", action: props.onLogout, danger: true }
+      : { icon: "user", label: "Войти в аккаунт", action: () => props.onAuth("login") },
+  };
+  const mainItem = (id: QuickActionId) => {
+    const { icon, label, action, shortcut, disabled, danger } = actions[id];
+    const pinned = props.pinnedActions.includes(id);
+    return (
+      <div key={id} className="group/pin flex items-center rounded-md hover:bg-white/[0.06] focus-within:bg-white/[0.06]" data-menu-action={id}>
+        <button type="button" disabled={disabled} onClick={() => { closeAll(); action(); }}
+          className={`group flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 py-[7px] text-left text-[12px] transition ${disabled ? "cursor-not-allowed text-white/25" : danger ? "text-[#ffb0b0]/80 hover:text-[#ffb0b0]" : "text-white/75 hover:text-white"}`}>
+          <Icon name={icon} size={13} className={disabled ? "text-white/20" : "text-white/45 group-hover:text-white/75"} />
+          <span className="flex-1">{label}</span>
+          {shortcut && <span className="font-mono text-[10px] text-white/25">{shortcut}</span>}
+        </button>
+        <button type="button" aria-label={`${pinned ? "Открепить" : "Закрепить"}: ${label}`} aria-pressed={pinned}
+          title={pinned ? "Открепить от панели" : "Закрепить на панели"} onClick={() => props.onTogglePin(id)}
+          className={`mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-md transition hover:bg-white/10 focus:opacity-100 group-hover/pin:opacity-100 group-focus-within/pin:opacity-100 [@media(hover:none)]:opacity-100 ${pinned ? "text-[var(--accent)] opacity-100" : "text-white/55 opacity-0"}`}>
+          <Icon name="pin" size={13} />
+        </button>
+      </div>
+    );
+  };
+
   const initials = props.user ? props.user.name.slice(0, 2).toUpperCase() : null;
 
   return (
@@ -145,7 +194,7 @@ export function TopBar(props: TopBarProps) {
           document.body,
         )}
       <div className="flex items-start justify-between gap-2 px-2 pt-2 sm:gap-3 sm:px-3 sm:pt-3">
-        <div className="toolbar-island pointer-events-auto relative flex h-[52px] items-center gap-0.5 rounded-[15px] px-2">
+        <div className="toolbar-island pointer-events-auto relative flex h-[52px] min-w-0 items-center gap-0.5 rounded-[15px] px-2">
           <button
             type="button"
             onClick={() => props.onDashboard()}
@@ -162,14 +211,27 @@ export function TopBar(props: TopBarProps) {
               setUserOpen(false);
               setMenuOpen((value) => !value);
             }}
-              className={`grid h-9 w-8 place-items-center rounded-lg border transition ${
+              className={`grid h-9 w-8 shrink-0 place-items-center rounded-lg border transition ${
                 menuOpen ? activeIconStyle(true) : "border-transparent text-white/55 hover:bg-white/[0.06] hover:text-white"
               }`}
               title="Главное меню"
             >
               <Icon name="menu" size={16} />
             </button>
-          <span className="mx-1.5 h-5 w-px bg-white/[0.1]" />
+          {props.pinnedActions.length > 0 && <>
+            <span className="mx-1.5 h-5 w-px shrink-0 bg-white/[0.1]" />
+            <div data-quick-actions aria-label="Быстрые действия" className="flex min-w-[64px] max-w-[min(40vw,480px)] shrink items-center overflow-x-auto">
+              {props.pinnedActions.map((id) => {
+                const { icon, label, action, disabled } = actions[id];
+                return <button key={id} type="button" data-quick-action={id} aria-label={label} title={label} disabled={disabled}
+                  onClick={() => { closeAll(); action(); }}
+                  className="grid h-9 w-8 shrink-0 place-items-center rounded-lg border border-transparent text-white/65 transition hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:text-white/25 disabled:hover:bg-transparent">
+                  <Icon name={icon} size={15} />
+                </button>;
+              })}
+            </div>
+          </>}
+          <span className="mx-1.5 h-5 w-px shrink-0 bg-white/[0.1]" />
           <input
             value={props.title}
             onChange={(event) => props.onTitleChange(event.target.value)}
@@ -177,7 +239,7 @@ export function TopBar(props: TopBarProps) {
               if (event.key === "Enter") (event.target as HTMLInputElement).blur();
             }}
             aria-label="Название проекта"
-            className="h-8 w-[72px] rounded-md border border-transparent bg-transparent px-1.5 text-[13px] font-medium text-white/85 outline-none transition hover:border-white/10 focus:border-white/20 focus:bg-black/20 sm:w-[140px]"
+            className="h-8 w-[28px] shrink-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] font-medium text-white/85 outline-none transition hover:border-white/10 focus:border-white/20 focus:bg-black/20 min-[360px]:w-[52px] sm:w-[72px] lg:w-[140px]"
           />
           <button
             type="button"
@@ -227,9 +289,9 @@ export function TopBar(props: TopBarProps) {
           >
             <Icon name="plug" size={16} />
           </button>
-          <IslandButton icon="share" label="Поделиться" active={props.activePanel === "share"} onClick={() => { closeAll(); props.onShare(); }} className="max-sm:hidden" />
-          <span className="mx-1.5 h-5 w-px bg-white/[0.1]" />
-          <div className="relative">
+          <IslandButton icon="share" label="Поделиться" active={props.activePanel === "share"} onClick={() => { closeAll(); props.onShare(); }} className="max-lg:hidden" />
+          <span className="mx-1.5 hidden h-5 w-px bg-white/[0.1] sm:block" />
+          <div className="relative max-sm:hidden">
             <button
               type="button"
               onClick={() => {
@@ -294,42 +356,25 @@ export function TopBar(props: TopBarProps) {
                   {props.autosave ? "АВТОСОХРАНЕНИЕ" : "ВРУЧНУЮ"}
                 </span>
               </div>
-              {item("file", "Новый проект", props.onNew)}
-              {item("folder", "Открыть проект…", props.onDashboard, "⌘O")}
-              {item("save", "Сохранить", props.onSave, "⌘S")}
-              {item("copy", "Сохранить копию", props.onSaveAs)}
-              {item("upload", "Импорт проекта (.nod)", props.onImport)}
-              {item("download", "Экспорт проекта (.nod)", props.onExportProject)}
+              {(["new", "open", "save", "saveAs", "import", "exportProject"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Правка</div>
-              {item("undo", "Отменить", props.onUndo, "⌘Z", !props.canUndo)}
-              {item("redo", "Повторить", props.onRedo, "⇧⌘Z", !props.canRedo)}
-              {item("dice", "Случайный граф", props.onRandomize, "⌘E")}
+              {(["undo", "redo", "randomize"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Вид</div>
-              {item("home", "Домашний вид", props.onHomeView, "H")}
-              {item("grid", `${props.snap ? "Отключить" : "Включить"} привязку к сетке`, props.onToggleSnap, "G")}
-              {item("save", `${props.autosave ? "Отключить" : "Включить"} автосохранение`, props.onToggleAutosave)}
-              {item("settings", "Настройки", props.onSettings)}
-              {item("midi", "Настройки MIDI", props.onMidi)}
-              {item("volume", "Настройки аудио", props.onAudio)}
+              {(["home", "snap", "autosave", "settings", "midi", "audio"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Помощь</div>
-              {item("book", "Документация", props.onLearn)}
-              {item("command", "Горячие клавиши", props.onShortcuts)}
-              {item("external", "Документация Nodalin ↗", () => window.open("https://codalin.gitbook.io/nodalin-docs", "_blank"))}
-              {item("info", "О NodaTU", () => props.onToast("NodaTU · визуальная нод-система · v1.0"))}
+              {(["learn", "shortcuts", "docs", "about"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
-              {props.user
-                ? item("login", "Выйти", props.onLogout, undefined, false, true)
-                : item("user", "Войти в аккаунт", () => props.onAuth("login"))}
+              {mainItem("account")}
             </div>
           )}
         </div>
 
         <div className="toolbar-island pointer-events-auto relative flex h-[52px] shrink-0 items-center gap-1 rounded-[15px] px-2">
-          <IslandButton icon="book" label="Обучение" active={props.activePanel === "learn"} onClick={() => { closeAll(); props.onLearn(); }} className="pl-2.5 pr-2.5 max-md:hidden" />
-          <IslandButton icon="monitor" label="Экспорт" active={props.activePanel === "export"} onClick={() => { closeAll(); props.onExport(); }} className="max-md:hidden" />
+          <IslandButton icon="book" label="Обучение" active={props.activePanel === "learn"} onClick={() => { closeAll(); props.onLearn(); }} className="pl-2.5 pr-2.5 max-lg:hidden" />
+          <IslandButton icon="monitor" label="Экспорт" active={props.activePanel === "export"} onClick={() => { closeAll(); props.onExport(); }} className="max-lg:hidden" />
           <span className="mx-1.5 hidden h-5 w-px bg-white/[0.1] sm:block" />
           <IslandButton
             icon="plug"
