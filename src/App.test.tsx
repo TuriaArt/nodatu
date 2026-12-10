@@ -262,12 +262,13 @@ describe("the actual editor", () => {
   });
 
 
-  it("keeps only bypass and duplicate in node tools, while properties remain available by right click", () => {
+  it("keeps bypass, duplicate and replace in node tools, while properties remain available by right click", () => {
     const { container } = render(<App />);
     const wave = container.querySelector('[data-node-id="n-wave"]')!;
     fireEvent.pointerEnter(wave, { pointerType: "mouse" });
     const tools = wave.querySelector<HTMLElement>('[data-node-tools]')!;
-    expect(tools.querySelectorAll("button")).toHaveLength(2);
+    expect(tools.querySelectorAll("button")).toHaveLength(3);
+    expect(within(tools).getByLabelText("Заменить узел")).toBeTruthy();
     expect(within(tools).queryByLabelText("Информация об узле")).toBeNull();
     expect(within(tools).queryByLabelText(/Удалить/)).toBeNull();
     fireEvent.click(within(tools).getByLabelText("Отключить узел (байпас)"));
@@ -279,6 +280,47 @@ describe("the actual editor", () => {
     expect(screen.getByRole("dialog", { name: "Параметры узла «Волна»" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Закрепить инспектор" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Удалить узел/ })).toBeTruthy();
+  });
+
+  it("replaces a node using the searchable library and supports undo", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const old = container.querySelector('[data-node-id="n-circle"]')!;
+    fireEvent.pointerEnter(old, { pointerType: "mouse" });
+    fireEvent.click(within(old as HTMLElement).getByLabelText("Заменить узел"));
+    const library = container.querySelector('[data-node-library]')!;
+    const search = within(library as HTMLElement).getByLabelText("Поиск узлов по названию и описанию");
+    fireEvent.change(search, { target: { value: "Квадрат" } });
+    const tile = [...library.querySelectorAll('[data-node-tile]')].find((item) => item.textContent?.includes("Квадрат"));
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(container.querySelector('[data-node-id="n-circle"]')).toBeNull();
+    await waitFor(() => {
+      const graph = stored().graph;
+      const square = graph.nodes.find((node) => node.type === "Square")!;
+      expect(square).toMatchObject({ x: 490, y: 420 });
+      expect(graph.connections.find((c) => c.id === "c-wave-radius")).toBeUndefined();
+      expect(graph.connections.find((c) => c.id === "c-color-fill")?.to).toBe(square.id);
+      expect(graph.connections.find((c) => c.id === "c-circle-bloom")?.from).toBe(square.id);
+    }, { timeout: 3000 });
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(container.querySelector('[data-node-id="n-circle"]')).not.toBeNull();
+  });
+
+  it("cancels replacement on Escape or outside click without editing the graph", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const old = container.querySelector('[data-node-id="n-circle"]')!;
+    const before = stored().graph;
+    const open = () => { fireEvent.pointerEnter(old, { pointerType: "mouse" }); fireEvent.click(within(old as HTMLElement).getByLabelText("Заменить узел")); };
+    open();
+    fireEvent.keyDown(within(container.querySelector('[data-node-library]') as HTMLElement).getByLabelText("Поиск узлов по названию и описанию"), { key: "Escape" });
+    expect(container.querySelector('[data-node-library]')).toBeNull();
+    expect(container.querySelector('[data-node-id="n-circle"]')).not.toBeNull();
+    open();
+    fireEvent.pointerDown(container.querySelector('[data-app]')!, { button: 0 });
+    expect(container.querySelector('[data-node-library]')).toBeNull();
+    expect(stored().graph).toEqual(before);
   });
 
   it("saves independent frame and display settings and provides one recording control", async () => {

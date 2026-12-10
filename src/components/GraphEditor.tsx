@@ -32,6 +32,7 @@ interface GraphEditorProps {
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onDuplicate: (id: string) => void;
+  onReplace: (id: string) => void;
   onOpenLibraryAt: (world: Vec2) => void;
   onRequestLibrary: (fromId: string, point: Vec2) => void;
   pendingLink: PendingLink | null;
@@ -331,6 +332,7 @@ interface CardProps {
   connections: Connection[];
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
   onDuplicate: (id: string) => void;
+  onReplace: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onNodeContext: (node: GraphNode, event: ReactMouseEvent) => void;
@@ -347,6 +349,7 @@ export function GraphNodeCard({
   connections,
   onPointerDown,
   onDuplicate,
+  onReplace,
   onToggleBypass,
   onToggleExpand,
   onNodeContext,
@@ -491,6 +494,7 @@ export function GraphNodeCard({
           >
             <Icon name={node.bypassed ? "eyeOff" : "eye"} size={14} />
           </button>
+          <button type="button" data-replace-node aria-label="Заменить узел" title="Заменить узел" className="grid h-6 w-6 place-items-center rounded-md text-white/75 hover:bg-white/[0.08] hover:text-white" onClick={(event) => { event.stopPropagation(); onReplace(node.id); }}><Icon name="refresh" size={13} /></button>
           <button type="button" aria-label="Дублировать узел" title="Дублировать" className="grid h-6 w-6 place-items-center rounded-md text-white/75 hover:bg-white/[0.08]" onClick={(event) => { event.stopPropagation(); onDuplicate(node.id); }}><Icon name="copy" size={13} /></button>
         </div>
       )}
@@ -531,6 +535,7 @@ export function GraphEditor({
   onToggleBypass,
   onToggleExpand,
   onDuplicate,
+  onReplace,
   onOpenLibraryAt,
   onRequestLibrary,
   pendingLink,
@@ -1131,6 +1136,7 @@ export function GraphEditor({
               connections={graph.connections}
               onPointerDown={beginNodeDrag}
               onDuplicate={onDuplicate}
+              onReplace={onReplace}
               onToggleBypass={onToggleBypass}
               onToggleExpand={onToggleExpand}
               onNodeContext={onNodeContext}

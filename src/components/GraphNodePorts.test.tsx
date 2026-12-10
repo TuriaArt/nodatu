@@ -7,7 +7,7 @@ import type { Connection, GraphNode } from "../lib/types";
 
 const target: GraphNode = { id: "target", type: "3D Rotate", x: 400, y: 300, shape: "circle", props: {} };
 const source: GraphNode = { id: "z-source", type: "Number", x: 100, y: 300, shape: "circle", props: {} };
-const handlers = { onPointerDown: vi.fn(), onDuplicate: vi.fn(), onToggleBypass: vi.fn(), onToggleExpand: vi.fn(), onNodeContext: vi.fn(), onStartLink: vi.fn(), onRequestLibrary: vi.fn(), onHoverNode: vi.fn() };
+const handlers = { onPointerDown: vi.fn(), onDuplicate: vi.fn(), onReplace: vi.fn(), onToggleBypass: vi.fn(), onToggleExpand: vi.fn(), onNodeContext: vi.fn(), onStartLink: vi.fn(), onRequestLibrary: vi.fn(), onHoverNode: vi.fn() };
 const wire = (id: string, property: string): Connection => ({ id, from: source.id, to: target.id, property });
 afterEach(cleanup);
 

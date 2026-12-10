@@ -27,6 +27,7 @@ import type { Template } from "./lib/initialGraph";
 import { NODE_MAP, adjacentConnectionProperty, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
+import { replaceGraphNode } from "./lib/nodeReplacement";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
@@ -261,6 +262,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [replaceNodeId, setReplaceNodeId] = useState<string | null>(null);
   const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
   const [libraryFocus, setLibraryFocus] = useState(0);
   const [inspectorPinned, setInspectorPinned] = useState(false);
@@ -549,6 +551,21 @@ export default function App() {
   const addNode = (type: string) => {
     const def = NODE_MAP[type];
     if (!def) return;
+    if (replaceNodeId) {
+      const previous = graph.nodes.find((item) => item.id === replaceNodeId);
+      if (!previous) { setReplaceNodeId(null); return; }
+      const node = makeNode(type, previous.x, previous.y);
+      const result = replaceGraphNode(graph, replaceNodeId, node);
+      if (!result) return;
+      commit(result.graph);
+      setSelectedIds([node.id]);
+      if (inspectId === replaceNodeId) { setInspectId(node.id); setInspectorVisible(true); }
+      if (activeLayerId === replaceNodeId) setActiveLayerId(null);
+      setReplaceNodeId(null);
+      setLibraryOpen(false);
+      toast(result.detached ? `Узел заменён · отключено связей: ${result.detached}` : "Узел заменён · связи сохранены");
+      return;
+    }
     const width = window.innerWidth;
     const height = window.innerHeight;
     const screenX = width >= 1000 ? Math.min(310, width * 0.22) : width * 0.32;
@@ -861,6 +878,7 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
       if (event.key === "Escape") {
+        if (replaceNodeId) { setReplaceNodeId(null); setLibraryOpen(false); return; }
         if (presenting) {
           setPresenting(false);
           return;
@@ -965,6 +983,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  useEffect(() => {
+    if (!replaceNodeId) return;
+    const cancel = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest("[data-node-library], [data-replace-node]")) {
+        setReplaceNodeId(null);
+        setLibraryOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", cancel, true);
+    return () => document.removeEventListener("pointerdown", cancel, true);
+  }, [replaceNodeId]);
+
   const inspected = inspectId ? graph.nodes.find((node) => node.id === inspectId) ?? null : null;
   const connectedInputs = useMemo(() => {
     if (!inspected) return [];
@@ -1013,6 +1043,7 @@ export default function App() {
         onToggleBypass={toggleBypass}
         onToggleExpand={toggleExpand}
         onDuplicate={duplicateNode}
+        onReplace={(id) => { setPending(null); setLibraryAnchor(null); setReplaceNodeId(id); setLibraryOpen(true); setLibraryFocus((value) => value + 1); }}
         onOpenLibraryAt={(world) => {
           setPendingLink(null);
           setLibraryAnchor(world);
@@ -1135,10 +1166,12 @@ export default function App() {
           open={libraryOpen}
           onClose={() => {
             setLibraryOpen(false);
+            setReplaceNodeId(null);
             setPending(null);
           }}
           onAdd={(type) => addNode(type)}
           focusSignal={libraryFocus}
+          replacementMode={Boolean(replaceNodeId)}
         />
       )}
 

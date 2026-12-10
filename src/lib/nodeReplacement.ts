@@ -1,0 +1,27 @@
+import { NODE_MAP } from "./nodes";
+import type { Graph, GraphNode } from "./types";
+
+/** Replace atomically, retaining only identically named and typed inputs and the same output type. */
+export function replaceGraphNode(graph: Graph, oldId: string, replacement: GraphNode): { graph: Graph; detached: number } | null {
+  const old = graph.nodes.find((node) => node.id === oldId);
+  const before = old && NODE_MAP[old.type], after = NODE_MAP[replacement.type];
+  if (!old || !before || !after || graph.nodes.some((node) => node.id === replacement.id)) return null;
+  const nodes = graph.nodes.map((node) => node.id === oldId ? { ...replacement, x: old.x, y: old.y, expanded: old.expanded } : node);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  let detached = 0;
+  const connections = graph.connections.flatMap((connection) => {
+    if (connection.from !== oldId && connection.to !== oldId) return [connection];
+    const from = connection.from === oldId ? replacement.id : connection.from;
+    const to = connection.to === oldId ? replacement.id : connection.to;
+    const source = byId.get(from), target = byId.get(to);
+    const sourceType = source && NODE_MAP[source.type]?.outputs;
+    const targetProp = target && NODE_MAP[target.type]?.props.find((prop) => prop.name === connection.property);
+    const oldInput = before.props.find((prop) => prop.name === connection.property);
+    const newInput = after.props.find((prop) => prop.name === connection.property);
+    const outputMatches = connection.from !== oldId || before.outputs === after.outputs;
+    const inputMatches = connection.to !== oldId || Boolean(oldInput && newInput && oldInput.type === newInput.type);
+    if (!outputMatches || !inputMatches || !sourceType || !targetProp || sourceType !== targetProp.type) { detached++; return []; }
+    return [{ ...connection, from, to }];
+  });
+  return { graph: { nodes, connections }, detached };
+}
