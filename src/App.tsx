@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { GraphEditor, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
@@ -982,6 +982,11 @@ export default function App() {
       });
   }, [graph.connections, graph.nodes, inspected]);
 
+  const [propertiesRect, setPropertiesRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const updatePropertiesRect = useCallback((rect: { left: number; top: number; width: number; height: number } | null) => {
+    setPropertiesRect((previous) => previous && rect && previous.left === rect.left && previous.top === rect.top && previous.width === rect.width && previous.height === rect.height ? previous : rect);
+  }, []);
+
   const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
   const renderVisible = hasRenderableOutput(graph);
 
@@ -1020,6 +1025,7 @@ export default function App() {
         snap={snap}
         editorBackground={uiPrefs.background}
         editorBgImage={uiPrefs.bgImage}
+        propertiesRect={propertiesRect}
         selectionLabel={activeLayer ? `${activeLayer.label} · ${activeLayer.blend} · ${activeLayer.opacity}%` : null}
         onToast={toast}
       />
@@ -1185,6 +1191,7 @@ export default function App() {
           pinned={inspectorPinned}
           onTogglePin={() => setInspectorPinned((value) => !value)}
           onSwitchConnection={setConnectionProperty}
+          onPanelRect={updatePropertiesRect}
         />
       )}
 

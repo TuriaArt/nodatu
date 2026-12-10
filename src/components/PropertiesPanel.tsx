@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
@@ -32,6 +32,7 @@ interface PropertiesPanelProps {
   pinned: boolean;
   onTogglePin: () => void;
   onSwitchConnection: (id: string, property: string) => void;
+  onPanelRect: (rect: { left: number; top: number; width: number; height: number } | null) => void;
 }
 
 const FAMILY_RU: Record<string, string> = {
@@ -292,7 +293,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => !prop.hidden || connectedInputs.some((input) => input.property === prop.name)) ?? [];
@@ -341,6 +342,21 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
   };
 
   const style = pinned ? { right: 12, top: 76, width, maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const } : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
+
+  const measurePanel = () => {
+    const rect = placement.ref.current?.getBoundingClientRect();
+    if (rect) onPanelRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  };
+  useLayoutEffect(measurePanel);
+  useLayoutEffect(() => {
+    const el = placement.ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measurePanel);
+    observer.observe(el);
+    window.addEventListener("resize", measurePanel);
+    el.addEventListener("animationend", measurePanel);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measurePanel); el.removeEventListener("animationend", measurePanel); onPanelRect(null); };
+  }, [onPanelRect, placement.ref]);
 
   return (
     <div

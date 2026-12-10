@@ -27,7 +27,7 @@ function wireProperty(id: string): string | null {
   return document.querySelector(`[data-wire-label="${id}"] [data-wire-property]`)?.textContent ?? null;
 }
 
-/** Start a wire, release it on empty space, and finish it on a compatible node. */
+/** Start a wire, release it on empty space, and choose the first free input. */
 function connect(fromId: string, toId: string) {
   const edge = document.querySelector(`[data-node-id="${fromId}"] [data-node-edge="right"]`);
   const target = document.querySelector(`[data-node-id="${toId}"]`);
@@ -35,6 +35,9 @@ function connect(fromId: string, toId: string) {
   fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
   fireEvent.pointerUp(window, { button: 0, clientX: 300, clientY: 300 });
   fireEvent.pointerDown(target, { button: 0, clientX: 300, clientY: 300 });
+  const menu = document.querySelector("[data-target-menu]");
+  const choice = menu?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+  if (choice) fireEvent.click(choice);
 }
 
 beforeEach(() => { localStorage.clear(); });
@@ -76,6 +79,25 @@ describe("the actual editor", () => {
       expect(connection?.property).toBe("x"); // radius is already occupied by Wave
       expect(container.querySelector(`[data-wire-label="${connection?.id}"]`)).not.toBeNull();
     }, { timeout: 3000 });
+  });
+
+  it("asks for a target input and keeps only the connected numeric ports on the card", async () => {
+    const { container } = render(<App />);
+    const circle = container.querySelector('[data-node-id="n-circle"]')!;
+    expect(circle.querySelectorAll('[data-param-port][data-connected="true"]')).toHaveLength(1);
+    const edge = container.querySelector('[data-node-id="n-counter-hue"] [data-node-edge="right"]')!;
+    fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerDown(circle, { button: 0, clientX: 300, clientY: 300 });
+    const menu = container.querySelector('[data-target-menu]')!;
+    expect(menu).not.toBeNull();
+    expect(menu.querySelector<HTMLButtonElement>('[data-target-property="radius"]')?.disabled).toBe(true);
+    fireEvent.click(menu.querySelector('[data-target-property="x"]')!);
+    expect(circle.querySelectorAll('[data-param-port][data-connected="true"]')).toHaveLength(2);
+    expect(circle.querySelector('[data-param-port="x"]')).not.toBeNull();
+    fireEvent.doubleClick(container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!, { button: 0 });
+    expect(circle.querySelector('[data-param-port="radius"]')).toBeNull();
+    expect(circle.querySelector('[data-param-port="x"]')).not.toBeNull();
   });
 
   it("saves copies in distinct slots and reopens the original and copy", async () => {

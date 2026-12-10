@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
 import { bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
@@ -37,6 +38,7 @@ interface GraphEditorProps {
   onPendingLinkChange: (pending: PendingLink | null) => void;
   snap: boolean;
   selectionLabel?: string | null;
+  propertiesRect?: { left: number; top: number; width: number; height: number } | null;
   onToast: (message: string) => void;
 }
 
@@ -73,7 +75,7 @@ export function nodeSize(_node: GraphNode) {
   return NODE_COMPACT;
 }
 
-export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }): WireGeometry {
+export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }, targetAnchor?: Vec2): WireGeometry {
   const fromOffset = offset?.get(from.id) ?? { x: 0, y: 0 };
   const toOffset = offset?.get(to.id) ?? { x: 0, y: 0 };
   const ax = from.x + fromOffset.x;
@@ -130,6 +132,12 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
     c1 = shift(c1, controlFactor); c2 = shift(c2, controlFactor);
   }
 
+  if (targetAnchor) {
+    // Lanes are computed in a canonical direction; reverse-flow targets are at the start.
+    if (lane?.reverse) { c1 = { x: c1.x + targetAnchor.x - start.x, y: c1.y + targetAnchor.y - start.y }; start = targetAnchor; }
+    else { c2 = { x: c2.x + targetAnchor.x - end.x, y: c2.y + targetAnchor.y - end.y }; end = targetAnchor; }
+  }
+
   const pointAt = (t: number): Vec2 => {
     const u = 1 - t;
     return { x: u ** 3 * start.x + 3 * u ** 2 * t * c1.x + 3 * u * t ** 2 * c2.x + t ** 3 * end.x,
@@ -160,7 +168,7 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
 }
 
 /** Group by unordered node pair so reverse-flow wires use the same lane ordering. */
-export function getWireGeometries(connections: Connection[], nodes: Map<string, GraphNode>, offset?: Map<string, Vec2>): Map<string, WireGeometry> {
+export function getWireGeometries(connections: Connection[], nodes: Map<string, GraphNode>, offset?: Map<string, Vec2>, shownPorts?: Map<string, string[]>): Map<string, WireGeometry> {
   const groups = new Map<string, Connection[]>();
   for (const connection of connections) {
     const key = JSON.stringify([connection.from, connection.to].sort());
@@ -173,9 +181,12 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
     group.forEach((connection, index) => {
       const from = nodes.get(connection.from), to = nodes.get(connection.to);
       if (!from || !to) return;
-      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset)); return; }
+      const portIndex = shownPorts?.get(to.id)?.indexOf(connection.property) ?? -1;
+      const delta = offset?.get(to.id) ?? { x: 0, y: 0 };
+      const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + 10 + portIndex * 20 };
+      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor)); return; }
       const reverse = from.id > to.id;
-      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }));
+      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor));
     });
   }
   return result;
@@ -317,6 +328,7 @@ interface CardProps {
   selected: boolean;
   linkFrom: GraphNode | null;
   isTarget: boolean;
+  connections: Connection[];
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
   onDuplicate: (id: string) => void;
   onToggleBypass: (id: string) => void;
@@ -332,6 +344,7 @@ export function GraphNodeCard({
   selected,
   linkFrom,
   isTarget,
+  connections,
   onPointerDown,
   onDuplicate,
   onToggleBypass,
@@ -348,6 +361,10 @@ export function GraphNodeCard({
   const canLink = def?.outputs !== undefined;
   const showTools = hot || selected;
   const expanded = Boolean(node.expanded);
+  const numeric = def?.props.filter((prop) => prop.type === "number") ?? [];
+  const connected = new Set(connections.filter((connection) => connection.to === node.id).map((connection) => connection.property));
+  const revealPorts = isTarget && NODE_MAP[linkFrom?.type ?? ""]?.outputs === "number";
+  const visiblePorts = numeric.filter((prop) => revealPorts || connected.has(prop.name));
 
   return (
     <div
@@ -478,7 +495,21 @@ export function GraphNodeCard({
         </div>
       )}
 
-      <span className="pointer-events-none absolute left-1/2 top-[calc(100%+12px)] z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80 opacity-0 transition group-hover/node:opacity-100">
+      {numeric.length > 0 && (
+        <div data-param-ports className="absolute z-20" style={{ left: -5, top: box.h }}>
+          {visiblePorts.length === 0 ? (
+            <span data-param-count className="pointer-events-none whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[10px] text-white/55">параметры: {numeric.length}</span>
+          ) : visiblePorts.map((prop) => (
+            <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
+              title={`${PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
+              className="flex h-5 w-max items-center gap-1 whitespace-nowrap rounded bg-[#101313]/95 pr-1.5 text-[10px] text-white/80">
+              <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/55"}`} />
+              <span>{PROP_RU[prop.name] ?? prop.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <span className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80 opacity-0 transition group-hover/node:opacity-100" style={{ top: box.h + (numeric.length ? Math.max(1, visiblePorts.length) * 20 : 0) + 12 }}>
         {def?.label ?? node.type}
       </span>
     </div>
@@ -506,6 +537,7 @@ export function GraphEditor({
   onPendingLinkChange,
   snap,
   selectionLabel = null,
+  propertiesRect = null,
   editorBackground = "dots",
   editorBgImage = null,
   onToast,
@@ -603,7 +635,21 @@ export function GraphEditor({
     return new Map(dragOffset.ids.map((id) => [id, { x: dragOffset.dx, y: dragOffset.dy }]));
   }, [dragOffset]);
 
-  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap), [graph.connections, nodeById, offsetMap]);
+  const linkingNode = link ? nodeById.get(link.from) ?? null : null;
+  const pendingNode = pendingLink && pendingLink.direction !== "modify" ? nodeById.get(pendingLink.from) ?? null : null;
+  const activeFrom = linkingNode ?? pendingNode;
+  const hoveredTarget = linkingNode ? link?.hovered ?? null : pendingNode && hoverId !== pendingNode.id && nodeById.get(hoverId ?? "") && compatibleProps(pendingNode.type, nodeById.get(hoverId!)!.type).length ? hoverId : null;
+  const shownPorts = useMemo(() => {
+    const result = new Map<string, string[]>();
+    for (const node of graph.nodes) {
+      const numeric = NODE_MAP[node.type]?.props.filter((prop) => prop.type === "number") ?? [];
+      const connected = new Set(graph.connections.filter((connection) => connection.to === node.id).map((connection) => connection.property));
+      const reveal = hoveredTarget === node.id && NODE_MAP[activeFrom?.type ?? ""]?.outputs === "number";
+      result.set(node.id, numeric.filter((prop) => reveal || connected.has(prop.name)).map((prop) => prop.name));
+    }
+    return result;
+  }, [graph.nodes, graph.connections, hoveredTarget, activeFrom]);
+  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap, shownPorts), [graph.connections, nodeById, offsetMap, shownPorts]);
 
   const toWorld = (clientX: number, clientY: number): Vec2 => {
     const root = rootRef.current;
@@ -660,6 +706,23 @@ export function GraphEditor({
     window.addEventListener("pointerup", onUp);
   };
 
+  const finishTarget = (fromId: string, toId: string, clientX: number, clientY: number, target: Element | null) => {
+    const from = nodeById.get(fromId), to = nodeById.get(toId), root = rootRef.current;
+    if (!from || !to || !root) return;
+    const options = compatibleProps(from.type, to.type);
+    const port = target?.closest<HTMLElement>("[data-param-port]")?.dataset.paramPort;
+    if (port && options.some((prop) => prop.name === port)) {
+      onAddConnection(fromId, toId, port);
+      onPendingLinkChange(null);
+    } else if (options.length === 1) {
+      onAddConnection(fromId, toId, options[0].name);
+      onPendingLinkChange(null);
+    } else {
+      const rect = root.getBoundingClientRect();
+      setTargetMenu({ from: fromId, to: toId, x: clientX - rect.left, y: clientY - rect.top });
+    }
+  };
+
   const beginNodeDrag = (event: ReactPointerEvent, node: GraphNode) => {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest("[data-node-edge], [data-node-tools], [data-add-node]")) return;
@@ -672,8 +735,7 @@ export function GraphEditor({
     if (pendingLink?.direction === "modify") onPendingLinkChange(null);
     if (pendingLink && pendingLink.direction !== "modify") {
       if (compatibleTarget(pendingLink.from, node.id)) {
-        onAddConnection(pendingLink.from, node.id);
-        onPendingLinkChange(null);
+        finishTarget(pendingLink.from, node.id, event.clientX, event.clientY, event.target as Element);
       } else {
         onPendingLinkChange(null);
         onToast("Этот узел не принимает данный тип данных");
@@ -752,7 +814,7 @@ export function GraphEditor({
       const point = toWorld(upEvent.clientX, upEvent.clientY);
       cleanup();
       if (hovered) {
-        onAddConnection(node.id, hovered);
+        finishTarget(node.id, hovered, upEvent.clientX, upEvent.clientY, document.elementFromPoint(upEvent.clientX, upEvent.clientY));
       } else {
         onPendingLinkChange({ from: node.id, point });
         onToast("Связь ожидает: выберите совместимый узел или Esc");
@@ -865,11 +927,6 @@ export function GraphEditor({
     const worldY = (cy - view.y) / view.scale;
     onViewChange({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
   };
-
-  const linkingNode = link ? nodeById.get(link.from) ?? null : null;
-  const pendingNode = pendingLink && pendingLink.direction !== "modify" ? nodeById.get(pendingLink.from) ?? null : null;
-  const activeFrom = linkingNode ?? pendingNode;
-  const hoveredTarget = linkingNode ? link?.hovered ?? null : pendingNode ? compatibleTarget(pendingNode.id, hoverId) : null;
 
   const wireMenuConnection = wireMenu ? graph.connections.find((c) => c.id === wireMenu.id) : null;
   const wireMenuProps = wireMenuConnection
@@ -1071,6 +1128,7 @@ export function GraphEditor({
               selected={selectedIds.includes(node.id)}
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
+              connections={graph.connections}
               onPointerDown={beginNodeDrag}
               onDuplicate={onDuplicate}
               onToggleBypass={onToggleBypass}
@@ -1116,6 +1174,24 @@ export function GraphEditor({
           </div>
         );
       })()}
+
+      {propertiesRect && createPortal(
+        <svg data-panel-wire-overlay aria-hidden="true" className="pointer-events-none fixed inset-0" style={{ zIndex: 66, width: "100vw", height: "100vh", clipPath: `inset(${propertiesRect.top}px ${Math.max(0, window.innerWidth - propertiesRect.left - propertiesRect.width)}px ${Math.max(0, window.innerHeight - propertiesRect.top - propertiesRect.height)}px ${propertiesRect.left}px)` }}>
+          <g transform={`translate(${(rootRef.current?.getBoundingClientRect().left ?? 0) + view.x} ${(rootRef.current?.getBoundingClientRect().top ?? 0) + view.y}) scale(${view.scale})`}>
+            {graph.connections.map((connection) => {
+              const from = nodeById.get(connection.from), geometry = wireGeometries.get(connection.id);
+              if (!from || !geometry) return null;
+              const scene = connection.accent === "scene", post = connection.accent === "post", colored = NODE_MAP[from.type]?.outputs === "color";
+              const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
+              return <g key={connection.id} data-highlighted={hoverWire === connection.id || insertionMenu?.id === connection.id ? "true" : undefined} className="panel-wire">
+                <WireLine path={geometry.path} stroke={stroke} marker={colored ? "url(#wire-arrow-color)" : scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)"} sourceId={from.id} colored={colored} scene={scene} />
+              </g>;
+            })}
+            {dragWire && <path d={dragWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="5 5" />}
+            {pendingWire && <path d={pendingWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="4 6" />}
+          </g>
+        </svg>, document.body
+      )}
 
       {marquee && (
         <div
@@ -1195,52 +1271,37 @@ export function GraphEditor({
         </div>
       )}
 
-      {targetMenu && (
-        <div
-          data-target-menu
-          className="glass-panel modal-in absolute z-40 w-[248px] overflow-hidden rounded-xl p-1.5"
-          style={{ left: Math.min(targetMenu.x, (rootRef.current?.clientWidth ?? 1200) - 264), top: Math.min(targetMenu.y, (rootRef.current?.clientHeight ?? 800) - 300) }}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          <div className="px-2 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-white/40">
-            Подключить к «{NODE_MAP[nodeById.get(targetMenu.to)?.type ?? ""]?.label ?? "узлу"}» · выберите свойство
+      {targetMenu && (() => {
+        const width = rootRef.current?.clientWidth || window.innerWidth;
+        const height = rootRef.current?.clientHeight || window.innerHeight;
+        const rowHeight = height < 300 ? 28 : 32, headerHeight = 36, footerHeight = 32, padding = 12;
+        const rows = Math.max(1, Math.min(targetMenuProps.length || 1, Math.floor((height - headerHeight - footerHeight - padding - 12) / rowHeight)));
+        const columns = Math.ceil(Math.max(1, targetMenuProps.length) / rows);
+        const menuWidth = Math.min(width, columns * 220 + padding);
+        const menuHeight = headerHeight + rows * rowHeight + footerHeight + padding;
+        const compact = (menuWidth - padding) / columns < 130;
+        const left = Math.max(0, Math.min(targetMenu.x, width - menuWidth));
+        const top = Math.max(0, Math.min(targetMenu.y, height - menuHeight));
+        return (
+          <div data-target-menu role="dialog" aria-label="Выберите свойство связи" className="glass-panel absolute z-40 rounded-xl p-1.5" style={{ left, top, width: menuWidth }} onPointerDown={(event) => event.stopPropagation()}>
+            <div className="flex h-9 items-center px-2 text-[11px] text-white/50">Подключить к «{NODE_MAP[nodeById.get(targetMenu.to)?.type ?? ""]?.label ?? "узлу"}»</div>
+            <div className="grid" style={{ gridAutoFlow: "column", gridTemplateRows: `repeat(${rows}, ${rowHeight}px)`, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+              {targetMenuProps.map((prop) => {
+                const occupied = graph.connections.some((c) => c.to === targetMenu.to && c.property === prop.name);
+                return <button key={prop.name} type="button" data-target-property={prop.name} disabled={occupied}
+                  onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name); onPendingLinkChange(null); setTargetMenu(null); }}
+                  className={`flex min-w-0 items-center justify-between gap-1 rounded-md px-1 text-left hover:bg-white/[0.07] ${occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:text-white"}`}
+                  style={{ fontSize: compact ? 9 : 12 }} title={occupied ? `${prop.name} · занято` : prop.name}>
+                  <span className="min-w-0 truncate">{PROP_RU[prop.name] ?? prop.name}</span>
+                  {!compact && <span className="shrink-0 font-mono text-[10px] text-white/30">{occupied ? "занято" : prop.type}</span>}
+                </button>;
+              })}
+              {!targetMenuProps.length && <div className="px-2 text-[12px] text-white/40">Нет совместимых свойств</div>}
+            </div>
+            <button type="button" onClick={() => { onPendingLinkChange(null); setTargetMenu(null); }} className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-white/55 hover:bg-white/[0.07] hover:text-white"><Icon name="close" size={12} />Отмена · Esc</button>
           </div>
-          {targetMenuProps.map((prop) => {
-            const occupied = graph.connections.some((c) => c.to === targetMenu.to && c.property === prop.name);
-            return (
-              <button
-                key={prop.name}
-                type="button"
-                disabled={occupied}
-                onClick={() => {
-                  onAddConnection(targetMenu.from, targetMenu.to, prop.name);
-                  onPendingLinkChange(null);
-                  setTargetMenu(null);
-                }}
-                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] transition ${
-                  occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:bg-white/[0.07] hover:text-white"
-                }`}
-              >
-                <span className="font-mono">{prop.name}</span>
-                <span className="font-mono text-[10px] text-white/30">{occupied ? "занято" : prop.type}</span>
-              </button>
-            );
-          })}
-          {!targetMenuProps.length && <div className="px-2 py-2 text-[12px] text-white/40">Нет совместимых свойств</div>}
-          <div className="my-1 h-px bg-white/10" />
-          <button
-            type="button"
-            onClick={() => {
-              onPendingLinkChange(null);
-              setTargetMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-white/55 transition hover:bg-white/[0.07] hover:text-white"
-          >
-            <Icon name="close" size={12} />
-            Отмена · Esc
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-lg border border-white/10 bg-[#111413]/90 p-1 shadow-lg backdrop-blur">
         <button type="button" onClick={() => zoomBy(1.2)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Приблизить">
