@@ -1,7 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { GraphEvaluator } from "./engine";
 import { defaultProps } from "./nodes";
-import { insertIntoWire, wireInsertionOptions } from "./wireInsertion";
+import { insertIntoWire, recordWireInsertion, wireInsertionOptions } from "./wireInsertion";
 import { validateProjectImport } from "./projectImport";
 import { DEFAULT_RENDER } from "./initialGraph";
 import type { Graph, GraphNode } from "./types";
@@ -14,13 +15,23 @@ describe("wire insertion", () => {
     const number = node("source", "Number"); number.props.value = 42;
     const circle = node("target", "Circle");
     const graph: Graph = { nodes: [number, circle], connections: [{ id: "wire", from: "source", to: "target", property: "x", accent: "data" }] };
-    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(["Number", "Wave", "Counter"]);
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(expect.arrayContaining(["Number", "Wave", "Counter"]));
     const updated = insertIntoWire(graph, "wire", node("middle", "Number"))!;
     expect(updated.connections).toEqual([{ id: "c-middle-input", from: "source", to: "middle", property: "value", accent: "data" }, { id: "wire", from: "middle", to: "target", property: "x", accent: "data" }]);
     const e = new GraphEvaluator(); e.evaluate(updated, frame);
     expect(e.inspectProps("target").x).toBe(42);
     expect(insertIntoWire(graph, "wire", node("bad", "Color"))).toBeNull();
     expect(graph.nodes).toHaveLength(2);
+  });
+  it("includes every type-compatible node and orders by actual insertion frequency", () => {
+    localStorage.clear();
+    const graph: Graph = { nodes: [node("from", "Circle"), node("to", "Bloom")], connections: [{ id: "wire", from: "from", to: "to", property: "input" }] };
+    const options = wireInsertionOptions(graph, graph.connections[0]);
+    expect(options.length).toBeGreaterThan(10);
+    expect(options.map((o) => o.def.type)).toContain("Blur");
+    recordWireInsertion("Blur"); recordWireInsertion("Blur"); recordWireInsertion("Bloom");
+    expect(wireInsertionOptions(graph, graph.connections[0]).slice(0, 2).map((o) => o.def.type)).toEqual(["Blur", "Bloom"]);
+    localStorage.clear();
   });
   it("passes and adjusts a color without changing the target property, including .nod import", () => {
     const color = node("color", "Color"); color.props.hue = 45; color.props.saturation = 80; color.props.luminosity = 50;
@@ -37,7 +48,7 @@ describe("wire insertion", () => {
   });
   it("keeps instance geometry and permits transforming it instead of offering image effects", () => {
     const graph: Graph = { nodes: [node("sphere", "Sphere"), node("circle", "Circle")], connections: [{ id: "wire", from: "sphere", to: "circle", property: "instance" }] };
-    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toEqual(["Geometry Transform"]);
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((x) => x.def.type)).toContain("Geometry Transform");
     const transform = node("transform", "Geometry Transform");
     const result = insertIntoWire(graph, "wire", transform)!;
     const e = new GraphEvaluator(); e.evaluate(graph, frame);

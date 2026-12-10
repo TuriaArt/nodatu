@@ -1,44 +1,39 @@
-import { NODE_MAP, compatibleProps } from "./nodes";
+import { NODE_DEFS, NODE_MAP, compatibleProps } from "./nodes";
 import type { Connection, Graph, GraphNode, NodeDef } from "./types";
 
 export interface WireInsertionOption { def: NodeDef; input: string }
 
-/** Only include inputs which actually affect the output in the evaluator. */
+const USAGE_KEY = "nodatu-wire-insert-usage-v1";
+const preferredInputs: Record<string, string> = { Number: "value", Wave: "offset", Counter: "offset", "Color Adjust": "inputColor", Text: "value", "Geometry Transform": "input" };
+
+function readUsage(): Record<string, number> {
+  try {
+    const value = JSON.parse(localStorage.getItem(USAGE_KEY) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+export function recordWireInsertion(type: string): void {
+  try {
+    const usage = readUsage();
+    const count = Number(usage[type]);
+    usage[type] = Number.isFinite(count) && count > 0 ? count + 1 : 1;
+    localStorage.setItem(USAGE_KEY, JSON.stringify(usage));
+  } catch { /* preferences are optional */ }
+}
+
+/** Include every node with a compatible input and output; most-used types first. */
 export function wireInsertionOptions(graph: Graph, connection: Connection): WireInsertionOption[] {
   const from = graph.nodes.find((node) => node.id === connection.from);
   const to = graph.nodes.find((node) => node.id === connection.to);
-  if (!from || !to) return [];
-  const output = NODE_MAP[from.type]?.outputs;
-  if (!output || !compatibleProps(from.type, to.type).some((prop) => prop.name === connection.property)) return [];
-  let choices: [string, string][] = [];
-  if (output === "number") choices = [["Number", "value"], ["Wave", "offset"], ["Counter", "offset"]];
-  else if (output === "color") choices = [["Color Adjust", "inputColor"]];
-  else if (output === "text") choices = [["Text", "value"]];
-  else if (output === "figure") {
-    if (connection.property === "instance") {
-      // These nodes produce vertices/points the engine can use for instances.
-      const geometry = new Set(["Cube", "Pyramid", "Sphere", "Plane", "Grid", "Instancing", "Geometry Transform"]);
-      if (geometry.has(from.type)) choices = [["Geometry Transform", "input"]];
-    } else if (connection.property === "input") {
-      const geometry = new Set(["Cube", "Pyramid", "Sphere", "Plane", "Grid", "Instancing", "Geometry Transform"]);
-      if (to.type === "Geometry Transform") {
-        // Raster effects do not carry the vertices needed by this node.
-        if (geometry.has(from.type)) choices = [["Geometry Transform", "input"]];
-      } else if (to.type === "Instancing") {
-        // Full-canvas effects are deliberately not repeatable in the engine.
-        choices = [["Blend", "input"]];
-        if (geometry.has(from.type)) choices.unshift(["Geometry Transform", "input"]);
-      } else {
-        choices = ["Bloom", "Blur", "Chromatic", "Trail", "Kaleido", "Retro", "Displace", "3D Rotate", "Blend", "Post"].map((type) => [type, "input"]);
-        if (NODE_MAP[from.type]?.family === "sources") choices.push(["Instancing", "input"]);
-      }
-    }
-  }
-  return choices.flatMap(([type, input]) => {
-    const def = NODE_MAP[type];
-    return def && def.outputs === output && compatibleProps(from.type, type).some((prop) => prop.name === input) && compatibleProps(type, to.type).some((prop) => prop.name === connection.property)
-      ? [{ def, input }] : [];
-  });
+  if (!from || !to || !compatibleProps(from.type, to.type).some((prop) => prop.name === connection.property)) return [];
+  const usage = readUsage();
+  return NODE_DEFS.flatMap((def) => {
+    if (!compatibleProps(def.type, to.type).some((prop) => prop.name === connection.property)) return [];
+    const inputs = compatibleProps(from.type, def.type);
+    const preferred = preferredInputs[def.type] ?? (def.family === "sources" && NODE_MAP[from.type]?.outputs === "figure" ? "instance" : "input");
+    const input = inputs.find((prop) => prop.name === preferred) ?? inputs[0];
+    return input ? [{ def, input: input.name }] : [];
+  }).sort((a, b) => (Number(usage[b.def.type]) || 0) - (Number(usage[a.def.type]) || 0));
 }
 
 /** One atomic graph edit, preserving the target input, original wire ID and direction. */

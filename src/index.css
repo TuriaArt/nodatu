@@ -303,7 +303,7 @@ input[type="range"] {
   stroke: transparent;
   stroke-width: 16;
   fill: none;
-  cursor: pointer;
+  cursor: default;
 }
 
 .wire-line {

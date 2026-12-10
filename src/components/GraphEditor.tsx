@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
-import { bindNodePreview } from "../lib/liveInspection";
+import { bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
@@ -181,6 +181,12 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
   return result;
 }
 
+function WireLine({ path, stroke, marker, sourceId, colored, scene }: { path: string; stroke: string; marker: string; sourceId: string; colored: boolean; scene: boolean }) {
+  const ref = useRef<SVGPathElement>(null);
+  useEffect(() => colored && ref.current ? bindWireColor(sourceId, ref.current) : undefined, [colored, sourceId]);
+  return <path ref={ref} className="wire-line" d={path} stroke={stroke} strokeWidth={scene ? 1.5 : 1.25} opacity={scene ? 0.95 : 0.8} markerEnd={marker} style={scene ? { filter: "drop-shadow(0 0 3px rgba(163,240,176,.35))" } : undefined} />;
+}
+
 function AudioThumb() {
   return <Icon name="audio" size={18} className="text-white/75" />;
 }
@@ -312,7 +318,6 @@ interface CardProps {
   linkFrom: GraphNode | null;
   isTarget: boolean;
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
-  onOpenProperties: (id: string) => void;
   onDuplicate: (id: string) => void;
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
@@ -328,7 +333,6 @@ export function GraphNodeCard({
   linkFrom,
   isTarget,
   onPointerDown,
-  onOpenProperties,
   onDuplicate,
   onToggleBypass,
   onToggleExpand,
@@ -447,6 +451,8 @@ export function GraphNodeCard({
         </>
       )}
 
+      {/* Keep the hover path connected across the gap above the node. */}
+      {showTools && <span aria-hidden="true" className="absolute -top-3 -left-1 right-0 h-3" />}
       {/* Быстрые действия выделенного узла. */}
       {showTools && (
         <div
@@ -454,18 +460,6 @@ export function GraphNodeCard({
           className="absolute -top-10 right-0 z-20 flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#141716]/95 p-0.5 shadow-lg backdrop-blur"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <button
-            type="button"
-            aria-label="Информация об узле"
-            title="Свойства и справка"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenProperties(node.id);
-            }}
-            className="grid h-6 w-6 place-items-center rounded-md font-serif text-[15px] leading-none text-white/75 transition hover:bg-white/[0.08] hover:text-white"
-          >
-            i
-          </button>
           <button
             type="button"
             aria-label={node.bypassed ? "Включить узел" : "Отключить узел (байпас)"}
@@ -526,40 +520,31 @@ export function GraphEditor({
   const [dragOffset, setDragOffset] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
   const [link, setLink] = useState<{ from: string; cursor: Vec2; hovered: string | null } | null>(null);
   const [wireMenu, setWireMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [hoverWire, setHoverWire] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [hoverWire, setHoverWire] = useState<string | null>(null);
   const [insertionMenu, setInsertionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  // Anchor the panel just below the pointer. Keep it inside the canvas,
-  // but allow transitions between the wire, its label, and its own controls.
+  const lastWirePointer = useRef("mouse");
   const hoverConnection = (id: string, event: ReactPointerEvent) => {
-    if (event.pointerType === "touch") { setHoverWire(null); return; }
-    if (event.buttons || insertionMenu || link || pendingLink) return;
-    const rect = rootRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const width = 66, height = 38;
-    setHoverWire({ id,
-      x: Math.max(0, Math.min(rect.width - width, event.clientX - rect.left - width / 2)),
-      y: Math.max(0, Math.min(rect.height - height, event.clientY - rect.top + 1)),
-    });
+    if (event.pointerType !== "touch" && !event.buttons) setHoverWire(id);
   };
   const leaveConnection = (id: string, event: ReactPointerEvent) => {
     const target = event.relatedTarget;
-    if (target instanceof Element && (target.closest(`[data-wire-actions]`)?.getAttribute("data-wire-actions") === id
-      || target.closest(`[data-wire-label]`)?.getAttribute("data-wire-label") === id
-      || target.closest(`[data-wire-id]`)?.getAttribute("data-wire-id") === id)) return;
+    if (target instanceof Element && (target.closest("[data-wire-label]")?.getAttribute("data-wire-label") === id
+      || target.closest("[data-wire-id]")?.getAttribute("data-wire-id") === id)) return;
     setHoverWire(null);
   };
-  const moveWireActions = (event: ReactPointerEvent) => {
-    if (!hoverWire) return;
-    // The panel may overlap the wire. Track the wire underneath so it follows
-    // pointer movement while remaining reachable for a click.
-    for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
-      if (element.closest("[data-wire-actions]")) continue;
-      const id = element.classList.contains("wire-hit")
-        ? element.closest("[data-wire-id]")?.getAttribute("data-wire-id")
-        : element.closest("[data-wire-label]")?.getAttribute("data-wire-label");
-      if (id) { hoverConnection(id, event); break; }
-    }
+  const openWireInsertion = (id: string, x: number, y: number) => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    setWireMenu(null);
+    setInsertionMenu({ id, x: x - (rect?.left ?? 0), y: y - (rect?.top ?? 0) });
   };
+  useEffect(() => {
+    if (!insertionMenu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-wire-insert-menu]")) setInsertionMenu(null);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [insertionMenu]);
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -972,6 +957,9 @@ export function GraphEditor({
             <marker id="wire-arrow-scene" viewBox="0 0 6 6" refX="4.4" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="#a3f0b0" />
             </marker>
+            <marker id="wire-arrow-color" viewBox="0 0 6 6" refX="4.4" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="context-stroke" />
+            </marker>
             <marker id="wire-arrow-post" viewBox="0 0 6 6" refX="4.4" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="#cfa3f2" />
             </marker>
@@ -985,37 +973,28 @@ export function GraphEditor({
             const scene = connection.accent === "scene";
             const post = connection.accent === "post";
             const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
-            const marker = scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)";
+            const colored = NODE_MAP[from.type]?.outputs === "color";
+            const marker = colored ? "url(#wire-arrow-color)" : scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)";
             return (
-              <g key={connection.id} data-wire data-wire-id={connection.id} data-highlighted={hoverWire?.id === connection.id || insertionMenu?.id === connection.id ? "true" : undefined}>
+              <g key={connection.id} data-wire data-wire-id={connection.id} data-highlighted={hoverWire === connection.id || insertionMenu?.id === connection.id ? "true" : undefined}>
                 <path
                   className="wire-hit"
                   d={geometry.path}
-                  onPointerDown={(event) => { event.stopPropagation(); if (event.pointerType === "touch") setHoverWire(null); }}
+                  onPointerDown={(event) => { lastWirePointer.current = event.pointerType; if (event.button !== 1) event.stopPropagation(); }}
                   onPointerMove={(event) => hoverConnection(connection.id, event)}
                   onPointerLeave={(event) => leaveConnection(connection.id, event)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const rect = rootRef.current?.getBoundingClientRect();
-                    setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
-                  }}
+                  onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openWireInsertion(connection.id, event.clientX, event.clientY); }}
                   onClick={(event) => {
                     event.stopPropagation();
-                    const rect = rootRef.current?.getBoundingClientRect();
-                    setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
+                    if (lastWirePointer.current === "touch") {
+                      const rect = rootRef.current?.getBoundingClientRect();
+                      setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
+                    }
                   }}
+                  onDoubleClick={(event) => { if (lastWirePointer.current !== "touch" && event.button === 0) { event.stopPropagation(); onDisconnect(connection.id); } }}
                 />
                 {geometry.labelAnchor && <path d={`M ${geometry.labelAnchor.x} ${geometry.labelAnchor.y} L ${geometry.midpoint.x} ${geometry.midpoint.y}`} fill="none" stroke={stroke} strokeWidth={1} opacity={0.6} pointerEvents="none" />}
-                <path
-                  className="wire-line"
-                  d={geometry.path}
-                  stroke={stroke}
-                  strokeWidth={scene ? 1.5 : 1.25}
-                  opacity={scene ? 0.95 : 0.8}
-                  markerEnd={marker}
-                  style={scene ? { filter: "drop-shadow(0 0 3px rgba(163,240,176,.35))" } : undefined}
-                />
+                <WireLine path={geometry.path} stroke={stroke} marker={marker} sourceId={from.id} colored={colored} scene={scene} />
               </g>
             );
           })}
@@ -1042,22 +1021,16 @@ export function GraphEditor({
               role="group"
               tabIndex={0}
               aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
-              onPointerDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => { lastWirePointer.current = event.pointerType; if (event.button !== 1) event.stopPropagation(); }}
               onPointerMove={(event) => hoverConnection(connection.id, event)}
               onPointerLeave={(event) => leaveConnection(connection.id, event)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                const rect = rootRef.current?.getBoundingClientRect();
-                setWireMenu({ id: connection.id, x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
-              }}
+              onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openWireInsertion(connection.id, event.clientX, event.clientY); }}
+              onDoubleClick={(event) => { if (lastWirePointer.current !== "touch" && !(event.target as Element).closest("button")) { event.stopPropagation(); onDisconnect(connection.id); } }}
               onKeyDown={(event) => {
                 if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-                event.preventDefault();
-                event.stopPropagation();
-                const root = rootRef.current?.getBoundingClientRect();
+                event.preventDefault(); event.stopPropagation();
                 const label = event.currentTarget.getBoundingClientRect();
-                setWireMenu({ id: connection.id, x: label.left - (root?.left ?? 0), y: label.bottom - (root?.top ?? 0) });
+                openWireInsertion(connection.id, label.left, label.bottom);
               }}
               className={`group/label absolute z-[5] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[#080a09] px-1 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
               style={{ left: geometry.midpoint.x, top: geometry.midpoint.y }}
@@ -1099,7 +1072,6 @@ export function GraphEditor({
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
               onPointerDown={beginNodeDrag}
-              onOpenProperties={onOpenProperties}
               onDuplicate={onDuplicate}
               onToggleBypass={onToggleBypass}
               onToggleExpand={onToggleExpand}
@@ -1119,24 +1091,28 @@ export function GraphEditor({
         )}
       </div>
 
-      {hoverWire && !insertionMenu && graph.connections.some((wire) => wire.id === hoverWire.id) && (
-        <div data-wire-actions={hoverWire.id} className="pointer-events-none absolute z-40 flex items-center rounded-lg border border-white/20 bg-[#171b19]/95 p-1 shadow-xl" style={{ left: hoverWire.x, top: hoverWire.y }} onPointerMove={moveWireActions} onPointerLeave={(event) => leaveConnection(hoverWire.id, event)} onPointerDown={(event) => event.stopPropagation()}>
-          <button type="button" aria-label="Удалить связь" title="Удалить связь" className="pointer-events-auto grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-red-400/15 hover:text-red-300" onClick={() => { onDisconnect(hoverWire.id); setHoverWire(null); }}><Icon name="trash" size={15} /></button>
-          <button type="button" aria-label="Вставить узел в связь" title="Вставить узел" className="pointer-events-auto grid h-7 w-7 place-items-center rounded text-white/75 hover:bg-white/10 hover:text-white" onClick={() => { setInsertionMenu(hoverWire); setHoverWire(null); }}><Icon name="plus" size={15} /></button>
-        </div>
-      )}
       {insertionMenu && (() => {
         const connection = graph.connections.find((item) => item.id === insertionMenu.id);
         if (!connection) return null;
         const options = wireInsertionOptions(graph, connection);
         const root = rootRef.current;
-        const left = Math.max(8, Math.min(insertionMenu.x, (root?.clientWidth ?? 1200) - 232));
-        const top = Math.max(8, Math.min(insertionMenu.y, (root?.clientHeight ?? 800) - 200));
+        const width = root?.clientWidth || window.innerWidth;
+        const height = root?.clientHeight || window.innerHeight;
+        const rowHeight = height < 300 ? 28 : 32, headerHeight = 36, padding = 14;
+        const rows = Math.max(1, Math.min(options.length || 1, Math.floor((height - headerHeight - padding - 16) / rowHeight)));
+        const columns = Math.ceil(Math.max(1, options.length) / rows);
+        const menuWidth = Math.min(width, columns * 200 + padding);
+        const menuHeight = headerHeight + rows * rowHeight + padding;
+        const compact = (menuWidth - padding) / columns < 130;
+        const left = Math.max(0, Math.min(insertionMenu.x, width - menuWidth));
+        const top = Math.max(0, Math.min(insertionMenu.y, height - menuHeight));
         return (
-          <div data-wire-insert-menu role="dialog" aria-label="Вставить узел в связь" className="glass-panel absolute z-40 w-[224px] overflow-y-auto rounded-xl p-1.5" style={{ left, top, maxHeight: "min(320px, calc(100% - 16px))" }} onPointerDown={(event) => event.stopPropagation()}>
-            <div className="flex items-center justify-between px-2 py-1.5 text-[11px] text-white/50"><span>Вставить в связь</span><button type="button" aria-label="Закрыть список узлов" onClick={() => setInsertionMenu(null)}><Icon name="close" size={13} /></button></div>
-            {options.map(({ def }) => <button key={def.type} type="button" data-wire-insert-type={def.type} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] text-white/80 hover:bg-white/[0.08]" onClick={() => { onInsertWireNode(connection.id, def.type); setInsertionMenu(null); }}><Icon name={def.icon} size={14} /><span>{def.label}</span></button>)}
-            {!options.length && <p className="px-2 py-2 text-[12px] text-white/50">Нет подходящих узлов для этой связи</p>}
+          <div data-wire-insert-menu role="dialog" aria-label="Вставить узел в связь" className="glass-panel absolute z-40 rounded-xl p-1.5" style={{ left, top, width: menuWidth }} onPointerDown={(event) => event.stopPropagation()}>
+            <div className="flex h-9 items-center justify-between px-2 text-[11px] text-white/50"><span>Вставить в связь</span><button type="button" aria-label="Закрыть список узлов" onClick={() => setInsertionMenu(null)}><Icon name="close" size={13} /></button></div>
+            <div className="grid" style={{ gridAutoFlow: "column", gridTemplateRows: `repeat(${rows}, ${rowHeight}px)`, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+              {options.map(({ def }) => <button key={def.type} type="button" data-wire-insert-type={def.type} className="flex min-w-0 items-center rounded-md px-1 text-left text-white/80 hover:bg-white/[0.08]" style={{ gap: compact ? 3 : 8, fontSize: compact ? 8 : 12, lineHeight: compact ? "9px" : "14px" }} onClick={() => { onInsertWireNode(connection.id, def.type); setInsertionMenu(null); }}><Icon name={def.icon} size={compact ? 10 : 14} className="shrink-0" /><span className="min-w-0" style={{ overflowWrap: "anywhere" }}>{def.label}</span></button>)}
+              {!options.length && <p className="px-2 text-[12px] text-white/50">Нет подходящих узлов для этой связи</p>}
+            </div>
           </div>
         );
       })()}
