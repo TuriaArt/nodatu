@@ -111,16 +111,53 @@ describe("the actual editor", () => {
     expect(number.value).toBe("0");
     fireEvent.change(number, { target: { value: "123" } });
     fireEvent.doubleClick(y.querySelector('input[type="range"]')!);
-    expect(number.value).toBe("0");
+    expect(number.value).toBe("123");
     const radius = container.querySelector('[data-property="radius"]')!;
     expect(radius.querySelector<HTMLInputElement>('input[type="range"]')!.disabled).toBe(true);
-    fireEvent.doubleClick(radius.querySelector('[data-range-reset]')!);
+    fireEvent.doubleClick(radius.querySelector('[data-live-value="radius"]')!);
     await waitFor(() => {
       const graph = stored().graph;
       expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(120);
       expect(graph.connections.some((c) => c.id === "c-wave-radius")).toBe(true);
     }, { timeout: 3000 });
     expect(radius.querySelector('[data-live-value="radius"]')).not.toBeNull();
+  });
+
+  it("uses the numeric step on wheel without scrolling the canvas or breaking typing", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-wave"]')!);
+    const field = container.querySelector<HTMLInputElement>('[data-property="frequency"] input[type="number"]')!;
+    const world = container.querySelector('[data-wire-id="c-wave-radius"]')!.closest("svg")!.parentElement!;
+    const before = world.style.transform;
+    fireEvent.change(field, { target: { value: "0.4" } });
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(field, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(field.value).toBe("0.41");
+    fireEvent.wheel(field, { deltaY: 100 });
+    expect(field.value).toBe("0.4");
+    expect(world.style.transform).toBe(before);
+    fireEvent.change(field, { target: { value: "1.23" } });
+    expect(field.value).toBe("1.23");
+    fireEvent.change(field, { target: { value: "20" } });
+    fireEvent.wheel(field, { deltaY: -100 });
+    expect(field.value).toBe("20");
+  });
+
+  it("adjusts a connected numeric base with the wheel without changing its connection", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-circle"]')!);
+    const live = container.querySelector('[data-live-value="radius"]')!;
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(live, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      const graph = stored().graph;
+      expect(graph.nodes.find((node) => node.id === "n-circle")?.props.radius).toBe(7);
+      expect(graph.connections.some((connection) => connection.id === "c-wave-radius")).toBe(true);
+    }, { timeout: 3000 });
   });
 
   it("saves copies in distinct slots and reopens the original and copy", async () => {

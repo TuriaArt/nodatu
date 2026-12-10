@@ -231,12 +231,29 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   const id = useId();
   const liveText = useRef<HTMLSpanElement>(null);
   const liveSlider = useRef<HTMLInputElement>(null);
+  const numberInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
   const label = labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  useEffect(() => {
+    if (prop.type !== "number") return;
+    const field = connected ? liveText.current : numberInput.current;
+    if (!field) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = typeof prop.step === "number" && prop.step > 0 ? prop.step : 1;
+      const next = Number((numberValue + (event.deltaY < 0 ? step : -step)).toPrecision(15));
+      const clamped = Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, next));
+      if (clamped !== numberValue) onChange(clamped);
+    };
+    field.addEventListener("wheel", onWheel, { passive: false });
+    return () => field.removeEventListener("wheel", onWheel);
+  }, [connected, numberValue, onChange, prop.type, prop.step, prop.min, prop.max]);
   const resetNumber = (event: React.MouseEvent) => {
     if (prop.type !== "number") return;
     event.preventDefault();
@@ -258,7 +275,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
+            <input ref={numberInput} id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -281,13 +298,11 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
         )}
       </div>
       {prop.type === "number" && (
-        <div data-range-reset onDoubleClick={resetNumber} title={connected ? "Двойной клик — сбросить базовое значение" : "Двойной клик — значение по умолчанию"} className="flex h-2 shrink-0 items-center">
         <input
           key={connected ? "live" : "manual"}
           ref={connected ? liveSlider : undefined}
           type="range"
           disabled={Boolean(connected)}
-          style={connected ? { pointerEvents: "none" } : undefined}
           aria-label={`${label}: ползунок`}
           min={prop.min ?? 0}
           max={prop.max ?? 100}
@@ -296,7 +311,6 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           onChange={(event) => onChange(Number(event.target.value))}
           className="compact-field-range"
         />
-        </div>
       )}
     </div>
   );
