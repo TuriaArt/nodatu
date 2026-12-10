@@ -237,6 +237,12 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   }, [nodeId, prop.name, connected?.connectionId]);
   const label = labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  const resetNumber = (event: React.MouseEvent) => {
+    if (prop.type !== "number") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onChange(prop.default);
+  };
 
   return (
     <div className={`compact-property-field${connected ? " is-connected" : ""}`} data-property={prop.name}>
@@ -245,14 +251,14 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
         {connected ? (
           <div className="compact-connected-input" title={`Управляется узлом «${connected.fromLabel}»`}>
             <span className="min-w-0 truncate">{connected.fromLabel}</span>
-            <span ref={liveText} data-live-value={prop.name} className="font-mono text-white/90">—</span>
+            <span ref={liveText} data-live-value={prop.name} onDoubleClick={resetNumber} title={prop.type === "number" ? "Двойной клик — сбросить базовое значение" : undefined} className="font-mono text-white/90">—</span>
             {connected.previous && <button type="button" aria-label={`Предыдущее свойство связи ${label}`} title="Предыдущее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.previous!)}>‹</button>}
             {connected.next && <button type="button" aria-label={`Следующее свойство связи ${label}`} title="Следующее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.next!)}>›</button>}
             <button type="button" onClick={() => onDisconnect(connected.connectionId)} aria-label={`Отключить вход ${label}`} title="Отключить вход"><Icon name="close" size={11} /></button>
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input id={id} type="number" value={numberValue} step={prop.step ?? 1} onChange={(event) => onChange(Number(event.target.value))} />
+            <input id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -275,11 +281,13 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
         )}
       </div>
       {prop.type === "number" && (
+        <div data-range-reset onDoubleClick={resetNumber} title={connected ? "Двойной клик — сбросить базовое значение" : "Двойной клик — значение по умолчанию"} className="flex h-2 shrink-0 items-center">
         <input
           key={connected ? "live" : "manual"}
           ref={connected ? liveSlider : undefined}
           type="range"
           disabled={Boolean(connected)}
+          style={connected ? { pointerEvents: "none" } : undefined}
           aria-label={`${label}: ползунок`}
           min={prop.min ?? 0}
           max={prop.max ?? 100}
@@ -288,6 +296,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           onChange={(event) => onChange(Number(event.target.value))}
           className="compact-field-range"
         />
+        </div>
       )}
     </div>
   );

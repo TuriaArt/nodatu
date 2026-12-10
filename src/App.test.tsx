@@ -100,6 +100,29 @@ describe("the actual editor", () => {
     expect(circle.querySelector('[data-param-port="x"]')).not.toBeNull();
   });
 
+  it("resets manual and connected numeric values without disconnecting their wires", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-circle"]')!);
+    const y = container.querySelector('[data-property="y"]')!;
+    const number = y.querySelector<HTMLInputElement>('input[type="number"]')!;
+    fireEvent.change(number, { target: { value: "234" } });
+    fireEvent.doubleClick(number);
+    expect(number.value).toBe("0");
+    fireEvent.change(number, { target: { value: "123" } });
+    fireEvent.doubleClick(y.querySelector('input[type="range"]')!);
+    expect(number.value).toBe("0");
+    const radius = container.querySelector('[data-property="radius"]')!;
+    expect(radius.querySelector<HTMLInputElement>('input[type="range"]')!.disabled).toBe(true);
+    fireEvent.doubleClick(radius.querySelector('[data-range-reset]')!);
+    await waitFor(() => {
+      const graph = stored().graph;
+      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(120);
+      expect(graph.connections.some((c) => c.id === "c-wave-radius")).toBe(true);
+    }, { timeout: 3000 });
+    expect(radius.querySelector('[data-live-value="radius"]')).not.toBeNull();
+  });
+
   it("saves copies in distinct slots and reopens the original and copy", async () => {
     const view = render(<App />);
     await waitForSave();
