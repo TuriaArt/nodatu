@@ -1073,7 +1073,7 @@ export class SceneRenderer {
     switch (f.effect) {
       case "Blur": {
         const l = L();
-        if (l) this.blit(ctx, l, `blur(${clamp(P.amount ?? 0, 0, 100) / 2}px)`);
+        if (l) this.blit(ctx, l, `blur(${clamp(P.amount ?? 0, 0, 100)}px)`);
         return;
       }
       case "Chromatic": {
@@ -1125,6 +1125,14 @@ export class SceneRenderer {
         const buf = this.persistent(this.trails, f.id, W, H);
         const g = buf.getContext("2d")!;
         const decay = clamp(P.decay ?? 80, 0, 100) / 100;
+        const blur = clamp(P.blur ?? 0, 0, 40);
+        if (blur > 0) {
+          const history = this.layer(W, H);
+          history.g.filter = `blur(${blur}px)`;
+          history.g.drawImage(buf, 0, 0);
+          g.globalCompositeOperation = "copy";
+          g.drawImage(history.c, 0, 0);
+        }
         g.globalCompositeOperation = "destination-out";
         g.fillStyle = `rgba(0, 0, 0, ${1 - decay})`;
         g.fillRect(0, 0, W, H);
@@ -1195,6 +1203,12 @@ export class SceneRenderer {
         const th = Math.max(1, Math.floor(H / px));
         const { c, g } = this.layer(tw, th);
         g.drawImage(l, 0, 0, tw, th);
+        const levels = clamp(Math.round(P.colors ?? 12), 2, 64);
+        try {
+          const image = g.getImageData(0, 0, tw, th);
+          for (let i = 0; i < image.data.length; i += 4) for (let channel = 0; channel < 3; channel++) image.data[i + channel] = Math.round(Math.round(image.data[i + channel] / 255 * (levels - 1)) * 255 / (levels - 1));
+          g.putImageData(image, 0, 0);
+        } catch { /* Cross-origin media may disallow pixel reads. */ }
         ctx.save();
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(c, 0, 0, W, H);
@@ -1225,12 +1239,17 @@ export class SceneRenderer {
         if (!l) return;
         const { c, g } = this.layer(W, H);
         g.translate(W / 2, H / 2);
-        const zoom = (clamp(P.zoom ?? 100, 10, 400) / 100) * (1 + ((P.fov ?? 60) - 60) / 240);
+        const zoom = clamp(P.zoom ?? 100, 10, 400) / 100;
         g.scale(zoom, zoom);
         g.rotate(-(P.rotZ ?? 0) * DEG);
         g.transform(1, 0, -Math.sin((P.rotY ?? 0) * DEG) * 0.6, Math.max(0.08, Math.cos((P.rotX ?? 0) * DEG)), 0, 0);
         g.drawImage(l, -W / 2, -H / 2);
         this.blit(ctx, c);
+        return;
+      }
+      case "ISF Effect": {
+        const l = L();
+        if (l) this.blit(ctx, l);
         return;
       }
       case "Post": {
