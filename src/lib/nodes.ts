@@ -192,7 +192,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "rounded",
     outputs: "figure",
     description: "Рисует квадрат со скруглением углов. Надёжный строительный блок.",
-    props: shapeProps("side", 200, [n("corner", 0, 0, 400), deg("rotZ", 0)]),
+    props: shapeProps("side", 200, [n("corner", 0, 0, 400)]),
     accent: "green",
     size: 46,
   },
@@ -323,7 +323,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная пирамида с перспективной проекцией.",
-    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 40), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 40), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -334,7 +334,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная сфера. Вершины могут становиться инстансами других фигур.",
-    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 30), deg("fov", 60), color(), bool("backfaceCulling", true), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 30), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -345,7 +345,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Подразделённая 3D-плоскость: поле или поверхность для инстансинга.",
-    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 1, 32), deg("rotX", 60), deg("rotY", 0), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 60), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {

@@ -111,6 +111,9 @@ export interface WireFigure extends FigureBase {
   x: number;
   y: number;
   size: number;
+  width: number;
+  height: number;
+  z: number;
   detail: number;
   rotX: number;
   rotY: number;
@@ -118,7 +121,6 @@ export interface WireFigure extends FigureBase {
   fov: number;
   color: string;
   strokeWidth: number;
-  cull: boolean;
 }
 export interface BouncingFigure extends FigureBase {
   kind: "bouncing";
@@ -380,7 +382,7 @@ export function wireGeometry(shape: WireFigure["shape"], detail: number): WireGe
     const index: number[][] = [];
     for (let i = 0; i < n; i += 1) {
       const row: number[] = [];
-      for (let j = 0; j < n; j += 1) row.push(add(-1 + (2 * i) / (n - 1), -0.5, -1 + (2 * j) / (n - 1)));
+      for (let j = 0; j < n; j += 1) row.push(add(-1 + (2 * i) / (n - 1), 0, -1 + (2 * j) / (n - 1)));
       index.push(row);
     }
     for (let i = 0; i < n; i += 1) {
@@ -400,15 +402,18 @@ export function projectWire(f: WireFigure): { x: number; y: number; z: number }[
   const rx = f.rotX * DEG;
   const ry = f.rotY * DEG;
   const rz = f.rotZ * DEG;
-  const F = Math.max(0.8, 3 / Math.tan((clamp(f.fov, 10, 170) / 2) * DEG));
-  return geo.verts.map(([x, y, z]) => {
+  const F = 3;
+  const focalScale = Math.tan(30 * DEG) / Math.tan((clamp(f.fov, 10, 170) / 2) * DEG);
+  return geo.verts.map(([rawX, y, rawZ]) => {
+    const x = f.shape === "plane" ? rawX * f.width / (2 * Math.max(1, f.size)) : rawX;
+    const z = f.shape === "plane" ? rawZ * f.height / (2 * Math.max(1, f.size)) : rawZ;
     const y1 = y * Math.cos(rx) - z * Math.sin(rx);
     const z1 = y * Math.sin(rx) + z * Math.cos(rx);
     const x2 = x * Math.cos(ry) + z1 * Math.sin(ry);
     const z2 = -x * Math.sin(ry) + z1 * Math.cos(ry);
     const x3 = x2 * Math.cos(rz) - y1 * Math.sin(rz);
     const y3 = x2 * Math.sin(rz) + y1 * Math.cos(rz);
-    const k = F / (F - z2);
+    const k = focalScale * F / Math.max(0.1, F - z2 - f.z / Math.max(1, f.size));
     return { x: x3 * k * f.size, y: y3 * k * f.size, z: z2 };
   });
 }
@@ -664,7 +669,7 @@ export class GraphEvaluator {
           shape: "square",
           x,
           y,
-          rot: rot + num(p.rotZ),
+          rot,
           size: Math.max(0, num(p.side, 100) / 2),
           color: colorCss(p.color),
           strokeWidth: num(p.strokeWidth, 2),
@@ -743,7 +748,10 @@ export class GraphEvaluator {
           shape: node.type === "Cube" ? "cube" : node.type === "Pyramid" ? "pyramid" : node.type === "Sphere" ? "sphere" : "plane",
           x,
           y,
-          size: Math.max(1, num(node.type === "Plane" ? Math.max(num(p.width, 800), num(p.height, 800)) / 2 : p.size, 200)),
+          size: Math.max(0, num(node.type === "Plane" ? Math.max(num(p.width, 800), num(p.height, 800)) / 2 : p.size, 200)),
+          width: Math.max(0, num(p.width, 800)),
+          height: Math.max(0, num(p.height, 800)),
+          z: num(p.z),
           detail: num(p.detail, node.type === "Plane" ? 8 : 6),
           rotX: num(p.rotX, 20),
           rotY: num(p.rotY, 30),
@@ -751,7 +759,6 @@ export class GraphEvaluator {
           fov: num(p.fov, 60),
           color: colorCss(p.color),
           strokeWidth: num(p.strokeWidth, 2),
-          cull: bool(p.backfaceCulling, true),
         };
         break;
       case "Bouncing":
@@ -779,7 +786,7 @@ export class GraphEvaluator {
         const factor = num(p.scale, 100) / 100;
         const angle = num(p.rot);
         if (child.kind === "wire") {
-          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, rotZ: child.rotZ + angle };
+          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, width: child.width * factor, height: child.height * factor, rotZ: child.rotZ + angle };
         } else if (child.kind === "grid") {
           fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, spacing: child.spacing * factor, rot: child.rot + angle };
         } else if (child.kind === "instances") {
@@ -1259,9 +1266,7 @@ export class SceneRenderer {
 
   private shapePath(ctx: CanvasRenderingContext2D, f: ShapeFigure): void {
     ctx.beginPath();
-    if (f.shape === "circle") {
-      ctx.arc(0, 0, f.size, 0, TAU);
-    } else if (f.shape === "square") {
+    if (f.shape === "square") {
       const h = f.size;
       const r = Math.min(f.corner, h);
       ctx.moveTo(-h + r, -h);
@@ -1425,11 +1430,7 @@ export class SceneRenderer {
         ctx.strokeStyle = f.color;
         ctx.lineWidth = f.strokeWidth / s;
         ctx.lineCap = "round";
-        const base = ctx.globalAlpha;
         for (const [i, j] of wireGeometry(f.shape, f.detail).edges) {
-          const z = (pts[i].z + pts[j].z) / 2;
-          if (f.cull && z < 0) continue;
-          ctx.globalAlpha = base * (0.25 + 0.75 * ((z + 1.8) / 3.6));
           ctx.beginPath();
           ctx.moveTo(pts[i].x, -pts[i].y);
           ctx.lineTo(pts[j].x, -pts[j].y);

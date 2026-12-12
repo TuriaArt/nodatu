@@ -238,6 +238,12 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   }, [nodeId, prop.name, connected?.connectionId]);
   const label = labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  const [numberDraft, setNumberDraft] = useState(String(numberValue));
+  const editingNumber = useRef(false);
+  const clampNumber = (number: number) => Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, number));
+  useEffect(() => {
+    if (!editingNumber.current) setNumberDraft(String(numberValue));
+  }, [numberValue]);
   useEffect(() => {
     if (prop.type !== "number") return;
     const field = connected ? liveText.current : numberInput.current;
@@ -249,7 +255,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
       const step = typeof prop.step === "number" && prop.step > 0 ? prop.step : 1;
       const next = Number((numberValue + (event.deltaY < 0 ? step : -step)).toPrecision(15));
       const clamped = Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, next));
-      if (clamped !== numberValue) onChange(clamped);
+      if (clamped !== numberValue) { onChange(clamped); setNumberDraft(String(clamped)); }
     };
     field.addEventListener("wheel", onWheel, { passive: false });
     return () => field.removeEventListener("wheel", onWheel);
@@ -259,6 +265,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
     event.preventDefault();
     event.stopPropagation();
     onChange(prop.default);
+    setNumberDraft(String(prop.default));
   };
 
   return (
@@ -275,7 +282,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input ref={numberInput} id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
+            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
