@@ -5,6 +5,7 @@ import { fileAudioLevel } from "./audioFiles";
 import { audioOutput } from "./audioAnalysis";
 import { waveSample } from "./wave";
 import { noiseField } from "./noise";
+import type { NoiseOptions } from "./noise";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -100,8 +101,16 @@ export interface NoiseFigure extends FigureBase {
   kind: "noise";
   x: number;
   y: number;
-  scale: number;
-  detail: number;
+  width: number;
+  height: number;
+  period: number;
+  harmonics: number;
+  roughness: number;
+  amplitude: number;
+  offset: number;
+  exponent: number;
+  seed: number;
+  mode: NoiseOptions["mode"];
   speed: number;
   color: string;
 }
@@ -732,8 +741,16 @@ export class GraphEvaluator {
           kind: "noise",
           x,
           y,
-          scale: num(p.scale, 40),
-          detail: num(p.detail, 4),
+          width: num(p.width, 240),
+          height: num(p.height, 136),
+          period: num(p.period, 80),
+          harmonics: num(p.harmonics, 2),
+          roughness: num(p.roughness, 0.5),
+          amplitude: num(p.amplitude, 1),
+          offset: num(p.offset, 0.5),
+          exponent: num(p.exponent, 1),
+          seed: num(p.seed, 0),
+          mode: p.noiseMode === "color" || p.noiseMode === "tint" ? p.noiseMode : "monochrome",
           speed: num(p.speed, 0.4),
           color: colorCss(p.color),
         };
@@ -1402,19 +1419,23 @@ export class SceneRenderer {
         ctx.save();
         ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
         ctx.scale(s, s);
-        const width = Math.max(0, f.scale) * 6, height = Math.max(0, f.scale) * 3.4;
+        const width = Math.max(0, f.width), height = Math.max(0, f.height);
         if (width && height) {
           const canvas = this.noiseCanvas;
-          if (canvas.width !== 192 || canvas.height !== 110) { canvas.width = 192; canvas.height = 110; }
+          const rasterWidth = Math.max(2, Math.min(512, Math.ceil(width / 2)));
+          const rasterHeight = Math.max(2, Math.min(512, Math.ceil(height / 2)));
+          if (canvas.width !== rasterWidth || canvas.height !== rasterHeight) { canvas.width = rasterWidth; canvas.height = rasterHeight; }
           const noise = canvas.getContext("2d");
           if (noise) {
             const image = noise.createImageData(canvas.width, canvas.height);
-            noiseField(image.data, image.width, image.height, f.detail, frame.time * f.speed);
+            noiseField(image.data, image.width, image.height, { areaWidth: width, areaHeight: height, period: f.period, harmonics: f.harmonics, roughness: f.roughness, amplitude: f.amplitude, offset: f.offset, exponent: f.exponent, seed: f.seed, mode: f.mode, time: frame.time * f.speed });
             noise.putImageData(image, 0, 0);
-            noise.globalCompositeOperation = "source-in";
-            noise.fillStyle = f.color;
-            noise.fillRect(0, 0, canvas.width, canvas.height);
-            noise.globalCompositeOperation = "source-over";
+            if (f.mode === "tint") {
+              noise.globalCompositeOperation = "multiply";
+              noise.fillStyle = f.color;
+              noise.fillRect(0, 0, canvas.width, canvas.height);
+              noise.globalCompositeOperation = "source-over";
+            }
             ctx.imageSmoothingEnabled = true;
             ctx.drawImage(canvas, -width / 2, -height / 2, width, height);
           }

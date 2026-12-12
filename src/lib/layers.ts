@@ -25,6 +25,7 @@ export interface LayerChain {
   visible: boolean;
   opacity: number;
   blend: string;
+  order: number;
 }
 
 const finite = (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -60,6 +61,7 @@ export function buildLayerChains(graph: Graph): LayerChain[] {
         nodes: [...all].filter((id) => byId.has(id)),
         visible: root.props._layerVisible !== false,
         opacity: opacityOf(root),
+        order: orderOf(root),
         blend: String(root.props._layerBlend ?? (root.type === "Blend" ? root.props.blendMode : undefined) ?? "normal"),
       };
     });
