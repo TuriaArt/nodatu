@@ -1,5 +1,13 @@
 import { NODE_MAP } from "./nodes";
-import type { Graph, GraphNode } from "./types";
+import type { Graph, GraphNode, NodeDef } from "./types";
+
+/** Prefer matching output and at least one input type; preserve library order within each tier. */
+export function replacementSimilarity(source: NodeDef, candidate: NodeDef): number {
+  const inputs = new Set(source.props.map((prop) => prop.type));
+  const candidateInputs = new Set(candidate.props.map((prop) => prop.type));
+  const inputMatches = (!inputs.size && !candidateInputs.size) || [...candidateInputs].some((type) => inputs.has(type));
+  return Number(source.outputs === candidate.outputs) + Number(inputMatches);
+}
 
 /** Replace atomically, retaining only identically named and typed inputs and the same output type. */
 export function replaceGraphNode(graph: Graph, oldId: string, replacement: GraphNode): { graph: Graph; detached: number } | null {
@@ -23,5 +31,5 @@ export function replaceGraphNode(graph: Graph, oldId: string, replacement: Graph
     if (!outputMatches || !inputMatches || !sourceType || !targetProp || sourceType !== targetProp.type) { detached++; return []; }
     return [{ ...connection, from, to }];
   });
-  return { graph: { nodes, connections }, detached };
+  return { graph: { ...graph, nodes, connections, ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.map((id) => id === oldId ? replacement.id : id) })) } : {}) }, detached };
 }

@@ -112,7 +112,19 @@ export function readGraph(value: unknown, recover: boolean): GraphResult {
     inputs.set(valid.to, occupied);
     connections.push(valid);
   }
-  return { ok: true, graph: { nodes: [...nodes.values()], connections }, skipped };
+  const frames: NonNullable<Graph["frames"]> = [];
+  const frameIds = new Set<string>();
+  if (value.frames !== undefined && !Array.isArray(value.frames)) return { ok: false, error: "Рамки должны быть массивом" };
+  for (const [index, frame] of (value.frames ?? []).entries()) {
+    if (!record(frame) || !nonEmptyString(frame.id) || frameIds.has(frame.id) || typeof frame.label !== "string" || !Array.isArray(frame.nodeIds) || frame.nodeIds.some((id: unknown) => !nonEmptyString(id) || !nodes.has(id)) || new Set(frame.nodeIds).size !== frame.nodeIds.length || !frame.nodeIds.length) {
+      if (!recover) return { ok: false, error: `Рамка ${index + 1}: некорректные данные или узлы` };
+      skipped += 1;
+      continue;
+    }
+    frameIds.add(frame.id);
+    frames.push({ id: frame.id, label: frame.label, nodeIds: frame.nodeIds as string[] });
+  }
+  return { ok: true, graph: { nodes: [...nodes.values()], connections, ...(value.frames !== undefined ? { frames } : {}) }, skipped };
 }
 
 /** Validate the complete file before any application state or storage is changed. */

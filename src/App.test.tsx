@@ -160,6 +160,27 @@ describe("the actual editor", () => {
     }, { timeout: 3000 });
   });
 
+  it("copies three selected nodes with internal links using a Cyrillic keyboard layout", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const ids = ["n-wave", "n-circle", "n-color"];
+    for (const id of ids) {
+      fireEvent.pointerDown(container.querySelector(`[data-node-id="${id}"]`)!, { button: 0, shiftKey: true, clientX: 100, clientY: 200 });
+      fireEvent.pointerUp(window, { button: 0, clientX: 100, clientY: 200 });
+    }
+    fireEvent.keyDown(window, { ctrlKey: true, key: "с", code: "KeyC" });
+    fireEvent.keyDown(window, { ctrlKey: true, key: "м", code: "KeyV" });
+    await waitFor(() => {
+      const graph = stored().graph;
+      const copies = graph.nodes.filter((n) => !["n-counter", "n-color", "n-counter-hue", "n-wave", "n-mouse", "n-sphere", "n-circle", "n-bloom", "n-post"].includes(n.id));
+      expect(copies).toHaveLength(3);
+      const copyIds = new Set(copies.map((n) => n.id));
+      expect(graph.connections.filter((c) => copyIds.has(c.from) && copyIds.has(c.to))).toHaveLength(2);
+      expect(graph.connections.filter((c) => copyIds.has(c.from) && !copyIds.has(c.to))).toHaveLength(0);
+      expect(container.querySelectorAll('[data-node-id].selected')).toHaveLength(3);
+    }, { timeout: 3000 });
+  });
+
   it("saves copies in distinct slots and reopens the original and copy", async () => {
     const view = render(<App />);
     await waitForSave();

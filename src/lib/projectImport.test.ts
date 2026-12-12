@@ -73,6 +73,15 @@ describe("strict project import", () => {
 });
 
 describe("saved graph recovery and evaluation", () => {
+  it("round-trips frames and rejects dangling members", () => {
+    const graph = structuredClone(INITIAL_GRAPH);
+    graph.frames = [{ id: "frame", label: "Группа", nodeIds: [graph.nodes[0].id, graph.nodes[1].id] }];
+    expect(readGraph(graph, false)).toMatchObject({ ok: true, graph });
+    graph.frames[0].nodeIds.push("missing");
+    expect(readGraph(graph, false).ok).toBe(false);
+    expect(readGraph(graph, true)).toMatchObject({ ok: true, skipped: 1, graph: { frames: [] } });
+  });
+
   it("skips a broken node and its dangling connection while preserving valid elements", () => {
     const graph = structuredClone(INITIAL_GRAPH);
     graph.nodes[0] = null as unknown as GraphNode;

@@ -674,8 +674,10 @@ export default function App() {
   const deleteNodes = (ids: string[]) => {
     if (!ids.length) return;
     commit({
+      ...graph,
       nodes: graph.nodes.filter((node) => !ids.includes(node.id)),
       connections: graph.connections.filter((connection) => !ids.includes(connection.from) && !ids.includes(connection.to)),
+      ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.filter((id) => !ids.includes(id)) })).filter((frame) => frame.nodeIds.length) } : {}),
     });
     setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
     if (inspectId && ids.includes(inspectId)) setInspectId(null);
@@ -717,12 +719,7 @@ export default function App() {
     }
     const idMap = new Map<string, string>();
     const nodes = clipboard.current.nodes.map((node) => {
-      const copy = makeNode(node.type, node.x + 38, node.y + 38);
-      copy.shape = node.shape;
-      copy.icon = node.icon;
-      copy.fill = node.fill;
-      copy.size = node.size;
-      copy.props = { ...node.props };
+      const copy = { ...node, id: makeNode(node.type, node.x + 38, node.y + 38).id, x: node.x + 38, y: node.y + 38, props: { ...node.props } };
       idMap.set(node.id, copy.id);
       return copy;
     });
@@ -732,7 +729,7 @@ export default function App() {
       from: idMap.get(connection.from) ?? connection.from,
       to: idMap.get(connection.to) ?? connection.to,
     }));
-    commit({ nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
+    commit({ ...graph, nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
     setSelectedIds(nodes.map((node) => node.id));
     toast("Вставлено из буфера");
   };
@@ -933,18 +930,18 @@ export default function App() {
         setModal("dashboard");
         return;
       }
-      if (modifier && event.key.toLowerCase() === "x") {
+      if (modifier && (event.code === "KeyX" || event.key.toLowerCase() === "x")) {
         event.preventDefault();
         copySelection();
         if (selectedIds.length) deleteNodes(selectedIds);
         return;
       }
-      if (modifier && event.key.toLowerCase() === "c") {
+      if (modifier && (event.code === "KeyC" || event.key.toLowerCase() === "c")) {
         event.preventDefault();
         copySelection();
         return;
       }
-      if (modifier && event.key.toLowerCase() === "v") {
+      if (modifier && (event.code === "KeyV" || event.key.toLowerCase() === "v")) {
         event.preventDefault();
         pasteSelection();
         return;
@@ -1029,6 +1026,9 @@ export default function App() {
         onViewChange={setView}
         selectedIds={selectedIds}
         onSelect={onSelect}
+        onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
+        onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
+        onDeleteFrame={(id) => commit({ ...graph, frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
         onMoveNodes={(ids, dx, dy) => {
           commit({
             ...graph,
@@ -1172,6 +1172,7 @@ export default function App() {
           onAdd={(type) => addNode(type)}
           focusSignal={libraryFocus}
           replacementMode={Boolean(replaceNodeId)}
+          replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
         />
       )}
 

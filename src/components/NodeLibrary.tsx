@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { clampFrame, resizeFrame, useViewportSize, type ResizeDirection, type ViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_DEFS } from "../lib/nodes";
+import { replacementSimilarity } from "../lib/nodeReplacement";
 import type { DataType, NodeDef } from "../lib/types";
 import { Icon } from "./Icons";
 import { ResizeHandles } from "./PanelHandles";
@@ -12,6 +13,7 @@ interface NodeLibraryProps {
   onAdd: (type: string) => void;
   focusSignal?: number;
   replacementMode?: boolean;
+  replacementSource?: NodeDef;
   compat?: DataType | null;
   compatLabel?: string | null;
   onCancelCompat?: () => void;
@@ -106,7 +108,7 @@ function readFrame(): LibraryFrame {
   return fitFrame({ x: viewport.width - w - 12, y: viewport.height - h - 12, w, h }, viewport, false);
 }
 
-export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacementMode = false, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
+export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -152,14 +154,15 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacement
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return NODE_DEFS.filter((def) => {
+    const matches = NODE_DEFS.filter((def) => {
       const matchesCompat = !compat || def.props.some((prop) => prop.type === compat);
       const matchesTab = tab === "all" || def.family === tab;
       const matchesQuery =
         !q || `${def.label} ${def.description} ${def.type} ${FAMILY_RU[def.family] ?? ""}`.toLowerCase().includes(q);
       return matchesCompat && matchesTab && matchesQuery;
     });
-  }, [tab, query, compat]);
+    return replacementSource ? matches.sort((a, b) => replacementSimilarity(replacementSource, b) - replacementSimilarity(replacementSource, a)) : matches;
+  }, [tab, query, compat, replacementSource]);
 
   useEffect(() => {
     setActiveIndex(0);

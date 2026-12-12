@@ -4,6 +4,7 @@ import { liveAudioLevel, midiStore } from "./stores";
 import { fileAudioLevel } from "./audioFiles";
 import { audioOutput } from "./audioAnalysis";
 import { waveSample } from "./wave";
+import { noiseField } from "./noise";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -855,6 +856,7 @@ export class SceneRenderer {
   private images = new Map<string, HTMLImageElement>();
   private videos = new Map<string, HTMLVideoElement>();
   private sampler = document.createElement("canvas");
+  private noiseCanvas = document.createElement("canvas");
 
   constructor(private onMediaReady: () => void = () => undefined) {}
   /** Called immediately after a figure has been rendered, without rendering it again. */
@@ -1395,15 +1397,22 @@ export class SceneRenderer {
         ctx.save();
         ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
         ctx.scale(s, s);
-        ctx.fillStyle = f.color;
-        const tick = Math.floor(frame.time * f.speed * 8);
-        const count = Math.round(120 + f.detail * 40);
-        const size = Math.max(1, f.scale / 7);
-        for (let i = 0; i < count; i += 1) {
-          const px = (hash(i, tick + 1) - 0.5) * f.scale * 6;
-          const py = (hash(i, tick + 99) - 0.5) * f.scale * 3.4;
-          ctx.globalAlpha = 0.25 + 0.75 * hash(i, tick + 7);
-          ctx.fillRect(px, -py, size, size);
+        const width = Math.max(0, f.scale) * 6, height = Math.max(0, f.scale) * 3.4;
+        if (width && height) {
+          const canvas = this.noiseCanvas;
+          if (canvas.width !== 192 || canvas.height !== 110) { canvas.width = 192; canvas.height = 110; }
+          const noise = canvas.getContext("2d");
+          if (noise) {
+            const image = noise.createImageData(canvas.width, canvas.height);
+            noiseField(image.data, image.width, image.height, f.detail, frame.time * f.speed);
+            noise.putImageData(image, 0, 0);
+            noise.globalCompositeOperation = "source-in";
+            noise.fillStyle = f.color;
+            noise.fillRect(0, 0, canvas.width, canvas.height);
+            noise.globalCompositeOperation = "source-over";
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(canvas, -width / 2, -height / 2, width, height);
+          }
         }
         ctx.restore();
         return;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { replaceGraphNode } from "./nodeReplacement";
+import { replacementSimilarity, replaceGraphNode } from "./nodeReplacement";
+import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
 
 const node = (id: string, type: string, x = 10, y = 20): GraphNode => ({ id, type, x, y, shape: "circle", props: {} });
@@ -9,6 +10,12 @@ const graph: Graph = {
   connections: [wire("radius", "wave", "circle", "radius"), wire("x", "wave", "circle", "x"), wire("color", "color", "circle", "color"), wire("out", "circle", "bloom", "input")],
 };
 describe("node replacement", () => {
+  it("ranks matching input and output types ahead of partial and unrelated matches", () => {
+    const source = NODE_MAP.Circle;
+    expect(replacementSimilarity(source, NODE_MAP.Square)).toBe(2);
+    expect(replacementSimilarity(source, NODE_MAP.Number)).toBe(1);
+    expect(replacementSimilarity(source, { ...NODE_MAP.Number, props: [] })).toBe(0);
+  });
   it("retains every wire, identity and center on the same type", () => {
     const result = replaceGraphNode(graph, "circle", node("new", "Circle"))!;
     expect(result.detached).toBe(0);
