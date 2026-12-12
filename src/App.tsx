@@ -1172,6 +1172,7 @@ export default function App() {
           onAdd={(type) => addNode(type)}
           focusSignal={libraryFocus}
           replacementMode={Boolean(replaceNodeId)}
+          replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
         />
       )}
 
