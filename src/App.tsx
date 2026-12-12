@@ -674,8 +674,10 @@ export default function App() {
   const deleteNodes = (ids: string[]) => {
     if (!ids.length) return;
     commit({
+      ...graph,
       nodes: graph.nodes.filter((node) => !ids.includes(node.id)),
       connections: graph.connections.filter((connection) => !ids.includes(connection.from) && !ids.includes(connection.to)),
+      ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.filter((id) => !ids.includes(id)) })).filter((frame) => frame.nodeIds.length) } : {}),
     });
     setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
     if (inspectId && ids.includes(inspectId)) setInspectId(null);
@@ -727,7 +729,7 @@ export default function App() {
       from: idMap.get(connection.from) ?? connection.from,
       to: idMap.get(connection.to) ?? connection.to,
     }));
-    commit({ nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
+    commit({ ...graph, nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
     setSelectedIds(nodes.map((node) => node.id));
     toast("Вставлено из буфера");
   };
@@ -1024,6 +1026,9 @@ export default function App() {
         onViewChange={setView}
         selectedIds={selectedIds}
         onSelect={onSelect}
+        onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
+        onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
+        onDeleteFrame={(id) => commit({ ...graph, frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
         onMoveNodes={(ids, dx, dy) => {
           commit({
             ...graph,

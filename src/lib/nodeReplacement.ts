@@ -23,5 +23,5 @@ export function replaceGraphNode(graph: Graph, oldId: string, replacement: Graph
     if (!outputMatches || !inputMatches || !sourceType || !targetProp || sourceType !== targetProp.type) { detached++; return []; }
     return [{ ...connection, from, to }];
   });
-  return { graph: { nodes, connections }, detached };
+  return { graph: { ...graph, nodes, connections, ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.map((id) => id === oldId ? replacement.id : id) })) } : {}) }, detached };
 }

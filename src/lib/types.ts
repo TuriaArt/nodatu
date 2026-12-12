@@ -57,9 +57,12 @@ export interface Connection {
   accent?: "scene" | "post" | "data";
 }
 
+export interface GraphFrame { id: string; label: string; nodeIds: string[] }
+
 export interface Graph {
   nodes: GraphNode[];
   connections: Connection[];
+  frames?: GraphFrame[];
 }
 
 export interface RenderSettings {

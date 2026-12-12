@@ -24,6 +24,9 @@ interface GraphEditorProps {
   /** Data URL for the custom image background. */
   editorBgImage?: string | null;
   onMoveNodes: (ids: string[], dx: number, dy: number) => void;
+  onCreateFrame: (ids: string[]) => void;
+  onRenameFrame: (id: string, label: string) => void;
+  onDeleteFrame: (id: string) => void;
   onAddConnection: (from: string, to: string, property?: string) => void;
   onSetConnectionProperty: (id: string, property: string) => void;
   onDisconnect: (id: string) => void;
@@ -527,6 +530,9 @@ export function GraphEditor({
   selectedIds,
   onSelect,
   onMoveNodes,
+  onCreateFrame,
+  onRenameFrame,
+  onDeleteFrame,
   onAddConnection,
   onSetConnectionProperty,
   onDisconnect,
@@ -585,6 +591,7 @@ export function GraphEditor({
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const [editingFrame, setEditingFrame] = useState<{ id: string; label: string } | null>(null);
   const [panReady, setPanReady] = useState(false);
 
   useEffect(() => {
@@ -836,6 +843,23 @@ export function GraphEditor({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("contextmenu", onContext);
+  };
+
+  const beginFrameDrag = (event: ReactPointerEvent, ids: string[]) => {
+    if (event.button !== 0 || (event.target as Element).closest("button, input")) return;
+    event.preventDefault(); event.stopPropagation();
+    const startX = event.clientX, startY = event.clientY;
+    setDragOffset({ ids, dx: 0, dy: 0 });
+    const move = (e: PointerEvent) => setDragOffset({ ids, dx: (e.clientX - startX) / viewRef.current.scale, dy: (e.clientY - startY) / viewRef.current.scale });
+    const up = (e: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      setDragOffset(null);
+      let dx = (e.clientX - startX) / viewRef.current.scale, dy = (e.clientY - startY) / viewRef.current.scale;
+      if (snap) { dx = Math.round(dx / 13) * 13; dy = Math.round(dy / 13) * 13; }
+      if (dx || dy) onMoveNodes(ids, dx, dy);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
   };
 
   const beginCanvasPointer = (event: ReactPointerEvent) => {
@@ -1109,12 +1133,26 @@ export function GraphEditor({
           );
         })}
 
+        {(graph.frames ?? []).map((frame) => {
+          const members = frame.nodeIds.map((id) => nodeById.get(id)).filter((node): node is GraphNode => Boolean(node)).map((node) => ({ ...node, x: node.x + (offsetMap.get(node.id)?.x ?? 0), y: node.y + (offsetMap.get(node.id)?.y ?? 0) }));
+          if (!members.length) return null;
+          const pad = 28, left = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - pad, top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
+          const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad, bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
+          return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, frame.nodeIds)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
+            <div className="absolute left-2 -top-8 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80">
+              {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Удалить рамку" title="Удалить рамку, оставив узлы" onClick={(event) => { event.stopPropagation(); onDeleteFrame(frame.id); }}>×</button>
+            </div>
+          </div>;
+        })}
+
         {selectionBox && (
           <div
             data-group-box
             className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]"
             style={selectionBox}
           >
+            <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(selectionNodes.map((node) => node.id)); }}>В рамку</button>
             {selectionLabel && (
               <span className="absolute -top-6 left-4 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#0d1410]/95 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]/80">
                 {selectionLabel}
