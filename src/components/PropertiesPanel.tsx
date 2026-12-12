@@ -220,8 +220,9 @@ function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Rec
   );
 }
 
-function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, onSwitchConnection }: {
+function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDisconnect, onSwitchConnection }: {
   nodeId: string;
+  nodeType: string;
   prop: PropDef;
   value: PropValue;
   connected?: ConnectedInput;
@@ -265,8 +266,9 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
     if (prop.type !== "number") return;
     event.preventDefault();
     event.stopPropagation();
-    onChange(prop.default);
-    setNumberDraft(String(prop.default));
+    const resetValue = nodeType === "Noise" && prop.name === "speed" ? 0 : prop.default;
+    onChange(resetValue);
+    setNumberDraft(String(resetValue));
   };
 
   return (
@@ -283,7 +285,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title={nodeType === "Noise" && prop.name === "speed" ? "Двойной клик — остановить поле (0)" : "Двойной клик — значение по умолчанию"} onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -437,7 +439,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
         )}
         <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
           {props.map((prop) => (
-            <PropertyRow key={prop.name} nodeId={node.id} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
+            <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
           ))}
         </div>
       </div>
