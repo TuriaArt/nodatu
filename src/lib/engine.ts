@@ -320,7 +320,7 @@ export function getOutputChains(graph: Graph): OutputChain[] {
         label: def?.label ?? node.type,
         family: def?.family ?? "tools",
         bypassed: Boolean(node.bypassed),
-        zindex: num(node.props.zindex, 0),
+        zindex: num(node.props._layerOrder, 0),
       };
     })
     .sort((a, b) => a.zindex - b.zindex);
@@ -650,7 +650,7 @@ export class GraphEvaluator {
     const p = this.props(node);
     const base: FigureBase = {
       id: node.id,
-      zindex: num(p.zindex),
+      zindex: num(node.props._layerOrder),
       opacity: clamp(num(p.opacity, 100) / 100, 0, 1),
       blend: "source-over",
     };
@@ -1332,15 +1332,19 @@ export class SceneRenderer {
     if (f.shape === "square") {
       const h = f.size;
       const r = Math.min(f.corner, h);
-      ctx.moveTo(-h + r, -h);
-      ctx.lineTo(h - r, -h);
-      ctx.quadraticCurveTo(h, -h, h, -h + r);
-      ctx.lineTo(h, h - r);
-      ctx.quadraticCurveTo(h, h, h - r, h);
-      ctx.lineTo(-h + r, h);
-      ctx.quadraticCurveTo(-h, h, -h, h - r);
-      ctx.lineTo(-h, -h + r);
-      ctx.quadraticCurveTo(-h, -h, -h + r, -h);
+      if (r <= 0) {
+        ctx.rect(-h, -h, 2 * h, 2 * h);
+      } else {
+        ctx.moveTo(-h + r, -h);
+        ctx.lineTo(h - r, -h);
+        ctx.arcTo(h, -h, h, -h + r, r);
+        ctx.lineTo(h, h - r);
+        ctx.arcTo(h, h, h - r, h, r);
+        ctx.lineTo(-h + r, h);
+        ctx.arcTo(-h, h, -h, h - r, r);
+        ctx.lineTo(-h, -h + r);
+        ctx.arcTo(-h, -h, -h + r, -h, r);
+      }
       ctx.closePath();
     } else {
       const n = f.shape === "triangle" ? 3 : f.sides;

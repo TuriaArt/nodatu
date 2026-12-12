@@ -17,7 +17,7 @@ describe("source controls", () => {
   });
   it("labels unsupported ISF and removes nonfunctional parameters", () => {
     expect(NODE_MAP["ISF Parser"].label).toContain("заглушка");
-    expect(NODE_MAP["ISF Parser"].props.map((p) => p.name)).toEqual(["zindex"]);
+    expect(NODE_MAP["ISF Parser"].props.map((p) => p.name)).toEqual([]);
     expect(evaluate("ISF Parser")).toMatchObject({ kind: "placeholder", label: expect.stringContaining("заглушка") });
   });
   it("exposes a playback switch instead of an ineffective sound option", () => {

@@ -26,12 +26,10 @@ const shapeProps = (sizeName: string, sizeDefault: number, extra: PropDef[] = []
   n(sizeName, sizeDefault, 0, 1200, 1, "px"),
   n("x", 0, -2000, 2000, 1, "px"),
   n("y", 0, -2000, 2000, 1, "px"),
-  n("z", 0, -2000, 2000, 1, "px"),
   deg("rot", 0),
   color(),
   n("strokeWidth", 2, 0, 40, 0.5, "px"),
   n("opacity", 100, 0, 100, 1, "%"),
-  n("zindex", 0, -100, 100, 1),
   ...extra,
   { name: "input", type: "figure", default: "", hidden: true },
   { name: "origin", type: "point", default: "0, 0", hidden: true },
@@ -226,7 +224,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Отрезок заданной длины, положения и поворота.",
-    props: [n("length", 240, 0, 4000), n("x", 0, -2000, 2000), n("y", 0, -2000, 2000), deg("rot", 0), color(), n("strokeWidth", 2, 0, 60), n("zindex", 0)],
+    props: [n("length", 240, 0, 4000), n("x", 0, -2000, 2000), n("y", 0, -2000, 2000), deg("rot", 0), color(), n("strokeWidth", 2, 0, 60)],
     accent: "green",
   },
   {
@@ -237,7 +235,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Сетка точек для отображения и инстансинга.",
-    props: [n("columns", 8, 1, 64), n("rows", 8, 1, 64), n("spacing", 80, 0, 1000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), color(), n("zindex", 0)],
+    props: [n("columns", 8, 1, 64), n("rows", 8, 1, 64), n("spacing", 80, 0, 1000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), color()],
     accent: "green",
   },
   {
@@ -248,7 +246,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Показывает изображение, вписывая его в кадр или используя выбранный размер.",
-    props: [select("fitMode", "fit", ["fit", "stretch", "cover", "custom"]), n("width", 800, 0, 4000), n("height", 450, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100), n("zindex", 0)],
+    props: [select("fitMode", "fit", ["fit", "stretch", "cover", "custom"]), n("width", 800, 0, 4000), n("height", 450, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100)],
     accent: "green",
   },
   {
@@ -266,7 +264,6 @@ export const NODE_DEFS: NodeDef[] = [
       bool("play", true),
       bool("loop", true),
       n("opacity", 100, 0, 100),
-      n("zindex", 0),
     ],
     accent: "green",
   },
@@ -278,7 +275,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Текстовое изображение с настройкой размера, цвета и положения; не геометрия.",
-    props: [{ name: "value", type: "text", default: "NodaTU" }, n("size", 120, 1, 800), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color(), n("zindex", 0)],
+    props: [{ name: "value", type: "text", default: "NodaTU" }, n("size", 120, 1, 800), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color()],
     accent: "green",
   },
   {
@@ -289,7 +286,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Самоанимирующийся генератор сигнала для текстур и обратной связи.",
-    props: [n("frequency", 2, 0, 40, 0.1), n("amplitude", 200, 0, 4000), n("speed", 3, -10, 10, 0.1), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color(), n("zindex", 0)],
+    props: [n("frequency", 2, 0, 40, 0.1), n("amplitude", 200, 0, 4000), n("speed", 3, -10, 10, 0.1), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color()],
     accent: "green",
   },
   {
@@ -311,7 +308,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасный куб с перспективной проекцией и поддержкой инстансинга.",
-    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 24), deg("rotY", 36), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -322,7 +319,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная пирамида с перспективной проекцией.",
-    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 40), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -333,7 +330,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная сфера. Вершины могут становиться инстансами других фигур.",
-    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 30), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -344,7 +341,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Подразделённая 3D-плоскость: поле или поверхность для инстансинга.",
-    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 60), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 90), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -366,7 +363,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Заглушка: загрузка и выполнение ISF-шейдеров пока не реализованы.",
-    props: [n("zindex", 0)],
+    props: [],
     accent: "green",
   },
 
@@ -478,7 +475,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Плоская деформация изображения без настоящей 3D-перспективы.",
-    props: [deg("rotX", 20), deg("rotY", 30), deg("rotZ", 0), n("zoom", 100, 10, 400)],
+    props: [deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("zoom", 100, 10, 400)],
     accent: "green",
   },
   {

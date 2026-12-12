@@ -30,7 +30,7 @@ export interface LayerChain {
 
 const finite = (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const opacityOf = (node: GraphNode) => Math.max(0, Math.min(100, finite(node.props._layerOpacity ?? 100, 100)));
-const orderOf = (node: GraphNode) => finite(node.props._layerOrder ?? node.props.zindex ?? 0, 0);
+const orderOf = (node: GraphNode) => finite(node.props._layerOrder ?? 0, 0);
 
 /** Output layers are listed front-to-back. Stream inputs belong to the selection, not the chain name. */
 export function buildLayerChains(graph: Graph): LayerChain[] {
@@ -72,7 +72,7 @@ export function reorderLayerGraph(graph: Graph, frontToBack: string[]): Graph {
   return {
     ...graph,
     nodes: graph.nodes.map((node) => order.has(node.id)
-      ? { ...node, props: { ...node.props, _layerOrder: order.get(node.id)!, zindex: order.get(node.id)! } }
+      ? { ...node, props: { ...node.props, _layerOrder: order.get(node.id)! } }
       : node),
   };
 }

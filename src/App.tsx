@@ -646,7 +646,6 @@ export default function App() {
       nodes: graph.nodes.map((node) => {
         if (node.id !== nodeId) return node;
         const props = { ...node.props, [name]: value };
-        if (name === "zindex" && props._layerOrder !== undefined) props._layerOrder = value;
         return { ...node, props };
       }),
     });

@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
+import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
 import { bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
@@ -239,7 +240,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
-  const label = labelFor(prop.name);
+  const label = rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
   const [numberDraft, setNumberDraft] = useState(String(numberValue));
   const editingNumber = useRef(false);

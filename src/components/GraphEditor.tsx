@@ -1,3 +1,4 @@
+import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -509,10 +510,10 @@ export function GraphNodeCard({
             <span data-param-count className="pointer-events-none whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[10px] text-white/55">параметры: {numeric.length}</span>
           ) : visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
-              title={`${PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
+              title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
               className="flex h-5 w-max items-center gap-1 whitespace-nowrap rounded bg-[#101313]/95 pr-1.5 text-[10px] text-white/80">
               <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/55"}`} />
-              <span>{PROP_RU[prop.name] ?? prop.name}</span>
+              <span>{rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}</span>
             </div>
           ))}
         </div>
@@ -1107,7 +1108,7 @@ export function GraphEditor({
               data-wire-label={connection.id}
               role="group"
               tabIndex={0}
-              aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
+              aria-label={`Связь: ${rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}`}
               onPointerDown={(event) => { lastWirePointer.current = event.pointerType; if (event.button !== 1) event.stopPropagation(); }}
               onPointerMove={(event) => hoverConnection(connection.id, event)}
               onPointerLeave={(event) => leaveConnection(connection.id, event)}
@@ -1126,7 +1127,7 @@ export function GraphEditor({
               {previous !== null && (
                 <button type="button" aria-label="Предыдущее свойство связи" title="Предыдущее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, previous)}>←</button>
               )}
-              <span data-wire-property className="px-0.5">{PROP_RU[connection.property] ?? connection.property}</span>
+              <span data-wire-property className="px-0.5">{rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}</span>
               {next !== null && (
                 <button type="button" aria-label="Следующее свойство связи" title="Следующее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, next)}>→</button>
               )}
@@ -1337,7 +1338,7 @@ export function GraphEditor({
                   onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name); onPendingLinkChange(null); setTargetMenu(null); }}
                   className={`flex min-w-0 items-center justify-between gap-1 rounded-md px-1 text-left hover:bg-white/[0.07] ${occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:text-white"}`}
                   style={{ fontSize: compact ? 9 : 12 }} title={occupied ? `${prop.name} · занято` : prop.name}>
-                  <span className="min-w-0 truncate">{PROP_RU[prop.name] ?? prop.name}</span>
+                  <span className="min-w-0 truncate">{rotationLabel(prop.name, nodeById.get(targetMenu.to)?.type ?? "") ?? PROP_RU[prop.name] ?? prop.name}</span>
                   {!compact && <span className="shrink-0 font-mono text-[10px] text-white/30">{occupied ? "занято" : prop.type}</span>}
                 </button>;
               })}
