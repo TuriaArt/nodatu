@@ -66,7 +66,7 @@ const PROP_RU: Record<string, string> = {
   scale: "масштаб", gain: "усиление", decay: "затухание", blur: "размытие", intensity: "интенсивность",
   threshold: "порог", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
   phase: "фаза", increment: "шаг", speed: "скорость", count: "количество", columns: "столбцы", rows: "строки",
-  period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
+  fitMode: "режим вписывания", period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",

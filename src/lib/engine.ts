@@ -1,3 +1,5 @@
+import { imagePlacement } from "./imageFit";
+import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
 import { liveAudioLevel, midiStore } from "./stores";
@@ -148,6 +150,8 @@ export interface MediaFigure extends FigureBase {
   y: number;
   rot: number;
   width: number;
+  height: number;
+  fitMode: ImageFitMode;
   src: string;
 }
 export interface PlaceholderFigure extends FigureBase {
@@ -792,7 +796,9 @@ export class GraphEvaluator {
           x,
           y,
           rot,
-          width: num(p.width, 400),
+          width: num(p.width, node.type === "Image" ? 800 : 400),
+          height: num(p.height, 450),
+          fitMode: p.fitMode === "stretch" || p.fitMode === "cover" || p.fitMode === "custom" ? p.fitMode : "fit",
           src: str(p.src ?? node.props.src),
         };
         break;
@@ -1493,12 +1499,16 @@ export class SceneRenderer {
         if (el && ready) {
           const nw = f.mediaType === "image" ? (el as HTMLImageElement).naturalWidth : (el as HTMLVideoElement).videoWidth;
           const nh = f.mediaType === "image" ? (el as HTMLImageElement).naturalHeight : (el as HTMLVideoElement).videoHeight;
-          const w = f.width * s;
-          const h = (w * nh) / nw;
           ctx.save();
           ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
           ctx.rotate(-f.rot * DEG);
-          ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          if (f.mediaType === "image") {
+            const r = imagePlacement(f.fitMode, nw, nh, W * s, H * s, f.width * s, f.height * s);
+            if (r.dw > 0 && r.dh > 0) ctx.drawImage(el, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+          } else {
+            const w = f.width * s, h = (w * nh) / nw;
+            if (w > 0 && h > 0) ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          }
           ctx.restore();
           return;
         }

@@ -247,8 +247,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "image",
     shape: "circle",
     outputs: "figure",
-    description: "Показывает выбранный файл изображения.",
-    props: [n("width", 400, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100), n("zindex", 0)],
+    description: "Показывает изображение, вписывая его в кадр или используя выбранный размер.",
+    props: [select("fitMode", "fit", ["fit", "stretch", "cover", "custom"]), n("width", 800, 0, 4000), n("height", 450, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100), n("zindex", 0)],
     accent: "green",
   },
   {
