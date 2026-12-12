@@ -1,3 +1,4 @@
+import { displacePixels, maskPixels, thresholdHighlights } from "./effectPixels";
 import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
@@ -173,6 +174,7 @@ export interface EffectFigure extends FigureBase {
   kind: "effect";
   effect: string;
   child: Figure | null;
+  auxiliary: Figure | null;
   params: Record<string, number>;
   text: Record<string, string>;
   time: number;
@@ -295,7 +297,7 @@ const blendOf = (name: unknown): GlobalCompositeOperation => BLEND_OPS[str(name,
 export function isOutputChainEnd(graph: Graph, node: GraphNode): boolean {
   const def = NODE_MAP[node.type];
   if (!def || def.outputs !== "figure") return false;
-  return !graph.connections.some((c) => c.from === node.id && c.property === "input");
+  return !graph.connections.some((c) => c.from === node.id && (c.property === "input" || c.property === "mask" || c.property === "overlay" || c.property === "map"));
 }
 
 export interface OutputChain {
@@ -626,8 +628,8 @@ export class GraphEvaluator {
     }
   }
 
-  private childOf(node: GraphNode): Figure | null {
-    const c = this.connectionTo(node.id, "input");
+  private childOf(node: GraphNode, property = "input"): Figure | null {
+    const c = this.connectionTo(node.id, property);
     if (!c) return null;
     const v = this.evalNode(c.from);
     return v.type === "figure" ? v.value : null;
@@ -839,12 +841,6 @@ export class GraphEvaluator {
         };
         break;
       }
-      case "Blend": {
-        const child = this.childOf(node);
-        if (!child) return null;
-        fig = { ...child, blend: blendOf(p.blendMode), opacity: child.opacity * clamp(num(p.opacity, 100) / 100, 0, 1) };
-        break;
-      }
       default: {
         if (def.family !== "effects" && def.family !== "tools") return null;
         const child = this.childOf(node);
@@ -858,7 +854,9 @@ export class GraphEvaluator {
           else if (typeof v === "string") text[prop.name] = v;
           else if (typeof v === "boolean") params[prop.name] = v ? 1 : 0;
         }
-        fig = { ...base, kind: "effect", effect: node.type, child, params, text, time: this.frame.time };
+        const auxiliaryProperty = node.type === "Mask" ? "mask" : node.type === "Blend" ? "overlay" : node.type === "Displace" ? "map" : "";
+        const auxiliary = auxiliaryProperty ? this.childOf(node, auxiliaryProperty) : null;
+        fig = { ...base, opacity: node.type === "Blend" ? 1 : base.opacity, kind: "effect", effect: node.type, child, auxiliary, params, text, time: this.frame.time };
       }
     }
 
@@ -1107,15 +1105,25 @@ export class SceneRenderer {
       case "Bloom": {
         const l = L();
         if (!l) return;
-        const { c, g } = this.layer(W, H);
-        if ("filter" in g) {
-          g.filter = `blur(${clamp(P.radius ?? 0, 0, 100) / 3}px) contrast(${100 + clamp(P.threshold ?? 0, 0, 100)}%) brightness(${0.6 + clamp(P.intensity ?? 0, 0, 200) / 80})`;
-        }
-        g.drawImage(l, 0, 0);
+        const highlights = this.layer(W, H);
+        highlights.g.drawImage(l, 0, 0);
+        try {
+          const pixels = highlights.g.getImageData(0, 0, highlights.c.width, highlights.c.height);
+          thresholdHighlights(pixels.data, clamp(P.threshold ?? 40, 0, 100) / 100);
+          highlights.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        const glow = this.layer(W, H);
+        glow.g.filter = `blur(${clamp(P.radius ?? 0, 0, 100)}px)`;
+        glow.g.drawImage(highlights.c, 0, 0);
         this.blit(ctx, l);
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        ctx.drawImage(c, 0, 0);
+        let intensity = clamp(P.intensity ?? 0, 0, 200) / 100;
+        while (intensity > 0) {
+          ctx.globalAlpha = Math.min(1, intensity);
+          ctx.drawImage(glow.c, 0, 0);
+          intensity -= 1;
+        }
         ctx.restore();
         return;
       }
@@ -1146,28 +1154,33 @@ export class SceneRenderer {
       case "Mask": {
         const l = L();
         if (!l) return;
-        const { c, g } = this.layer(W, H);
-        const invert = T.mode === "invert" || (P.invert ?? 0) > 0.5;
-        if (invert) {
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-          g.globalCompositeOperation = "destination-out";
-          g.drawImage(l, 0, 0);
-        } else if (T.mode === "alpha") {
-          g.drawImage(l, 0, 0);
-          g.globalCompositeOperation = "source-in";
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-        } else {
-          g.drawImage(l, 0, 0);
-          g.globalCompositeOperation = "saturation";
-          g.fillStyle = "#808080";
-          g.fillRect(0, 0, W, H);
-          g.globalCompositeOperation = "source-in";
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-        }
-        this.blit(ctx, c);
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const mask = this.renderLayer(f.auxiliary, W, H, frame);
+        const converted = this.layer(W, H);
+        converted.g.drawImage(mask, 0, 0);
+        try {
+          const pixels = converted.g.getImageData(0, 0, converted.c.width, converted.c.height);
+          maskPixels(pixels.data, T.mode ?? "alpha", (P.invert ?? 0) > 0.5);
+          converted.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        const result = this.layer(W, H);
+        result.g.drawImage(l, 0, 0);
+        result.g.globalCompositeOperation = "destination-in";
+        result.g.drawImage(converted.c, 0, 0);
+        this.blit(ctx, result.c);
+        return;
+      }
+      case "Blend": {
+        const l = L();
+        if (!l) return;
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const upper = this.renderLayer(f.auxiliary, W, H, frame);
+        const result = this.layer(W, H);
+        result.g.drawImage(l, 0, 0);
+        result.g.globalCompositeOperation = blendOf(T.blendMode);
+        result.g.globalAlpha = clamp(P.opacity ?? 100, 0, 100) / 100;
+        result.g.drawImage(upper, 0, 0);
+        this.blit(ctx, result.c);
         return;
       }
       case "Kaleido": {
@@ -1225,13 +1238,19 @@ export class SceneRenderer {
       case "Displace": {
         const l = L();
         if (!l) return;
-        const amount = P.amount ?? 0;
-        const detail = clamp(P.detail ?? 4, 1, 16);
-        const rows = 6;
-        for (let yy = 0; yy < H; yy += rows) {
-          const dx = amount * Math.sin(yy * 0.012 * detail + f.time * 2.2);
-          ctx.drawImage(l, 0, yy, W, rows, dx, yy, W, rows);
-        }
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const map = this.renderLayer(f.auxiliary, W, H, frame);
+        const result = this.layer(W, H);
+        try {
+          const sourceContext = l.getContext("2d")!, mapContext = map.getContext("2d")!;
+          const width = l.width, height = l.height;
+          const source = sourceContext.getImageData(0, 0, width, height);
+          const coordinates = mapContext.getImageData(0, 0, width, height);
+          const pixels = result.g.createImageData(width, height);
+          pixels.data.set(displacePixels(source.data, coordinates.data, width, height, clamp(P.amountX ?? 0, -400, 400), clamp(P.amountY ?? 0, -400, 400)));
+          result.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        this.blit(ctx, result.c);
         return;
       }
       case "3D Rotate": {

@@ -48,7 +48,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
   value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", threshold: "Порог", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",
-  fitMode: "Режим вписывания", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
+  input: "Вход", invert: "Инверсия", mask: "Маска", overlay: "Верхнее изображение", map: "Карта смещения", amountX: "Смещение X", amountY: "Смещение Y", fitMode: "Режим вписывания", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
@@ -301,7 +301,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
           </button>
         ) : prop.type === "text" && prop.options ? (
           <select id={id} value={String(value)} onChange={(event) => onChange(event.target.value)} className="compact-field-select">
-            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : option}</option>)}
+            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : prop.name === "mode" && nodeType === "Mask" ? ({ alpha: "Альфа", luminance: "Яркость" } as Record<string, string>)[option] ?? option : option}</option>)}
           </select>
         ) : (
           <input id={id} type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} className={`compact-field-text${prop.type === "point" ? " font-mono" : ""}`} />

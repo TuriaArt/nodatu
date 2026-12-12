@@ -423,7 +423,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Обрезает фигуру второй фигурой-маской.",
-    props: [select("mode", "luminance", ["luminance", "alpha", "invert"]), bool("invert", false)],
+    props: [select("mode", "alpha", ["alpha", "luminance"]), bool("invert", false), { name: "mask", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
@@ -433,8 +433,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "blend",
     shape: "circle",
     outputs: "figure",
-    description: "Композитит две фигуры по выбранному режиму смешивания.",
-    props: [select("blendMode", "screen", ["normal", "multiply", "colorburn", "screen", "add", "overlay", "dissolve", "difference"]), pct("opacity", 100)],
+    description: "Смешивает основное изображение со вторым входом.",
+    props: [select("blendMode", "screen", ["normal", "multiply", "colorburn", "screen", "add", "overlay", "difference"]), pct("opacity", 100), { name: "overlay", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
@@ -466,8 +466,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "displace",
     shape: "circle",
     outputs: "figure",
-    description: "Сдвигает строки входа дрейфующей волной.",
-    props: [n("amount", 20, 0, 400), n("detail", 4, 1, 16), color("color")],
+    description: "Смещает изображение по красному и зелёному каналам отдельной карты. Серый 128 — без смещения.",
+    props: [n("amountX", 20, -400, 400), n("amountY", 0, -400, 400), { name: "map", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
@@ -548,8 +548,8 @@ export const NODE_DEFS: NodeDef[] = [
 // Every effect and tool can receive an incoming figure. The property is hidden
 // from the Properties menu but is available to automatic connection routing.
 for (const def of NODE_DEFS) {
-  if ((def.family === "effects" || def.family === "tools") && !def.props.some((prop) => prop.type === "figure")) {
-    def.props = [...def.props, { name: "input", type: "figure", default: "", hidden: true }];
+  if ((def.family === "effects" || def.family === "tools") && !def.props.some((prop) => prop.name === "input" && prop.type === "figure")) {
+    def.props = [{ name: "input", type: "figure", default: "", hidden: true }, ...def.props];
   }
 }
 
