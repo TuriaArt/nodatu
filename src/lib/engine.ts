@@ -95,6 +95,7 @@ export interface SignalFigure extends FigureBase {
   y: number;
   frequency: number;
   amplitude: number;
+  speed: number;
   color: string;
 }
 export interface NoiseFigure extends FigureBase {
@@ -732,6 +733,7 @@ export class GraphEvaluator {
           y,
           frequency: num(p.frequency, 2),
           amplitude: num(p.amplitude, 200),
+          speed: num(p.speed, 3),
           color: colorCss(p.color),
         };
         break;
@@ -779,7 +781,7 @@ export class GraphEvaluator {
         };
         break;
       case "Bouncing":
-        fig = { ...base, kind: "bouncing", x, y, radius: num(p.radius, 60), speed: num(p.speed, 4), bounce: num(p.bounciness, 80), color: colorCss(p.color) };
+        fig = { ...base, kind: "bouncing", x, y, radius: num(p.radius, 60), speed: num(p.speed, 4), bounce: num(p.squash, 80), color: colorCss(p.color) };
         break;
       case "Image":
       case "Video":
@@ -795,7 +797,7 @@ export class GraphEvaluator {
         };
         break;
       case "ISF Parser":
-        fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF shader · load a preset in Properties" };
+        fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF: заглушка, шейдеры пока не поддерживаются" };
         break;
       case "Geometry Transform": {
         const child = this.childOf(node);
@@ -980,9 +982,9 @@ export class SceneRenderer {
       }
       video.muted = true;
       video.loop = node.props.loop !== false;
-      // Autoplay is only ever attempted muted; the global transport owns play/pause.
-      const autoplay = node.props.autoplay !== false;
-      if (node.bypassed || !autoplay) {
+      // Video is always silent; the node switch and global transport both control playback.
+      const play = node.props.play !== false;
+      if (node.bypassed || !play) {
         if (!video.paused) video.pause();
       } else if (frame.playing) {
         if (video.paused) void video.play().catch(() => undefined);
@@ -1407,7 +1409,7 @@ export class SceneRenderer {
         ctx.lineWidth = 2 / s;
         ctx.beginPath();
         for (let px = -W / 2; px <= W / 2; px += 4) {
-          const py = f.amplitude * Math.sin(px * 0.018 * f.frequency + frame.time * 3);
+          const py = f.amplitude * Math.sin(px * 0.018 * f.frequency + frame.time * f.speed);
           if (px === -W / 2) ctx.moveTo(px, -py);
           else ctx.lineTo(px, -py);
         }

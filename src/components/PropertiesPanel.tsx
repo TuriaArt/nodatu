@@ -44,14 +44,14 @@ const OUTPUT_RU: Record<string, string> = {
 const PROP_LABEL_RU: Record<string, string> = {
   inputColor: "Входящий цвет", hueShift: "Сдвиг оттенка", saturationShift: "Сдвиг насыщенности", lightnessShift: "Сдвиг яркости",
   radius: "Радиус", side: "Сторона", x: "X", y: "Y", z: "Z", rot: "Поворот", rotX: "Поворот X", rotY: "Поворот Y", rotZ: "Поворот Z",
-  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Прозрачность", strokeWidth: "Толщина обводки",
+  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Непрозрачность", strokeWidth: "Толщина обводки",
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
   value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", threshold: "Порог", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",
   period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
-  loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
-  outline: "Контур", bounciness: "Упругость", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
+  play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
+  outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Цветов", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };

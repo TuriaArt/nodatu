@@ -647,10 +647,6 @@ export default function App() {
         if (node.id !== nodeId) return node;
         const props = { ...node.props, [name]: value };
         if (name === "zindex" && props._layerOrder !== undefined) props._layerOrder = value;
-        if (node.type === "Video") {
-          if (name === "autoplay" && value === true) props.muted = true;
-          if (name === "muted" && value === false && node.props.autoplay === true) props.autoplay = false;
-        }
         return { ...node, props };
       }),
     });

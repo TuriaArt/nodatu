@@ -62,16 +62,17 @@ export function nodeBox(node: GraphNode): { w: number; h: number } {
 
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
-  color: "цвет", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "прозрачность",
+  color: "цвет", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "непрозрачность",
   scale: "масштаб", gain: "усиление", decay: "затухание", blur: "размытие", intensity: "интенсивность",
   threshold: "порог", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
   phase: "фаза", increment: "шаг", speed: "скорость", count: "количество", columns: "столбцы", rows: "строки",
+  period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",
   segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "сглаживание", strength: "сила", angle: "угол",
   falloff: "спад", mode: "режим", blendMode: "смешивание", front: "спереди", useScene: "вся сцена", sample: "выборка",
-  backfaceCulling: "скрытие граней", outline: "контур", bounciness: "упругость", wrap: "замыкание", cc: "CC",
+  backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
   channel: "канал", floor: "пол", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
 
