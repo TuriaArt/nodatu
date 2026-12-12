@@ -11,6 +11,7 @@ interface NodeLibraryProps {
   onClose: () => void;
   onAdd: (type: string) => void;
   focusSignal?: number;
+  replacementMode?: boolean;
   compat?: DataType | null;
   compatLabel?: string | null;
   onCancelCompat?: () => void;
@@ -105,7 +106,7 @@ function readFrame(): LibraryFrame {
   return fitFrame({ x: viewport.width - w - 12, y: viewport.height - h - 12, w, h }, viewport, false);
 }
 
-export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
+export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacementMode = false, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -135,6 +136,13 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, compat = nu
       /* Dragging also works when local storage is disabled. */
     }
   }, [frame]);
+
+  useEffect(() => {
+    if (!open || !replacementMode) return;
+    setCollapsed(false);
+    setQuery("");
+    setTab("all");
+  }, [open, replacementMode, focusSignal]);
 
   useEffect(() => {
     if (!open || (!focusSignal && !compat)) return;
@@ -252,7 +260,7 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, compat = nu
           <div className="flex min-w-0 items-center gap-2">
             <Icon name="grip" size={12} className="shrink-0 text-white/35" />
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]" />
-            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/90">Библиотека узлов</span>
+            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/90">{replacementMode ? "Заменить узел" : "Библиотека узлов"}</span>
             <span className="font-mono text-[11px] text-white/40">{filtered.length}</span>
           </div>
           <div className="flex items-center gap-1.5">

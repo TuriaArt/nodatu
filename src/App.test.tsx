@@ -27,7 +27,7 @@ function wireProperty(id: string): string | null {
   return document.querySelector(`[data-wire-label="${id}"] [data-wire-property]`)?.textContent ?? null;
 }
 
-/** Start a wire, release it on empty space, and finish it on a compatible node. */
+/** Start a wire, release it on empty space, and choose the first free input. */
 function connect(fromId: string, toId: string) {
   const edge = document.querySelector(`[data-node-id="${fromId}"] [data-node-edge="right"]`);
   const target = document.querySelector(`[data-node-id="${toId}"]`);
@@ -35,6 +35,9 @@ function connect(fromId: string, toId: string) {
   fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
   fireEvent.pointerUp(window, { button: 0, clientX: 300, clientY: 300 });
   fireEvent.pointerDown(target, { button: 0, clientX: 300, clientY: 300 });
+  const menu = document.querySelector("[data-target-menu]");
+  const choice = menu?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+  if (choice) fireEvent.click(choice);
 }
 
 beforeEach(() => { localStorage.clear(); });
@@ -75,6 +78,85 @@ describe("the actual editor", () => {
       const connection = stored().graph.connections.find((item) => item.from === "n-counter-hue" && item.to === "n-circle");
       expect(connection?.property).toBe("x"); // radius is already occupied by Wave
       expect(container.querySelector(`[data-wire-label="${connection?.id}"]`)).not.toBeNull();
+    }, { timeout: 3000 });
+  });
+
+  it("asks for a target input and keeps only the connected numeric ports on the card", async () => {
+    const { container } = render(<App />);
+    const circle = container.querySelector('[data-node-id="n-circle"]')!;
+    expect(circle.querySelectorAll('[data-param-port][data-connected="true"]')).toHaveLength(1);
+    const edge = container.querySelector('[data-node-id="n-counter-hue"] [data-node-edge="right"]')!;
+    fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerDown(circle, { button: 0, clientX: 300, clientY: 300 });
+    const menu = container.querySelector('[data-target-menu]')!;
+    expect(menu).not.toBeNull();
+    expect(menu.querySelector<HTMLButtonElement>('[data-target-property="radius"]')?.disabled).toBe(true);
+    fireEvent.click(menu.querySelector('[data-target-property="x"]')!);
+    expect(circle.querySelectorAll('[data-param-port][data-connected="true"]')).toHaveLength(2);
+    expect(circle.querySelector('[data-param-port="x"]')).not.toBeNull();
+    fireEvent.doubleClick(container.querySelector('[data-wire-id="c-wave-radius"] .wire-hit')!, { button: 0 });
+    expect(circle.querySelector('[data-param-port="radius"]')).toBeNull();
+    expect(circle.querySelector('[data-param-port="x"]')).not.toBeNull();
+  });
+
+  it("resets manual and connected numeric values without disconnecting their wires", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-circle"]')!);
+    const y = container.querySelector('[data-property="y"]')!;
+    const number = y.querySelector<HTMLInputElement>('input[type="number"]')!;
+    fireEvent.change(number, { target: { value: "234" } });
+    fireEvent.doubleClick(number);
+    expect(number.value).toBe("0");
+    fireEvent.change(number, { target: { value: "123" } });
+    fireEvent.doubleClick(y.querySelector('input[type="range"]')!);
+    expect(number.value).toBe("123");
+    const radius = container.querySelector('[data-property="radius"]')!;
+    expect(radius.querySelector<HTMLInputElement>('input[type="range"]')!.disabled).toBe(true);
+    fireEvent.doubleClick(radius.querySelector('[data-live-value="radius"]')!);
+    await waitFor(() => {
+      const graph = stored().graph;
+      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(120);
+      expect(graph.connections.some((c) => c.id === "c-wave-radius")).toBe(true);
+    }, { timeout: 3000 });
+    expect(radius.querySelector('[data-live-value="radius"]')).not.toBeNull();
+  });
+
+  it("uses the numeric step on wheel without scrolling the canvas or breaking typing", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-wave"]')!);
+    const field = container.querySelector<HTMLInputElement>('[data-property="frequency"] input[type="number"]')!;
+    const world = container.querySelector('[data-wire-id="c-wave-radius"]')!.closest("svg")!.parentElement!;
+    const before = world.style.transform;
+    fireEvent.change(field, { target: { value: "0.4" } });
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(field, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(field.value).toBe("0.41");
+    fireEvent.wheel(field, { deltaY: 100 });
+    expect(field.value).toBe("0.4");
+    expect(world.style.transform).toBe(before);
+    fireEvent.change(field, { target: { value: "1.23" } });
+    expect(field.value).toBe("1.23");
+    fireEvent.change(field, { target: { value: "20" } });
+    fireEvent.wheel(field, { deltaY: -100 });
+    expect(field.value).toBe("20");
+  });
+
+  it("adjusts a connected numeric base with the wheel without changing its connection", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    fireEvent.contextMenu(container.querySelector('[data-node-id="n-circle"]')!);
+    const live = container.querySelector('[data-live-value="radius"]')!;
+    const wheel = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(live, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      const graph = stored().graph;
+      expect(graph.nodes.find((node) => node.id === "n-circle")?.props.radius).toBe(7);
+      expect(graph.connections.some((connection) => connection.id === "c-wave-radius")).toBe(true);
     }, { timeout: 3000 });
   });
 
@@ -217,12 +299,13 @@ describe("the actual editor", () => {
   });
 
 
-  it("keeps only bypass and duplicate in node tools, while properties remain available by right click", () => {
+  it("keeps bypass, duplicate and replace in node tools, while properties remain available by right click", () => {
     const { container } = render(<App />);
     const wave = container.querySelector('[data-node-id="n-wave"]')!;
     fireEvent.pointerEnter(wave, { pointerType: "mouse" });
     const tools = wave.querySelector<HTMLElement>('[data-node-tools]')!;
-    expect(tools.querySelectorAll("button")).toHaveLength(2);
+    expect(tools.querySelectorAll("button")).toHaveLength(3);
+    expect(within(tools).getByLabelText("Заменить узел")).toBeTruthy();
     expect(within(tools).queryByLabelText("Информация об узле")).toBeNull();
     expect(within(tools).queryByLabelText(/Удалить/)).toBeNull();
     fireEvent.click(within(tools).getByLabelText("Отключить узел (байпас)"));
@@ -234,6 +317,47 @@ describe("the actual editor", () => {
     expect(screen.getByRole("dialog", { name: "Параметры узла «Волна»" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Закрепить инспектор" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Удалить узел/ })).toBeTruthy();
+  });
+
+  it("replaces a node using the searchable library and supports undo", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const old = container.querySelector('[data-node-id="n-circle"]')!;
+    fireEvent.pointerEnter(old, { pointerType: "mouse" });
+    fireEvent.click(within(old as HTMLElement).getByLabelText("Заменить узел"));
+    const library = container.querySelector('[data-node-library]')!;
+    const search = within(library as HTMLElement).getByLabelText("Поиск узлов по названию и описанию");
+    fireEvent.change(search, { target: { value: "Квадрат" } });
+    const tile = [...library.querySelectorAll('[data-node-tile]')].find((item) => item.textContent?.includes("Квадрат"));
+    expect(tile).toBeTruthy();
+    fireEvent.click(tile!);
+    expect(container.querySelector('[data-node-id="n-circle"]')).toBeNull();
+    await waitFor(() => {
+      const graph = stored().graph;
+      const square = graph.nodes.find((node) => node.type === "Square")!;
+      expect(square).toMatchObject({ x: 490, y: 420 });
+      expect(graph.connections.find((c) => c.id === "c-wave-radius")).toBeUndefined();
+      expect(graph.connections.find((c) => c.id === "c-color-fill")?.to).toBe(square.id);
+      expect(graph.connections.find((c) => c.id === "c-circle-bloom")?.from).toBe(square.id);
+    }, { timeout: 3000 });
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(container.querySelector('[data-node-id="n-circle"]')).not.toBeNull();
+  });
+
+  it("cancels replacement on Escape or outside click without editing the graph", async () => {
+    const { container } = render(<App />);
+    await waitForSave();
+    const old = container.querySelector('[data-node-id="n-circle"]')!;
+    const before = stored().graph;
+    const open = () => { fireEvent.pointerEnter(old, { pointerType: "mouse" }); fireEvent.click(within(old as HTMLElement).getByLabelText("Заменить узел")); };
+    open();
+    fireEvent.keyDown(within(container.querySelector('[data-node-library]') as HTMLElement).getByLabelText("Поиск узлов по названию и описанию"), { key: "Escape" });
+    expect(container.querySelector('[data-node-library]')).toBeNull();
+    expect(container.querySelector('[data-node-id="n-circle"]')).not.toBeNull();
+    open();
+    fireEvent.pointerDown(container.querySelector('[data-app]')!, { button: 0 });
+    expect(container.querySelector('[data-node-library]')).toBeNull();
+    expect(stored().graph).toEqual(before);
   });
 
   it("saves independent frame and display settings and provides one recording control", async () => {

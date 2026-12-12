@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
@@ -32,6 +32,7 @@ interface PropertiesPanelProps {
   pinned: boolean;
   onTogglePin: () => void;
   onSwitchConnection: (id: string, property: string) => void;
+  onPanelRect: (rect: { left: number; top: number; width: number; height: number } | null) => void;
 }
 
 const FAMILY_RU: Record<string, string> = {
@@ -230,12 +231,35 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   const id = useId();
   const liveText = useRef<HTMLSpanElement>(null);
   const liveSlider = useRef<HTMLInputElement>(null);
+  const numberInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
   const label = labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  useEffect(() => {
+    if (prop.type !== "number") return;
+    const field = connected ? liveText.current : numberInput.current;
+    if (!field) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = typeof prop.step === "number" && prop.step > 0 ? prop.step : 1;
+      const next = Number((numberValue + (event.deltaY < 0 ? step : -step)).toPrecision(15));
+      const clamped = Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, next));
+      if (clamped !== numberValue) onChange(clamped);
+    };
+    field.addEventListener("wheel", onWheel, { passive: false });
+    return () => field.removeEventListener("wheel", onWheel);
+  }, [connected, numberValue, onChange, prop.type, prop.step, prop.min, prop.max]);
+  const resetNumber = (event: React.MouseEvent) => {
+    if (prop.type !== "number") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onChange(prop.default);
+  };
 
   return (
     <div className={`compact-property-field${connected ? " is-connected" : ""}`} data-property={prop.name}>
@@ -244,14 +268,14 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
         {connected ? (
           <div className="compact-connected-input" title={`Управляется узлом «${connected.fromLabel}»`}>
             <span className="min-w-0 truncate">{connected.fromLabel}</span>
-            <span ref={liveText} data-live-value={prop.name} className="font-mono text-white/90">—</span>
+            <span ref={liveText} data-live-value={prop.name} onDoubleClick={resetNumber} title={prop.type === "number" ? "Двойной клик — сбросить базовое значение" : undefined} className="font-mono text-white/90">—</span>
             {connected.previous && <button type="button" aria-label={`Предыдущее свойство связи ${label}`} title="Предыдущее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.previous!)}>‹</button>}
             {connected.next && <button type="button" aria-label={`Следующее свойство связи ${label}`} title="Следующее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.next!)}>›</button>}
             <button type="button" onClick={() => onDisconnect(connected.connectionId)} aria-label={`Отключить вход ${label}`} title="Отключить вход"><Icon name="close" size={11} /></button>
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input id={id} type="number" value={numberValue} step={prop.step ?? 1} onChange={(event) => onChange(Number(event.target.value))} />
+            <input ref={numberInput} id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -292,7 +316,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => !prop.hidden || connectedInputs.some((input) => input.property === prop.name)) ?? [];
@@ -341,6 +365,21 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
   };
 
   const style = pinned ? { right: 12, top: 76, width, maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const } : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
+
+  const measurePanel = () => {
+    const rect = placement.ref.current?.getBoundingClientRect();
+    if (rect) onPanelRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  };
+  useLayoutEffect(measurePanel);
+  useLayoutEffect(() => {
+    const el = placement.ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measurePanel);
+    observer.observe(el);
+    window.addEventListener("resize", measurePanel);
+    el.addEventListener("animationend", measurePanel);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measurePanel); el.removeEventListener("animationend", measurePanel); onPanelRect(null); };
+  }, [onPanelRect, placement.ref]);
 
   return (
     <div
