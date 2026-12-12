@@ -717,12 +717,7 @@ export default function App() {
     }
     const idMap = new Map<string, string>();
     const nodes = clipboard.current.nodes.map((node) => {
-      const copy = makeNode(node.type, node.x + 38, node.y + 38);
-      copy.shape = node.shape;
-      copy.icon = node.icon;
-      copy.fill = node.fill;
-      copy.size = node.size;
-      copy.props = { ...node.props };
+      const copy = { ...node, id: makeNode(node.type, node.x + 38, node.y + 38).id, x: node.x + 38, y: node.y + 38, props: { ...node.props } };
       idMap.set(node.id, copy.id);
       return copy;
     });
@@ -933,18 +928,18 @@ export default function App() {
         setModal("dashboard");
         return;
       }
-      if (modifier && event.key.toLowerCase() === "x") {
+      if (modifier && (event.code === "KeyX" || event.key.toLowerCase() === "x")) {
         event.preventDefault();
         copySelection();
         if (selectedIds.length) deleteNodes(selectedIds);
         return;
       }
-      if (modifier && event.key.toLowerCase() === "c") {
+      if (modifier && (event.code === "KeyC" || event.key.toLowerCase() === "c")) {
         event.preventDefault();
         copySelection();
         return;
       }
-      if (modifier && event.key.toLowerCase() === "v") {
+      if (modifier && (event.code === "KeyV" || event.key.toLowerCase() === "v")) {
         event.preventDefault();
         pasteSelection();
         return;
