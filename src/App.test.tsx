@@ -117,7 +117,7 @@ describe("the actual editor", () => {
     fireEvent.doubleClick(radius.querySelector('[data-live-value="radius"]')!);
     await waitFor(() => {
       const graph = stored().graph;
-      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(120);
+      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(0);
       expect(graph.connections.some((c) => c.id === "c-wave-radius")).toBe(true);
     }, { timeout: 3000 });
     expect(radius.querySelector('[data-live-value="radius"]')).not.toBeNull();

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
 import { bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
@@ -266,7 +267,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
     if (prop.type !== "number") return;
     event.preventDefault();
     event.stopPropagation();
-    const resetValue = nodeType === "Noise" && prop.name === "speed" ? 0 : prop.default;
+    const resetValue = numericResetValue(prop);
     onChange(resetValue);
     setNumberDraft(String(resetValue));
   };
@@ -285,7 +286,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title={nodeType === "Noise" && prop.name === "speed" ? "Двойной клик — остановить поле (0)" : "Двойной клик — значение по умолчанию"} onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title={`Двойной клик — сбросить до ${numericResetValue(prop)}`} onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -318,7 +319,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
           max={prop.max ?? 100}
           step={prop.step ?? 1}
           {...(connected ? { defaultValue: numberValue } : { value: Math.max(prop.min ?? 0, Math.min(prop.max ?? 100, numberValue)) })}
-          onChange={(event) => onChange(Number(event.target.value))}
+          onChange={(event) => onChange(snapSliderZero(Number(event.target.value), prop))}
           className="compact-field-range"
         />
       )}
