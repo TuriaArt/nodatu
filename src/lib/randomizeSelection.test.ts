@@ -27,6 +27,10 @@ describe('selection randomization', () => {
     expect(result.graph.nodes.find(n => n.id === 'wave')).toEqual(original.nodes.find(n => n.id === 'wave'));
     expect(result.graph.nodes.find(n => n.id === 'cube')!.props.size).not.toBe(original.nodes.find(n => n.id === 'cube')!.props.size);
   });
+  it('randomizes the value of an unconnected Number', () => {
+    const n = node('number', 'Number');
+    expect(randomizeParameters({ nodes: [n], connections: [] }, ['number'], () => 0).graph.nodes[0].props.value).not.toBe(n.props.value);
+  });
   it('changes selected node types within their categories and retains compatible edges and frame membership', () => {
     const original = graph(); original.nodes[0].props.x = 74; original.nodes[0].props.rot = 40;
     const result = randomizeNodes(original, ['circle', 'effect'], make, () => 0);
@@ -46,9 +50,12 @@ describe('selection randomization', () => {
     expect(result.detached).toBe(1);
   });
   it('uses all replaceable nodes with no selection and leaves unsupported singletons intact', () => {
-    const original = graph(); original.nodes.push(node('image', 'Image'));
+    const original = graph(); original.nodes.push(node('image', 'Image'), node('noise', 'Noise'), node('post', 'Post'), node('text', 'Text'));
     const result = randomizeNodes(original, [], make, () => 0);
-    expect(result.graph.nodes.find(n => n.id === 'image')?.type).toBe('Image');
+    expect(result.graph.nodes.find(n => n.id === 'image')?.type).toBe('Video');
+    expect(result.graph.nodes.find(n => n.id === 'noise')?.type).toBe('Signal');
+    expect(result.graph.nodes.find(n => n.id === 'post')?.type).not.toBe('Post');
+    expect(result.graph.nodes.find(n => n.id === 'text')?.type).toBe('Text');
     expect(result.graph.nodes.find(n => n.id === 'circle')?.type).not.toBe('Circle');
     expect(result.graph.nodes.find(n => n.id === 'cube')?.type).not.toBe('Cube');
   });

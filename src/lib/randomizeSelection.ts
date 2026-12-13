@@ -2,9 +2,11 @@ import { NODE_DEFS, NODE_MAP } from "./nodes";
 import type { Graph, GraphNode, PropDef } from "./types";
 
 const protectedPosition = new Set(["x", "y", "z", "rot", "rotX", "rotY", "rotZ", "rotation", "angle", "origin"]);
-const numericParameters = new Set(["radius", "side", "size", "width", "height", "length", "spacing", "columns", "rows", "sides", "corner", "detail", "count", "segments", "speed", "frequency", "period", "harmonics", "roughness", "seed", "hue", "saturation", "luminosity", "strokeWidth", "pixels", "blur", "intensity", "sensitivity", "strength", "amount", "decay", "fade", "gain", "scale"]);
+const numericParameters = new Set(["radius", "side", "size", "width", "height", "length", "spacing", "columns", "rows", "sides", "corner", "detail", "count", "segments", "speed", "frequency", "period", "harmonics", "roughness", "seed", "hue", "saturation", "luminosity", "strokeWidth", "pixels", "blur", "intensity", "sensitivity", "strength", "amount", "decay", "fade", "gain", "scale", "value", "colors", "opacity", "amplitude", "increment"]);
 const figure2d = ["Circle", "Square", "Triangle", "Polygon", "Line", "Grid"];
 const figure3d = ["Cube", "Pyramid", "Sphere", "Plane"];
+const media = ["Image", "Video"];
+const procedural = ["Signal", "Noise"];
 
 function scope(graph: Graph, ids: string[]) {
   return new Set(ids.length ? ids : graph.nodes.map((node) => node.id));
@@ -58,8 +60,10 @@ export function randomizeParameters(graph: Graph, ids: string[], random: () => n
 function candidates(type: string): string[] {
   if (figure2d.includes(type)) return figure2d.filter((item) => item !== type);
   if (figure3d.includes(type)) return figure3d.filter((item) => item !== type);
+  if (media.includes(type)) return media.filter((item) => item !== type);
+  if (procedural.includes(type)) return procedural.filter((item) => item !== type);
   const def = NODE_MAP[type];
-  if (!def || (def.family !== "effects" && def.family !== "streams")) return [];
+  if (!def || (def.family !== "effects" && def.family !== "streams" && def.family !== "tools")) return [];
   return NODE_DEFS.filter((item) => item.type !== type && item.family === def.family && item.outputs === def.outputs).map((item) => item.type);
 }
 
