@@ -9,6 +9,12 @@ describe("global quick action preferences", () => {
     localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ background: "grid", accent: "#7ee0ff" }));
     expect(readPrefs()).toMatchObject({ background: "grid", accent: "#7ee0ff", pinnedActions: ["undo", "redo"] });
   });
+  it("persists and validates the preview frame with global settings", () => {
+    savePrefs({ ...readPrefs(), previewFrame: { x: 20, y: 80, w: 510, h: 320 } });
+    expect(readPrefs().previewFrame).toEqual({ x: 20, y: 80, w: 510, h: 320 });
+    localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ previewFrame: { x: 0, y: 0, w: -1, h: 200 } }));
+    expect(readPrefs().previewFrame).toBeNull();
+  });
   it("preserves an empty selection and filters invalid and duplicate IDs", () => {
     const prefs = readPrefs();
     savePrefs({ ...prefs, pinnedActions: [] });

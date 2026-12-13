@@ -1,3 +1,4 @@
+import { previewFrame as fitPreviewFrame, type PreviewFrame } from "../lib/previewFrame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import type { Graph, RenderSettings } from "../lib/types";
@@ -8,6 +9,8 @@ import { CornerBracket } from "./PanelHandles";
 
 interface RenderViewProps {
   graph: Graph;
+  previewFrame: PreviewFrame | null;
+  onPreviewFrameChange: (frame: PreviewFrame) => void;
   visible: boolean;
   inspectionActive: boolean;
   settings: RenderSettings;
@@ -56,6 +59,8 @@ const HANDLE_STYLE: Record<Direction, { className: string; cursor: string }> = {
 
 export function RenderView({
   graph,
+  previewFrame,
+  onPreviewFrameChange,
   visible,
   inspectionActive,
   settings,
@@ -73,11 +78,13 @@ export function RenderView({
   layerFeedback,
 }: RenderViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const movedRef = useRef(false);
+  const movedRef = useRef(Boolean(previewFrame));
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
-  const [box, setBox] = useState<Box>({ x: 400, y: 80, w: 860, h: 480 });
+  const [box, setBox] = useState<Box>(() => fitPreviewFrame(window.innerWidth, window.innerHeight, previewFrame));
+  const boxRef = useRef(box);
+  boxRef.current = box;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
@@ -141,8 +148,11 @@ export function RenderView({
     const host = hostRef.current;
     const maxWidth = Math.max(1, (host?.clientWidth ?? window.innerWidth) - box.x - 8);
     const maxHeight = Math.max(1, (host?.clientHeight ?? window.innerHeight) - box.y - 8);
-    setBox((current) => ({ ...current, ...normalizedPreviewSize(current.w, current.h, settings.aspectRatio, maxWidth, maxHeight) }));
+    const next = { ...box, ...normalizedPreviewSize(box.w, box.h, settings.aspectRatio, maxWidth, maxHeight) };
+    boxRef.current = next;
+    setBox(next);
     movedRef.current = true;
+    onPreviewFrameChange(next);
   };
 
   const pickMimeType = () => {
@@ -232,26 +242,10 @@ export function RenderView({
 
   useEffect(() => {
     const position = () => {
-      if (movedRef.current) return;
       const host = hostRef.current;
-      if (!host) return;
-      const vw = host.clientWidth;
-      const vh = host.clientHeight;
-      // Leave room for the 700×400 node library in the bottom-right corner.
-      const libraryHeight = Math.min(400, vh - 78);
-      const free = clamp(vh - libraryHeight - 122, 220, 540);
-      if (vw < 780) {
-        const w = vw - 24;
-        setBox({ x: 12, y: 74, w, h: Math.min(w * 0.64, free) });
-      } else if (vw < 1000) {
-        const h = Math.min(free, 460);
-        const w = Math.min(vw - 340, Math.max(300, h / 0.5625));
-        setBox({ x: vw - w - 24, y: 80, w, h });
-      } else {
-        const h = free;
-        const w = clamp(h / 0.5625, 460, 860);
-        setBox({ x: Math.round(vw * 0.35), y: 80, w, h });
-      }
+      const width = host?.clientWidth || window.innerWidth;
+      const height = host?.clientHeight || window.innerHeight;
+      setBox((current) => fitPreviewFrame(width, height, movedRef.current ? current : null));
     };
     position();
     window.addEventListener("resize", position);
@@ -278,11 +272,13 @@ export function RenderView({
       const dx = moveEvent.clientX - start.x;
       const dy = moveEvent.clientY - start.y;
       if (mode === "move") {
-        setBox({
+        const next = {
           ...start.box,
           x: clamp(start.box.x + dx, 8, Math.max(8, hostW - start.box.w - 8)),
           y: clamp(start.box.y + dy, 64, Math.max(64, hostH - start.box.h - 8)),
-        });
+        };
+        boxRef.current = next;
+        setBox(next);
         return;
       }
       let { x, y, w, h } = start.box;
@@ -298,9 +294,11 @@ export function RenderView({
         y = clamp(start.box.y + dy, 64, bottom - minH);
         h = bottom - y;
       }
-      setBox({ x, y, w, h });
+      boxRef.current = { x, y, w, h };
+      setBox(boxRef.current);
     };
     const onUp = () => {
+      onPreviewFrameChange(boxRef.current);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };

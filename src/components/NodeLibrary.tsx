@@ -105,7 +105,7 @@ function readFrame(): LibraryFrame {
     /* Older sessions only stored the panel size. */
   }
   const { w, h } = readSize();
-  return fitFrame({ x: viewport.width - w - 12, y: viewport.height - h - 12, w, h }, viewport, false);
+  return fitFrame({ x: 12, y: viewport.height - h - 12, w, h }, viewport, false);
 }
 
 export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
