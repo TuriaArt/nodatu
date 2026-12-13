@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { GRAPH_ZOOM_LEVELS } from "../lib/graphZoom";
 import { TEMPLATES } from "../lib/initialGraph";
 import { ACCENT_PRESETS } from "../lib/prefs";
 import type { UiPrefs } from "../lib/prefs";
@@ -319,6 +320,11 @@ export function SettingsModal({
         <section>
           <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/25">Редактор</h3>
           <div className="overflow-hidden rounded-xl border border-white/[0.07]">
+            <label className="flex items-center justify-between gap-4 border-b border-white/[0.06] px-3 py-2.5 text-[12px] text-white/75">Базовый зум графа
+              <select aria-label="Базовый зум графа" value={prefs.baseGraphZoom} onChange={(event) => onPrefs({ ...prefs, baseGraphZoom: Number(event.target.value) })} className="rounded bg-[#151817] px-2 py-1 text-white">
+                {GRAPH_ZOOM_LEVELS.map((level) => <option key={level} value={level}>{Math.round(level * 100)}%</option>)}
+              </select>
+            </label>
             {[
               { label: "Привязка к сетке", description: "Выравнивание узлов по сетке 13 px.", on: snap, action: onToggleSnap },
               {

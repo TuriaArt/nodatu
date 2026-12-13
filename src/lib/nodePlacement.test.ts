@@ -12,6 +12,15 @@ describe("placement near the visible scene", () => {
     const left = findNodePlacement({ width: 530, height: 600, scale: 1, nodes, panels: [{ left: 470, top: 0, right: 530, bottom: 600 }] })!;
     expect(left.x).toBeLessThan(272); expect(left.y).toBe(250);
   });
+  it("starts at the exact right boundary of the visible scene at different zoom levels", () => {
+    for (const scale of [0.5, 1.5, 3]) {
+      const half = 28 * scale, cx = 1000, cy = 500, gap = Math.max(8, 16 * scale);
+      const body = { left: cx - half, right: cx + half, top: cy - half, bottom: cy + half };
+      const p = findNodePlacement({ width: 4000, height: 1800, scale, nodes: [body], sceneNodes: [body], panels: [], nodeWidth: 56 * scale, labelHeight: 26 })!;
+      expect(p.x).toBeCloseTo(body.right + half + gap);
+      expect(p.y).toBe(cy);
+    }
+  });
   it("uses the left before an off-row spot to the right, avoiding a vertical staircase", () => {
     const node = rect(400, 250);
     const panel = { left: 460, right: 800, top: 140, bottom: 360 };
@@ -44,6 +53,11 @@ describe("placement near the visible scene", () => {
   it("uses visible nodes when the rest of a scene is offscreen", () => {
     const p = findNodePlacement({ width: 900, height: 600, scale: 1, nodes: [rect(-500, 250), rect(300, 250)], panels: [] })!;
     expect(p.x).toBeGreaterThan(328); expect(p.y).toBe(250);
+  });
+  it("prefers the right of center when equal free placements flank an obstacle", () => {
+    const p = findNodePlacement({ width: 800, height: 600, scale: 1, nodes: [], panels: [{ left: 390, right: 410, top: 0, bottom: 600 }] })!;
+    expect(p.x).toBeGreaterThan(400);
+    expect(p.y).toBe(300);
   });
   it("places an empty project near the center and reports a completely blocked viewport", () => {
     expect(findNodePlacement({ width: 800, height: 600, scale: 1, nodes: [], panels: [] })).toEqual({ x: 400, y: 300 });

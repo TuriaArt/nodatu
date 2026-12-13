@@ -1,8 +1,8 @@
 import { frequencyLevel } from "./audioAnalysis";
 import type { Graph } from "./types";
 
-type FilePlayer = { element: HTMLAudioElement; analyser: AnalyserNode; source: MediaElementAudioSourceNode; request: number; status: string };
-// One player per asset URL: multiple Audio nodes can analyse different bands without doubling playback.
+type FilePlayer = { analyser: AnalyserNode; buffer: AudioBuffer | null; source: AudioBufferSourceNode | null; offset: number; startedAt: number; status: string; abort: AbortController };
+// One player per asset URL: multiple Audio nodes analyse different bands without doubling playback.
 const players = new Map<string, FilePlayer>();
 const failures = new Map<string, string>();
 let nodeSources = new Map<string, string>();
@@ -26,36 +26,62 @@ export function unlockFileAudio(): void {
     void ctx.resume().then(() => { for (const [src, player] of players) start(src, player); }).catch(() => {
       for (const player of players.values()) setStatus(player, "Не удалось включить звук");
     });
-    for (const [src, player] of players) start(src, player);
   } catch {
     for (const player of players.values()) setStatus(player, "Воспроизведение аудио недоступно");
   }
 }
 
 function start(src: string, player: FilePlayer) {
-  if (!playing) return;
-  if (!player.element.paused) {
-    setStatus(player, context?.state === "running" ? "звук воспроизводится" : "Нажмите «Включить звук»");
-    return;
+  if (!playing || players.get(src) !== player || !player.buffer || player.source) return;
+  const ctx = context;
+  if (!ctx || ctx.state !== "running") { setStatus(player, "Нажмите «Включить звук»"); return; }
+  try {
+    const source = ctx.createBufferSource();
+    source.buffer = player.buffer;
+    source.loop = true;
+    source.connect(player.analyser);
+    player.source = source;
+    player.startedAt = ctx.currentTime;
+    source.start(0, player.offset % player.buffer.duration);
+    setStatus(player, "звук воспроизводится");
+  } catch {
+    player.source?.disconnect();
+    player.source = null;
+    setStatus(player, "Не удалось воспроизвести аудиофайл");
   }
-  const request = ++player.request;
-  void player.element.play().then(() => {
-    if (players.get(src) === player && player.request === request) setStatus(player, context?.state === "running" ? "звук воспроизводится" : "Нажмите «Включить звук»");
-  }).catch(() => {
-    if (players.get(src) === player && player.request === request) setStatus(player, "Нажмите «Включить звук»");
-  });
+}
+
+function pause(player: FilePlayer) {
+  if (!player.source) return;
+  if (context && player.buffer) player.offset = (player.offset + Math.max(0, context.currentTime - player.startedAt)) % player.buffer.duration;
+  const source = player.source;
+  player.source = null;
+  try { source.stop(); } catch { /* already stopped */ }
+  source.disconnect();
 }
 
 function remove(src: string) {
   const player = players.get(src);
   if (!player) return;
   players.delete(src);
-  player.request++;
-  player.element.pause();
-  player.element.removeAttribute("src");
-  player.element.load();
-  player.source.disconnect();
+  player.abort.abort();
+  pause(player);
   player.analyser.disconnect();
+}
+
+async function load(src: string, player: FilePlayer, ctx: AudioContext) {
+  try {
+    const response = await fetch(src, { signal: player.abort.signal });
+    if (!response.ok) throw new Error("audio fetch failed");
+    const bytes = await response.arrayBuffer();
+    const buffer = await ctx.decodeAudioData(bytes);
+    if (players.get(src) !== player) return;
+    if (!buffer.duration) throw new Error("empty audio");
+    player.buffer = buffer;
+    if (playing) start(src, player); else setStatus(player, "пауза");
+  } catch {
+    if (players.get(src) === player && !player.abort.signal.aborted) setStatus(player, "Не удалось декодировать аудиофайл в этом браузере");
+  }
 }
 
 export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
@@ -70,33 +96,21 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
     if (!player) {
       try {
         const ctx = audioContext();
-        const element = new Audio();
-        element.loop = true;
-        element.preload = "auto";
-        const source = ctx.createMediaElementSource(element);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 2048;
         analyser.smoothingTimeConstant = 0.72;
-        source.connect(analyser);
         analyser.connect(ctx.destination);
-        player = { element, source, analyser, request: 0, status: "загрузка аудио…" };
+        player = { buffer: null, source: null, analyser, offset: 0, startedAt: 0, status: "загрузка аудио…", abort: new AbortController() };
         players.set(src, player);
         failures.delete(src);
-        const current = player;
-        element.onerror = () => { if (players.get(src) === current) setStatus(current, "Не удалось прочитать аудиофайл"); };
-        element.src = src;
+        void load(src, player, ctx);
       } catch {
         failures.set(src, "Воспроизведение аудио недоступно");
         continue;
       }
     }
-    if (isPlaying) {
-      if (player.element.paused) start(src, player);
-    } else {
-      player.request++;
-      player.element.pause();
-      setStatus(player, "пауза");
-    }
+    if (isPlaying) start(src, player);
+    else { pause(player); setStatus(player, "пауза"); }
   }
   publish();
 }
@@ -104,7 +118,7 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
 export function fileAudioLevel(id: string, minHz: number, maxHz: number): number {
   const src = nodeSources.get(id);
   const player = src ? players.get(src) : undefined;
-  if (!player || player.element.paused || !context || context.state !== "running") return 0;
+  if (!player?.source || !context || context.state !== "running") return 0;
   const data = new Uint8Array(player.analyser.frequencyBinCount);
   player.analyser.getByteFrequencyData(data);
   return frequencyLevel(data, context.sampleRate, player.analyser.fftSize, minHz, maxHz);

@@ -100,7 +100,7 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<Prop
           {src ? "Заменить" : "Выбрать файл"}
           <input
             type="file"
-            accept={isAudio ? "audio/*" : isVideo ? "video/*" : "image/*"}
+            accept={isAudio ? "audio/*,.wav,.mp3,.flac,.ogg" : isVideo ? "video/*" : "image/*"}
             className="hidden"
             aria-label={isAudio ? "Выбрать аудиофайл" : isVideo ? "Выбрать видеофайл" : "Выбрать изображение"}
             onChange={(event) => {

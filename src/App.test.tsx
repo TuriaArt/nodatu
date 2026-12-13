@@ -20,6 +20,7 @@ async function waitForSave(key = PROJECT_KEY) {
 
 function menu(label: string) {
   fireEvent.click(screen.getByTitle("Главное меню"));
+  if (["Случайный граф", "Рандом параметров", "Рандом узлов"].includes(label)) fireEvent.click(screen.getByLabelText("Рандомизация"));
   fireEvent.click(screen.getByText(label));
 }
 
@@ -44,6 +45,56 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("opens a new project at the configured base zoom instead of the previous view", async () => {
+    localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ baseGraphZoom: 0.75 }));
+    const { container } = render(<App />);
+    expect(container.querySelector("[data-graph-zoom]")?.textContent).toBe("75%");
+    fireEvent.click(screen.getByTitle("Приблизить"));
+    fireEvent.click(screen.getByTitle("Приблизить"));
+    expect(container.querySelector("[data-graph-zoom]")?.textContent).not.toBe("75%");
+    menu("Новый проект");
+    expect(container.querySelector("[data-graph-zoom]")?.textContent).toBe("75%");
+  });
+
+  it("centers a stored graph that is far outside the initial view", () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Far", graph: { nodes: [
+      { id: "far", type: "Circle", shape: "circle", x: 9000, y: 8000, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    const transform = (container.querySelector('[data-node-id="far"]')!.parentElement as HTMLElement).style.transform;
+    const [, x, y, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
+    expect(9000 * scale + x).toBeGreaterThan(0);
+    expect(9000 * scale + x).toBeLessThan(window.innerWidth);
+    expect(8000 * scale + y).toBeGreaterThan(0);
+    expect(8000 * scale + y).toBeLessThan(window.innerHeight);
+  });
+
+  it("converts a transient library to persistent mode with Tab", () => {
+    const { container } = render(<App />);
+    fireEvent.doubleClick(container.querySelector("[data-graph-canvas]")!, { button: 0, clientX: 900, clientY: 180 });
+    const search = screen.getByLabelText("Поиск узлов по названию и описанию");
+    fireEvent.keyDown(search, { key: "Tab" });
+    const tile = [...container.querySelectorAll("[data-node-tile]")].find((element) => element.textContent?.trim() === "Число")!;
+    fireEvent.click(tile);
+    expect(container.querySelector("[data-node-library]")).not.toBeNull();
+    fireEvent.click(tile);
+    expect(container.querySelector("[data-node-library]")).not.toBeNull();
+  });
+
+  it("groups random actions into a clickable submenu and exposes a pinnable library", () => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByTitle("Главное меню"));
+    const random = screen.getByLabelText("Рандомизация");
+    expect(random.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(random);
+    expect(random.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[data-menu-action="randomParameters"]')).not.toBeNull();
+    expect(container.querySelector('[data-menu-action="randomNodes"]')).not.toBeNull();
+    expect(container.querySelector('[data-menu-action="randomize"]')).not.toBeNull();
+    fireEvent.click(screen.getByLabelText("Закрепить: Библиотека узлов"));
+    expect(container.querySelector('[data-quick-action="library"]')).not.toBeNull();
+  });
+
   it("duplicates a marquee selection with its internal wires and reselects it from the remembered frame", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
       { id: "wave", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },
@@ -52,8 +103,10 @@ describe("the actual editor", () => {
     ], connections: [{ id: "one", from: "wave", to: "circle", property: "radius" }, { id: "two", from: "circle", to: "bloom", property: "input" }] } }));
     const { container } = render(<App />);
     const canvas = container.querySelector("[data-graph-canvas]")!;
-    fireEvent.pointerDown(canvas, { button: 0, clientX: 520, clientY: 220 });
-    fireEvent.pointerUp(window, { button: 0, clientX: 1040, clientY: 560 });
+    const transform = (container.querySelector('[data-node-id="wave"]')!.parentElement as HTMLElement).style.transform;
+    const [, vx, vy, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 350 * scale + vx, clientY: 140 * scale + vy });
+    fireEvent.pointerUp(window, { button: 0, clientX: 690 * scale + vx, clientY: 360 * scale + vy });
     expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(3);
     expect(container.querySelector("[data-selection-frame-header]")?.textContent).toContain("Область выделения");
     fireEvent.click(screen.getByLabelText("Дублировать область"));
@@ -68,8 +121,8 @@ describe("the actual editor", () => {
     expect(graph.connections).toHaveLength(4);
     expect(graph.connections.some((c) => c.from === copies[0].id && c.to === copies[1].id)).toBe(true);
     expect(graph.connections.some((c) => c.from === copies[1].id && c.to === copies[2].id)).toBe(true);
-    fireEvent.pointerDown(canvas, { button: 0, clientX: 1200, clientY: 180 });
-    fireEvent.pointerUp(window, { button: 0, clientX: 1200, clientY: 180 });
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 4000, clientY: 4000 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 4000, clientY: 4000 });
     expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(0);
     const header = container.querySelector('[data-group-box][data-frame-active="false"] [data-selection-frame-header]')!;
     fireEvent.pointerDown(header, { button: 0, clientX: 600, clientY: 300 });
@@ -112,14 +165,16 @@ describe("the actual editor", () => {
       { id: "old", type: "Circle", shape: "circle", x: 600, y: 138, props: {} },
     ], connections: [] } }));
     const { container } = render(<App />);
+    const transform = (container.querySelector('[data-node-id="old"]')!.parentElement as HTMLElement).style.transform;
+    const [, vx, vy, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
     fireEvent.doubleClick(container.querySelector("[data-graph-canvas]")!, { button: 0, clientX: 901, clientY: 241 });
     const tile = [...container.querySelectorAll("[data-node-tile]")].find((element) => element.textContent?.trim() === "Число");
     expect(tile).toBeDefined();
     fireEvent.click(tile!);
     await waitFor(() => {
       const added = stored().graph.nodes.find((node) => node.type === "Number");
-      expect(added?.x).toBeCloseTo(901 / 1.5, 8);
-      expect(added?.y).toBeCloseTo((241 - 34) / 1.5, 8);
+      expect(added?.x).toBeCloseTo((901 - vx) / scale, 8);
+      expect(added?.y).toBeCloseTo((241 - vy) / scale, 8);
     }, { timeout: 3000 });
     expect(container.querySelector("[data-node-library]")).toBeNull();
   });
@@ -599,8 +654,8 @@ describe("the actual editor", () => {
     expect((quick().querySelector('[data-quick-action="undo"]') as HTMLButtonElement).disabled).toBe(true);
     expect((quick().querySelector('[data-quick-action="redo"]') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTitle("Главное меню"));
-    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(22);
-    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(22);
+    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(23);
+    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(23);
     fireEvent.click(screen.getByLabelText("Закрепить: Включить привязку к сетке"));
     fireEvent.click(screen.getByLabelText("Открепить: Отменить"));
     expect(quick().querySelector('[data-quick-action="undo"]')).toBeNull();
