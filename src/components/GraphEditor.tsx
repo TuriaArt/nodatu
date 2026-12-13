@@ -1,10 +1,11 @@
+import { nodeVisualFamily } from "../lib/nodeAppearance";
 import { fitGraphZoom, stepGraphZoom } from "../lib/graphZoom";
 import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
-import { bindNodePreview, bindWireColor } from "../lib/liveInspection";
+import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
@@ -252,10 +253,21 @@ function CounterThumb() {
   return <Icon name="counter" size={50.4} viewBox="2 2 20 20" className="text-white/75" />;
 }
 
+function ColorDot({ node }: { node: GraphNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => ref.current ? bindNodeColor(node.id, ref.current) : undefined, [node.id]);
+  const fallback = node.type === "Color"
+    ? `hsl(${Number(node.props.hue ?? 130)} ${Number(node.props.saturation ?? 78)}% ${Number(node.props.luminosity ?? 62)}%)`
+    : String(node.props.inputColor ?? "#a3f0b0");
+  return <span ref={ref} data-node-color className="block rounded-full" style={{ width: 50.4, height: 50.4, background: fallback }} />;
+}
+
 function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }) {
   const def = NODE_MAP[node.type];
   const icon = node.icon ?? def?.icon ?? "circle";
   const fill = node.fill ?? def?.accent ?? "none";
+
+  if (def?.outputs === "color") return <ColorDot node={node} />;
 
   if (icon === "dot") {
     const hslDot =
@@ -277,8 +289,8 @@ function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }
       <span
         className="block rounded-full"
         style={{
-          width: large ? 13 : 12,
-          height: large ? 13 : 12,
+          width: large ? 13 : 50.4,
+          height: large ? 13 : 50.4,
           background: dotColor,
           boxShadow: fill === "green" ? "0 0 12px rgba(141,245,163,.65)" : "0 0 12px rgba(70,140,255,.4)",
         }}
@@ -307,16 +319,16 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
       : "0 0 0 1px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06), 0 10px 24px -14px rgba(0,0,0,.95)",
   } as const;
 
-  if (node.expanded || node.shape === "rounded") {
-    return <div className={`${base} rounded-[16px] border`} style={commonStyle} />;
+  const family = nodeVisualFamily(node.type);
+  if (node.expanded || family === "effect") {
+    return <div data-node-body className={`${base} rounded-[12px] border`} style={commonStyle} />;
   }
-  if (node.shape === "circle") {
-    return <div className={`${base} rounded-full border`} style={commonStyle} />;
+  if (family === "source2d") {
+    return <div data-node-body className={`${base} rounded-full border`} style={commonStyle} />;
   }
-  const points =
-    node.shape === "hex" ? "50,3 93,26 93,74 50,97 7,74 7,26" : node.shape === "triangle" ? "50,5 95,92 5,92" : "50,3 97,50 50,97 3,50";
+  const points = family === "source3d" ? "50,3 93,26 93,74 50,97 7,74 7,26" : "18,3 82,3 97,18 97,82 82,97 18,97 3,82 3,18";
   return (
-    <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" aria-hidden="true">
+    <svg data-node-body className="absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" aria-hidden="true">
       <polygon
         points={points}
         fill="#0c0e0d"
@@ -378,6 +390,7 @@ export function GraphNodeCard({
   return (
     <div
       data-node-id={node.id}
+      data-node-family={nodeVisualFamily(node.type)}
       className={`node-shell group/node absolute select-none ${selected ? "selected" : ""}`}
       style={{
         left: node.x - box.w / 2,

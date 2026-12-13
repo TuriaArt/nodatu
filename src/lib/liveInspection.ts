@@ -8,6 +8,7 @@ import { fileAudioLevel } from "./audioFiles";
 type Binding = { nodeId: string; property: string; text: HTMLElement; slider?: HTMLInputElement | null; figure?: boolean };
 const bindings = new Set<Binding>();
 const wireColors = new Set<{ nodeId: string; path: SVGPathElement }>();
+const nodeColors = new Set<{ nodeId: string; element: HTMLElement }>();
 const previews = new Map<string, HTMLCanvasElement>();
 const histories = new Map<string, number[]>();
 const audioMeters = new Set<{ nodeId: string; label: HTMLElement; bar: HTMLElement }>();
@@ -47,6 +48,12 @@ export function bindWireColor(nodeId: string, path: SVGPathElement): () => void 
   return () => { wireColors.delete(binding); };
 }
 
+export function bindNodeColor(nodeId: string, element: HTMLElement): () => void {
+  const binding = { nodeId, element };
+  nodeColors.add(binding);
+  return () => { nodeColors.delete(binding); };
+}
+
 export function bindAudioMeter(nodeId: string, label: HTMLElement, bar: HTMLElement): () => void {
   const binding = { nodeId, label, bar };
   audioMeters.add(binding);
@@ -82,6 +89,10 @@ export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: Fra
   for (const { nodeId, path } of wireColors) {
     const value = evaluator.inspectValue(nodeId);
     if (value.type === "color") path.setAttribute("stroke", colorCss(value.value));
+  }
+  for (const { nodeId, element } of nodeColors) {
+    const value = evaluator.inspectValue(nodeId);
+    if (value.type === "color") element.style.backgroundColor = colorCss(value.value);
   }
   for (const meter of audioMeters) {
     const node = graph.nodes.find((item) => item.id === meter.nodeId);

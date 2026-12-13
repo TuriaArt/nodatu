@@ -1061,7 +1061,7 @@ export default function App() {
         previewFrame={uiPrefs.previewFrame}
         onPreviewFrameChange={(previewFrame) => setUiPrefs((prefs) => ({ ...prefs, previewFrame }))}
         visible={renderVisible}
-        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded) || graph.connections.some((wire) => NODE_MAP[graph.nodes.find((node) => node.id === wire.from)?.type ?? ""]?.outputs === "color"))}
+        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded || NODE_MAP[node.type]?.outputs === "color"))}
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}
