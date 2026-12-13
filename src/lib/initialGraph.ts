@@ -36,7 +36,7 @@ export const INITIAL_NODES: GraphNode[] = [
     props: { size: 210, detail: 6, rotX: 0, opacity: 22, color: "#a3f0b0", strokeWidth: 1 },
   }),
   node({ id: "n-circle", type: "Circle", x: 490, y: 420, size: 56, fill: "green", icon: "dot", props: { radius: 6, color: "#a3f0b0" } }),
-  node({ id: "n-bloom", type: "Bloom", x: 656, y: 508, size: 56, icon: "bloom", props: { radius: 40, intensity: 70, threshold: 30 } }),
+  node({ id: "n-bloom", type: "Bloom", x: 656, y: 508, size: 56, icon: "bloom", props: { radius: 40, intensity: 70, sensitivity: 30 } }),
   node({
     id: "n-post",
     type: "Post",

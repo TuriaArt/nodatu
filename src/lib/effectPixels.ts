@@ -1,9 +1,10 @@
-/** Keep only pixels whose straight RGB luminance meets the normalized threshold. */
-export function thresholdHighlights(data: Uint8ClampedArray, threshold: number): void {
-  const cutoff = Math.max(0, Math.min(1, threshold)) * 255;
+/** Smooth, luminance-weighted glow selection: increasing sensitivity increases coverage. */
+export function softBloomHighlights(data: Uint8ClampedArray, sensitivity: number): void {
+  const amount = Math.max(0, Math.min(1, sensitivity));
   for (let i = 0; i < data.length; i += 4) {
-    const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    if (luma < cutoff) data[i + 3] = 0;
+    const luma = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    // Raising sensitivity both increases coverage and admits more midtones.
+    data[i + 3] = Math.round(data[i + 3] * amount * luma * (0.5 + 0.5 * amount + 0.5 * (1 - amount) * luma));
   }
 }
 

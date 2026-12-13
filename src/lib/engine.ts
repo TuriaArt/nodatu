@@ -1,4 +1,4 @@
-import { displacePixels, maskPixels, thresholdHighlights } from "./effectPixels";
+import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels";
 import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
@@ -1111,7 +1111,7 @@ export class SceneRenderer {
         highlights.g.drawImage(l, 0, 0);
         try {
           const pixels = highlights.g.getImageData(0, 0, highlights.c.width, highlights.c.height);
-          thresholdHighlights(pixels.data, clamp(P.threshold ?? 40, 0, 100) / 100);
+          softBloomHighlights(pixels.data, clamp(P.sensitivity ?? 40, 0, 100) / 100);
           highlights.g.putImageData(pixels, 0, 0);
         } catch { this.blit(ctx, l); return; }
         const glow = this.layer(W, H);

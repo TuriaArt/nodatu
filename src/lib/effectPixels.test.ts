@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { displacePixels, maskPixels, thresholdHighlights } from "./effectPixels";
+import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels";
 import { GraphEvaluator, isOutputChainEnd } from "./engine";
 import { compatibleProps, defaultProps } from "./nodes";
 import type { Graph } from "./types";
 
 describe("image effects", () => {
-  it("thresholds real luminance while retaining source color and alpha", () => {
-    const data = new Uint8ClampedArray([32, 32, 32, 255, 240, 240, 240, 120, 255, 0, 0, 255]);
-    thresholdHighlights(data, 0.5);
-    expect([...data]).toEqual([32, 32, 32, 0, 240, 240, 240, 120, 255, 0, 0, 0]);
+  it("increases luminance-weighted glow coverage smoothly through the full range", () => {
+    const base = new Uint8ClampedArray([32, 32, 32, 255, 240, 240, 240, 120, 255, 0, 0, 255]);
+    const results = [0, 0.25, 0.5, 0.75, 1].map((value) => { const data = base.slice(); softBloomHighlights(data, value); return data; });
+    for (const pixel of [0, 1, 2]) {
+      const alpha = results.map((data) => data[pixel * 4 + 3]);
+      expect(alpha[0]).toBe(0);
+      for (let i = 1; i < alpha.length; i++) expect(alpha[i]).toBeGreaterThan(alpha[i - 1]);
+      expect(alpha[2]).toBeLessThanOrEqual(Math.ceil(alpha[4] / 2));
+    }
+    expect(results[4][7]).toBeGreaterThan(results[4][3]);
+    expect([...results[4].slice(0, 3)]).toEqual([32, 32, 32]);
   });
   it("converts luminance and alpha masks and inverts coverage", () => {
     const alpha = new Uint8ClampedArray([128, 128, 128, 128]);

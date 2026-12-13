@@ -398,7 +398,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Мягкое свечение вокруг ярких участков изображения.",
-    props: [n("radius", 30, 0, 100), n("intensity", 60, 0, 200), n("threshold", 40, 0, 100)],
+    props: [n("radius", 30, 0, 100), n("intensity", 60, 0, 200), n("sensitivity", 40, 0, 100)],
     accent: "green",
   },
   {
