@@ -12,11 +12,12 @@ const wire = (id: string, property: string): Connection => ({ id, from: source.i
 afterEach(cleanup);
 
 describe("dynamic numeric ports", () => {
-  it("shows a count, reveals all numeric ports for a compatible drag, pins only connected ports and removes them again", () => {
+  it("shows a permanent label and reveals numeric ports for a compatible drag or connection", () => {
     const make = (connections: Connection[], isTarget = false) => <GraphNodeCard node={target} selected={false} linkFrom={isTarget ? source : null} isTarget={isTarget} connections={connections} {...handlers} />;
     const { container, rerender } = render(make([]));
     const numeric = NODE_MAP[target.type].props.filter((prop) => prop.type === "number");
-    expect(container.querySelector("[data-param-count]")?.textContent).toBe(`параметры: ${numeric.length}`);
+    expect(container.querySelector("[data-node-label]")?.textContent).toBe(NODE_MAP[target.type].label);
+    expect(container.querySelector("[data-node-label]")?.getAttribute("title")).toContain("поворот X");
     expect(container.querySelectorAll("[data-param-port]")).toHaveLength(0);
     rerender(make([], true));
     expect([...container.querySelectorAll<HTMLElement>("[data-param-port]")].map((el) => el.dataset.paramPort)).toEqual(numeric.map((prop) => prop.name));
@@ -26,7 +27,14 @@ describe("dynamic numeric ports", () => {
     rerender(make([wire("a", "rotX")]));
     expect(container.querySelector('[data-param-port="rotY"]')).toBeNull();
     rerender(make([]));
-    expect(container.querySelector("[data-param-count]")).not.toBeNull();
+    expect(container.querySelector("[data-node-label]" )?.textContent).toBe(NODE_MAP[target.type].label);
+  });
+
+  it("keeps the name visible when bypassed without overlaying the glyph", () => {
+    const { container } = render(<GraphNodeCard node={{ ...target, bypassed: true }} selected={false} linkFrom={null} isTarget={false} connections={[]} {...handlers} />);
+    expect(container.querySelector("[data-node-label]")?.textContent).toBe(NODE_MAP[target.type].label);
+    expect(container.querySelector("[data-node-id]")?.textContent).not.toContain("ø");
+    expect(container.querySelector("[data-node-glyph] svg")?.getAttribute("width")).toBe("50.4");
   });
 
   it("routes the wire endpoint to its port, including reverse-id lanes and moving the target", () => {

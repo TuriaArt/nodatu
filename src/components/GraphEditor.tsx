@@ -206,7 +206,7 @@ function WireLine({ path, stroke, marker, sourceId, colored, scene }: { path: st
 }
 
 function AudioThumb() {
-  return <Icon name="audio" size={18} className="text-white/75" />;
+  return <Icon name="audio" size={50.4} viewBox="2 2 20 20" className="text-white/75" />;
 }
 
 function NodePreview({ node }: { node: GraphNode }) {
@@ -221,7 +221,7 @@ function NoiseThumb() {
     [],
   );
   return (
-    <div className="grid grid-cols-4 gap-[2.5px] px-0.5" aria-hidden="true">
+    <div className="grid grid-cols-4 gap-[2.5px]" style={{ transform: "scale(2.35)" }} aria-hidden="true">
       {dots.map((dot, i) => (
         <span
           key={i}
@@ -235,7 +235,7 @@ function NoiseThumb() {
 
 function WaveThumb() {
   return (
-    <svg viewBox="0 0 44 14" className="h-6 w-10 overflow-visible" aria-hidden="true">
+    <svg viewBox="0 0 44 14" className="h-6 w-[50px] overflow-visible" aria-hidden="true">
       <path
         className="node-wave-line"
         d="M-2 7c3-6.5 6-6.5 9 0s6 6.5 9 0 6-6.5 9 0 6 6.5 9 0 6-6.5 9 0"
@@ -249,7 +249,7 @@ function WaveThumb() {
 }
 
 function CounterThumb() {
-  return <Icon name="counter" size={18} className="text-white/75" />;
+  return <Icon name="counter" size={50.4} viewBox="2 2 20 20" className="text-white/75" />;
 }
 
 function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }) {
@@ -294,7 +294,7 @@ function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }
     if (node.type === "Wave") return <WaveThumb />;
   }
 
-  return <Icon name={icon} size={large ? 16 : 19} strokeWidth={1.3} className="text-white/85" />;
+  return <Icon name={icon} size={large ? 16 : 50.4} viewBox={large ? "0 0 24 24" : "2 2 20 20"} strokeWidth={1.3} className="text-white/85" />;
 }
 
 function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: boolean; hovered: boolean }) {
@@ -384,7 +384,7 @@ export function GraphNodeCard({
         top: node.y - box.h / 2,
         width: box.w,
         height: box.h,
-        opacity: node.bypassed ? 0.45 : dimmed ? 0.32 : 1,
+        opacity: dimmed ? 0.32 : 1,
         transition: "opacity 120ms ease",
         zIndex: selected ? 8 : 4,
       }}
@@ -406,25 +406,12 @@ export function GraphNodeCard({
       {isTarget && (
         <span className="pointer-events-none absolute -inset-2.5 rounded-full border border-[var(--accent)]/90 bg-[var(--accent)]/5 shadow-[0_0_26px_rgba(163,240,176,.3)]" />
       )}
-      <NodeBody node={node} selected={selected} hovered={hot} />
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-        {expanded ? (
-          <NodePreview node={node} />
-        ) : hot ? (
-          <span className="max-w-[104px] truncate px-1 text-center text-[12px] font-medium text-white/90">
-            {def?.label ?? node.type}
-          </span>
-        ) : (
-          <NodeGlyph node={node} />
-        )}
+      <div className="absolute inset-0" style={{ opacity: node.bypassed ? 0.45 : 1 }}>
+        <NodeBody node={node} selected={selected} hovered={hot} />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
+          {expanded ? <NodePreview node={node} /> : <NodeGlyph node={node} />}
+        </div>
       </div>
-
-      {node.bypassed && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="absolute inset-0 rounded-full bg-black/30" />
-          <span className="text-[20px] leading-none text-white/80">ø</span>
-        </span>
-      )}
 
       {canLink && (
         <>
@@ -505,11 +492,9 @@ export function GraphNodeCard({
         </div>
       )}
 
-      {numeric.length > 0 && (
+      {visiblePorts.length > 0 && (
         <div data-param-ports className="absolute z-20" style={{ left: -5, top: box.h }}>
-          {visiblePorts.length === 0 ? (
-            <span data-param-count className="pointer-events-none whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[10px] text-white/55">параметры: {numeric.length}</span>
-          ) : visiblePorts.map((prop) => (
+          {visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
               title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
               className="flex h-5 w-max items-center gap-1 whitespace-nowrap rounded bg-[#101313]/95 pr-1.5 text-[10px] text-white/80">
@@ -519,7 +504,7 @@ export function GraphNodeCard({
           ))}
         </div>
       )}
-      <span className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80 opacity-0 transition group-hover/node:opacity-100" style={{ top: box.h + (numeric.length ? Math.max(1, visiblePorts.length) * 20 : 0) + 12 }}>
+      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + visiblePorts.length * 20 + 3 }}>
         {def?.label ?? node.type}
       </span>
     </div>
