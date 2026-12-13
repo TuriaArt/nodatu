@@ -550,8 +550,8 @@ describe("the actual editor", () => {
     expect((quick().querySelector('[data-quick-action="undo"]') as HTMLButtonElement).disabled).toBe(true);
     expect((quick().querySelector('[data-quick-action="redo"]') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTitle("Главное меню"));
-    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(20);
-    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(20);
+    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(22);
+    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(22);
     fireEvent.click(screen.getByLabelText("Закрепить: Включить привязку к сетке"));
     fireEvent.click(screen.getByLabelText("Открепить: Отменить"));
     expect(quick().querySelector('[data-quick-action="undo"]')).toBeNull();
