@@ -17,6 +17,29 @@ describe("wire source geometry", () => {
     expect(projectWire(figure("Cube", { z: -500 }))).not.toEqual(projectWire(cube));
     expect(NODE_MAP.Cube.props.find((p) => p.name === "fov")).toMatchObject({ min: 10, max: 170 });
   });
+  it("rotates every 3D source around the corresponding screen axis", () => {
+    const angle = Math.PI / 4;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    for (const type of ["Sphere", "Cube", "Plane", "Pyramid"]) {
+      const base = figure(type, { rotX: 0, rotY: 0, rotZ: 0 });
+      const verts = wireGeometry(base.shape, base.detail).verts;
+      for (const axis of ["rotX", "rotY", "rotZ"] as const) {
+        const rotated = figure(type, { rotX: 0, rotY: 0, rotZ: 0, [axis]: 45 });
+        const projected = projectWire(rotated);
+        verts.forEach(([rawX, y, rawZ], i) => {
+          const x = base.shape === "plane" ? rawX * base.width / (2 * base.size) : rawX;
+          const z = base.shape === "plane" ? rawZ * base.height / (2 * base.size) : rawZ;
+          const [xx, yy, zz] = axis === "rotX" ? [x, y * c - z * s, y * s + z * c]
+            : axis === "rotY" ? [x * c + z * s, y, -x * s + z * c]
+            : [x * c - y * s, x * s + y * c, z];
+          const k = 3 / Math.max(0.1, 3 - zz);
+          expect(projected[i].x).toBeCloseTo(xx * k * base.size, 8);
+          expect(projected[i].y).toBeCloseTo(yy * k * base.size, 8);
+          expect(projected[i].z).toBeCloseTo(zz, 8);
+        });
+      }
+    }
+  });
   it("uses independent plane width and height, centered before rotation", () => {
     const base = figure("Plane", { width: 800, height: 300 });
     expect(projectWire(base)).not.toEqual(projectWire(figure("Plane", { width: 600, height: 300 })));

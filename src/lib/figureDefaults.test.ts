@@ -17,6 +17,6 @@ describe("figure defaults and layer ordering", () => {
   it("hides unused depth on 2D shapes and names axes", () => {
     for (const type of ["Circle", "Square", "Triangle", "Polygon", "Line"]) expect(defaultProps(type)).not.toHaveProperty("z");
     expect(rotationLabel("rot", "Circle")).toBe("Вращение");
-    expect(["rotX", "rotY", "rotZ"].map((axis) => rotationLabel(axis, "Cube"))).toEqual(["Наклон (X)", "Вращение (Y)", "Крен (Z)"]);
+    expect(["rotX", "rotY", "rotZ"].map((axis) => rotationLabel(axis, "Cube"))).toEqual(["Поворот X", "Поворот Y", "Поворот Z"]);
   });
 });

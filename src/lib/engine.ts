@@ -423,6 +423,8 @@ export function projectWire(f: WireFigure): { x: number; y: number; z: number }[
   return geo.verts.map(([rawX, y, rawZ]) => {
     const x = f.shape === "plane" ? rawX * f.width / (2 * Math.max(1, f.size)) : rawX;
     const z = f.shape === "plane" ? rawZ * f.height / (2 * Math.max(1, f.size)) : rawZ;
+    // World X is horizontal, Y vertical and Z points toward the camera.
+    // Apply right-handed X, Y, then Z rotations before projection.
     const y1 = y * Math.cos(rx) - z * Math.sin(rx);
     const z1 = y * Math.sin(rx) + z * Math.cos(rx);
     const x2 = x * Math.cos(ry) + z1 * Math.sin(ry);
