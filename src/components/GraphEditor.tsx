@@ -1,3 +1,4 @@
+import { fitGraphZoom, stepGraphZoom } from "../lib/graphZoom";
 import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
@@ -631,13 +632,15 @@ export function GraphEditor({
       event.preventDefault();
       const rect = root.getBoundingClientRect();
       const current = viewRef.current;
-      const factor = Math.exp(-event.deltaY * 0.0012);
-      const scale = Math.max(0.32, Math.min(1.9, current.scale * factor));
+      if (!event.deltaY) return;
+      const scale = stepGraphZoom(current.scale, event.deltaY < 0 ? 1 : -1);
       const px = event.clientX - rect.left;
       const py = event.clientY - rect.top;
       const worldX = (px - current.x) / current.scale;
       const worldY = (py - current.y) / current.scale;
-      onViewChange({ scale, x: px - worldX * scale, y: py - worldY * scale });
+      const next = { scale, x: px - worldX * scale, y: py - worldY * scale };
+      viewRef.current = next;
+      onViewChange(next);
     };
     root.addEventListener("wheel", onWheel, { passive: false });
     return () => root.removeEventListener("wheel", onWheel);
@@ -940,7 +943,7 @@ export function GraphEditor({
     const maxY = Math.max(...ys) + 90;
     const width = root.clientWidth;
     const height = root.clientHeight;
-    const scale = Math.max(0.4, Math.min(1.15, Math.min((width - 120) / (maxX - minX), (height - 180) / (maxY - minY))));
+    const scale = fitGraphZoom(Math.min((width - 120) / (maxX - minX), (height - 180) / (maxY - minY)));
     onViewChange({
       scale,
       x: (width - (maxX - minX) * scale) / 2 - minX * scale,
@@ -948,12 +951,12 @@ export function GraphEditor({
     });
   };
 
-  const zoomBy = (factor: number) => {
+  const zoomBy = (direction: 1 | -1) => {
     const root = rootRef.current;
     if (!root) return;
     const cx = root.clientWidth / 2;
     const cy = root.clientHeight / 2;
-    const scale = Math.max(0.32, Math.min(1.9, view.scale * factor));
+    const scale = stepGraphZoom(view.scale, direction);
     const worldX = (cx - view.x) / view.scale;
     const worldY = (cy - view.y) / view.scale;
     onViewChange({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
@@ -1350,13 +1353,13 @@ export function GraphEditor({
       })()}
 
       <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-lg border border-white/10 bg-[#111413]/90 p-1 shadow-lg backdrop-blur">
-        <button type="button" onClick={() => zoomBy(1.2)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Приблизить">
-          <Icon name="plus" size={12} />
-        </button>
-        <button type="button" onClick={() => zoomBy(1 / 1.2)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Отдалить">
+        <button type="button" onClick={() => zoomBy(-1)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Отдалить">
           <Icon name="minus" size={12} />
         </button>
-        <span className="w-9 text-center font-mono text-[11px] text-white/50">{Math.round(view.scale * 100)}%</span>
+        <span data-graph-zoom className="w-9 text-center font-mono text-[11px] text-white/50">{Math.round(view.scale * 100)}%</span>
+        <button type="button" onClick={() => zoomBy(1)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Приблизить">
+          <Icon name="plus" size={12} />
+        </button>
         <span className="h-3 w-px bg-white/10" />
         <button type="button" onClick={fitView} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Показать весь граф (H)">
           <Icon name="home" size={12} />

@@ -1,3 +1,4 @@
+import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { GraphEditor, type PendingLink } from "./components/GraphEditor";
@@ -252,13 +253,7 @@ export default function App() {
   const graph = history.present;
   const [title, setTitle] = useState(initialProject?.title ?? "Lens Trails");
   const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initialProject?.settings ?? DEFAULT_RENDER));
-  const [view, setView] = useState<ViewState>(() => {
-    const width = typeof window === "undefined" ? 1440 : window.innerWidth;
-    if (width < 780) return { x: -16, y: 20, scale: 0.6 };
-    if (width < 1100) return { x: -6, y: 30, scale: 0.7 };
-    if (width < 1400) return { x: -4, y: 32, scale: 0.84 };
-    return { x: 0, y: 34, scale: 1 };
-  });
+  const [view, setView] = useState<ViewState>({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
@@ -421,6 +416,7 @@ export default function App() {
     setProjectKey(key);
     setStorageProtection(result.skipped ? { kind: "recovered", skipped: result.skipped } : null);
     historyDispatch({ type: "load", graph: project.graph });
+    setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
     setTitle(project.title);
     setRenderSettings(normalizeSettings(project.settings));
     setSavedAt(project.savedAt);
@@ -446,6 +442,7 @@ export default function App() {
       }
       const { graph: imported, title: importedTitle, settings } = result.project;
       historyDispatch({ type: "load", graph: imported });
+      setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
       setTitle(importedTitle);
       setRenderSettings(normalizeSettings(settings));
       setSelectedIds([]);
@@ -498,7 +495,7 @@ export default function App() {
     const maxY = Math.max(...ys) + 70;
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const scale = Math.max(0.38, Math.min(1.1, Math.min((width - 140) / (maxX - minX), (height - 190) / (maxY - minY))));
+    const scale = fitGraphZoom(Math.min((width - 140) / (maxX - minX), (height - 190) / (maxY - minY)));
     setView({
       scale,
       x: (width - (maxX - minX) * scale) / 2 - minX * scale,
@@ -506,13 +503,15 @@ export default function App() {
     });
   };
 
-  const zoomBy = (factor: number) => {
+  const zoomBy = (direction: 1 | -1) => {
     const cx = window.innerWidth / 2;
     const cy = window.innerHeight / 2;
-    const scale = Math.max(0.32, Math.min(1.9, view.scale * factor));
-    const worldX = (cx - view.x) / view.scale;
-    const worldY = (cy - view.y) / view.scale;
-    setView({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
+    setView((current) => {
+      const scale = stepGraphZoom(current.scale, direction);
+      const worldX = (cx - current.x) / current.scale;
+      const worldY = (cy - current.y) / current.scale;
+      return { scale, x: cx - worldX * scale, y: cy - worldY * scale };
+    });
   };
 
   const connectionFor = (from: GraphNode, to: GraphNode, property?: string): Connection | null => {
@@ -764,6 +763,7 @@ export default function App() {
     setProjectKey(newKey);
     setStorageProtection(null);
     historyDispatch({ type: "load", graph: starter });
+    setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
     setTitle("Untitled project");
     setRenderSettings(DEFAULT_RENDER);
     setSelectedIds([]);
@@ -960,11 +960,11 @@ export default function App() {
         return;
       }
       if (event.key === "+" || event.key === "=") {
-        zoomBy(1.15);
+        zoomBy(1);
         return;
       }
       if (event.key === "-") {
-        zoomBy(1 / 1.15);
+        zoomBy(-1);
         return;
       }
       if ((event.key === "i" || event.key === "I") && selectedIds[0]) {
