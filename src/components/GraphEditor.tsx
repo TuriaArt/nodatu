@@ -1,5 +1,5 @@
 import { nodeVisualFamily } from "../lib/nodeAppearance";
-import { fitGraphZoom, stepGraphZoom } from "../lib/graphZoom";
+import { stepGraphZoom } from "../lib/graphZoom";
 import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
@@ -20,6 +20,7 @@ interface GraphEditorProps {
   graph: Graph;
   view: ViewState;
   onViewChange: (view: ViewState) => void;
+  onFitView: () => void;
   selectedIds: string[];
   onSelect: (ids: string[]) => void;
   /** Canvas background from interface settings. */
@@ -529,6 +530,7 @@ export function GraphEditor({
   graph,
   view,
   onViewChange,
+  onFitView,
   selectedIds,
   onSelect,
   onMoveNodes,
@@ -943,24 +945,6 @@ export function GraphEditor({
     onOpenProperties(node.id);
   };
 
-  const fitView = () => {
-    const root = rootRef.current;
-    if (!root || !graph.nodes.length) return;
-    const xs = graph.nodes.map((node) => node.x);
-    const ys = graph.nodes.map((node) => node.y);
-    const minX = Math.min(...xs) - 90;
-    const maxX = Math.max(...xs) + 90;
-    const minY = Math.min(...ys) - 90;
-    const maxY = Math.max(...ys) + 90;
-    const width = root.clientWidth;
-    const height = root.clientHeight;
-    const scale = fitGraphZoom(Math.min((width - 120) / (maxX - minX), (height - 180) / (maxY - minY)));
-    onViewChange({
-      scale,
-      x: (width - (maxX - minX) * scale) / 2 - minX * scale,
-      y: (height - (maxY - minY) * scale) / 2 - minY * scale,
-    });
-  };
 
   const zoomBy = (direction: 1 | -1) => {
     const root = rootRef.current;
@@ -1375,7 +1359,7 @@ export function GraphEditor({
           <Icon name="plus" size={12} />
         </button>
         <span className="h-3 w-px bg-white/10" />
-        <button type="button" onClick={fitView} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Показать весь граф (H)">
+        <button type="button" onClick={onFitView} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Показать весь граф (H)">
           <Icon name="home" size={12} />
         </button>
         <span role="status" aria-live="polite" className="ml-1 border-l border-white/10 px-2 font-mono text-[11px] text-white/70">

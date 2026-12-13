@@ -1,7 +1,7 @@
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
-import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
+import { DEFAULT_GRAPH_ZOOM, fitGraphToRegions, graphViewRegions, stepGraphZoom, type GraphBounds } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { GraphEditor, nodeBox, type PendingLink } from "./components/GraphEditor";
@@ -438,22 +438,36 @@ export default function App() {
     toast("Кадр сохранён в PNG");
   };
 
+  const fitContent = (bounds: GraphBounds, preserveVisible: boolean) => {
+    const canvas = document.querySelector<HTMLElement>("[data-graph-canvas]");
+    const rect = canvas?.getBoundingClientRect();
+    const width = rect?.width || window.innerWidth, height = rect?.height || window.innerHeight;
+    const left = rect?.left ?? 0, top = rect?.top ?? 0;
+    const viewport = { left: 16, top: 72, right: Math.max(48, width - 16), bottom: Math.max(104, height - 28) };
+    const obstacles: GraphBounds[] = [];
+    document.querySelectorAll<HTMLElement>("[data-node-library], [data-render-view] > .render-window, [data-properties], [data-layers-panel]").forEach((element) => {
+      const r = element.getBoundingClientRect();
+      if (r.width && r.height) obstacles.push({ left: r.left - left - 8, top: r.top - top - 8, right: r.right - left + 8, bottom: r.bottom - top + 8 });
+    });
+    const regions = graphViewRegions(viewport, obstacles);
+    const result = fitGraphToRegions(bounds, regions.length ? regions : [viewport], view, preserveVisible ? view.scale : 3, preserveVisible);
+    setView(result.view);
+    return regions.length > 0 && result.fits;
+  };
+
   const fitView = () => {
     if (!graph.nodes.length) return;
-    const xs = graph.nodes.map((node) => node.x);
-    const ys = graph.nodes.map((node) => node.y);
-    const minX = Math.min(...xs) - 70;
-    const maxX = Math.max(...xs) + 70;
-    const minY = Math.min(...ys) - 70;
-    const maxY = Math.max(...ys) + 70;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const scale = fitGraphZoom(Math.min((width - 140) / (maxX - minX), (height - 190) / (maxY - minY)));
-    setView({
-      scale,
-      x: (width - (maxX - minX) * scale) / 2 - minX * scale,
-      y: (height - (maxY - minY) * scale) / 2 - minY * scale,
-    });
+    const bounds = {
+      left: Math.min(...graph.nodes.map((node) => node.x - nodeBox(node).w / 2)) - 90,
+      right: Math.max(...graph.nodes.map((node) => node.x + nodeBox(node).w / 2)) + 90,
+      top: Math.min(...graph.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
+      bottom: Math.max(...graph.nodes.map((node) => {
+        const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+        return node.y + nodeBox(node).h / 2 + Math.max(90, ports * 20 + 23);
+      })),
+    };
+    if (!fitContent(bounds, false)) toast("Весь граф не помещается в доступной области при минимальном масштабе 25%");
   };
 
   const zoomBy = (direction: 1 | -1) => {
@@ -693,18 +707,12 @@ export default function App() {
       ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
     }));
     commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...wires] }, copies.map((node) => node.id)));
-    // Keep the new area accessible when it would otherwise fall below the viewport.
-    const canvas = document.querySelector<HTMLElement>("[data-graph-canvas]");
-    const height = canvas?.clientHeight || window.innerHeight;
-    const width = canvas?.clientWidth || window.innerWidth;
-    if ((bottom + dy) * view.scale + view.y > height - 24 || (top + dy) * view.scale + view.y < 72) {
-      const scale = fitGraphZoom(Math.min(view.scale, Math.max(0.25, (height - 112) / (bottom - top))));
-      const centerX = (Math.min(...copies.map((node) => node.x - nodeBox(node).w / 2)) + Math.max(...copies.map((node) => node.x + nodeBox(node).w / 2))) / 2;
-      setView({ scale, x: scale === view.scale ? view.x : width / 2 - centerX * scale, y: 72 - (top + dy) * scale });
-    }
+    const frameLeft = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - 28;
+    const frameRight = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + 28;
+    const fits = fitContent({ left: frameLeft - 8, right: Math.max(frameRight + 8, frameLeft + 210), top, bottom: bottom + dy }, true);
     setSelectedIds(copies.map((node) => node.id));
     if (!inspectorPinned) setInspectId(null);
-    toast(`Дублировано узлов: ${copies.length}`);
+    toast(fits ? `Дублировано узлов: ${copies.length}` : "Области не помещаются целиком в доступной области при минимальном масштабе 25%");
   };
 
   const copySelection = () => {
@@ -1044,6 +1052,7 @@ export default function App() {
         graph={graph}
         view={view}
         onViewChange={setView}
+        onFitView={fitView}
         selectedIds={selectedIds}
         onSelect={onSelect}
         onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
