@@ -466,7 +466,7 @@ export default function App() {
         bottom: Math.max(...content.nodes.map((node) => {
           const connected = new Set(content.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
           const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-          return node.y + nodeBox(node).h / 2 + Math.max(90, ports * 20 + 26 / scale);
+          return node.y + nodeBox(node).h / 2 + Math.max(90, (ports * 20 + 26) / scale + 7);
         })),
       };
       const result = fitContent(bounds, false, maxScale);
@@ -717,7 +717,7 @@ export default function App() {
         const bodyBottom = node.y + nodeBox(node).h / 2;
         const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
         const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-        return Math.max(bodyBottom + 28, bodyBottom + ports * 20 + 26 / scale);
+        return Math.max(bodyBottom + 28, bodyBottom + (ports * 20 + 26) / scale + 7);
       }));
       dy = bottom - top + 16;
       const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));

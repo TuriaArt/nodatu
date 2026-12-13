@@ -85,7 +85,7 @@ export function nodeSize(_node: GraphNode) {
   return NODE_COMPACT;
 }
 
-export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }, targetAnchor?: Vec2): WireGeometry {
+export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }, targetAnchor?: Vec2, viewScale = 1): WireGeometry {
   const fromOffset = offset?.get(from.id) ?? { x: 0, y: 0 };
   const toOffset = offset?.get(to.id) ?? { x: 0, y: 0 };
   const ax = from.x + fromOffset.x;
@@ -158,7 +158,7 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
   if (lane && lane.count > 1 && !horizontal) {
     // Vertical wires are separated horizontally, so place the labels on
     // different rows along their curves, avoiding overlap of long captions.
-    const targetY = midpoint.y + (lane.index - (lane.count - 1) / 2) * 32;
+    const targetY = midpoint.y + (lane.index - (lane.count - 1) / 2) * 32 / viewScale;
     let lo = 0, hi = 1;
     for (let i = 0; i < 24; i++) {
       const t = (lo + hi) / 2;
@@ -178,7 +178,7 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
 }
 
 /** Group by unordered node pair so reverse-flow wires use the same lane ordering. */
-export function getWireGeometries(connections: Connection[], nodes: Map<string, GraphNode>, offset?: Map<string, Vec2>, shownPorts?: Map<string, string[]>): Map<string, WireGeometry> {
+export function getWireGeometries(connections: Connection[], nodes: Map<string, GraphNode>, offset?: Map<string, Vec2>, shownPorts?: Map<string, string[]>, viewScale = 1): Map<string, WireGeometry> {
   const groups = new Map<string, Connection[]>();
   for (const connection of connections) {
     const key = JSON.stringify([connection.from, connection.to].sort());
@@ -193,11 +193,22 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
       if (!from || !to) return;
       const portIndex = shownPorts?.get(to.id)?.indexOf(connection.property) ?? -1;
       const delta = offset?.get(to.id) ?? { x: 0, y: 0 };
-      const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + 10 + portIndex * 20 };
-      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor)); return; }
+      const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + (10 + portIndex * 20) / viewScale };
+      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor, viewScale)); return; }
       const reverse = from.id > to.id;
-      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor));
+      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor, viewScale));
     });
+    const lanes = group.map((connection) => result.get(connection.id)).filter((geometry): geometry is WireGeometry => Boolean(geometry));
+    if (lanes.length > 1) {
+      const centerY = lanes.reduce((sum, geometry) => sum + geometry.midpoint.y, 0) / lanes.length;
+      lanes.forEach((geometry, index) => {
+        const y = centerY + (index - (lanes.length - 1) / 2) * 32 / viewScale;
+        if (Math.abs(y - geometry.midpoint.y) > 0.01) {
+          geometry.labelAnchor ??= geometry.midpoint;
+          geometry.midpoint = { ...geometry.midpoint, y };
+        }
+      });
+    }
   }
   return result;
 }
@@ -439,6 +450,7 @@ export function GraphNodeCard({
             }`}
           />
           <span
+            data-node-output-bottom
             className={`pointer-events-none absolute -bottom-[7px] left-[32%] z-10 h-[9px] w-[13px] rounded-full border border-[#070a08] bg-[#a3f0b0] transition-all ${
               hot ? "scale-110 shadow-[0_0_12px_rgba(163,240,176,.8)]" : "opacity-80"
             }`}
@@ -510,7 +522,7 @@ export function GraphNodeCard({
       )}
 
       {visiblePorts.length > 0 && (
-        <div data-param-ports className="absolute z-20" style={{ left: -5, top: box.h }}>
+        <div data-param-ports className="absolute z-20" style={{ left: -5 / viewScale, top: box.h, transform: `scale(${1 / viewScale})`, transformOrigin: "top left" }}>
           {visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
               title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
@@ -521,7 +533,7 @@ export function GraphNodeCard({
           ))}
         </div>
       )}
-      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + visiblePorts.length * 20 + 3 / viewScale, transform: `scale(${1 / viewScale}) translateX(-50%)`, transformOrigin: "top left" }}>
+      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / viewScale) + 3 / viewScale, transform: `scale(${1 / viewScale}) translateX(-50%)`, transformOrigin: "top left" }}>
         {def?.label ?? node.type}
       </span>
     </div>
@@ -671,7 +683,7 @@ export function GraphEditor({
     }
     return result;
   }, [graph.nodes, graph.connections, hoveredTarget, activeFrom]);
-  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap, shownPorts), [graph.connections, nodeById, offsetMap, shownPorts]);
+  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap, shownPorts, view.scale), [graph.connections, nodeById, offsetMap, shownPorts, view.scale]);
 
   const toWorld = (clientX: number, clientY: number): Vec2 => {
     const root = rootRef.current;
@@ -1134,8 +1146,8 @@ export function GraphEditor({
                 const label = event.currentTarget.getBoundingClientRect();
                 openWireInsertion(connection.id, label.left, label.bottom);
               }}
-              className={`group/label absolute z-[5] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[#080a09] px-1 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
-              style={{ left: geometry.midpoint.x, top: geometry.midpoint.y }}
+              className={`group/label absolute z-[5] whitespace-nowrap rounded bg-[#080a09] px-1 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
+              style={{ left: geometry.midpoint.x, top: geometry.midpoint.y, transform: `scale(${1 / view.scale}) translate(-50%, -50%)`, transformOrigin: "top left" }}
               title="ПКМ — меню связи"
             >
               {previous !== null && (
