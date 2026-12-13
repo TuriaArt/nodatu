@@ -4,7 +4,7 @@ import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
 import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { GraphEditor, type PendingLink } from "./components/GraphEditor";
+import { GraphEditor, nodeBox, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
 import { AvailableNodes } from "./components/AvailableNodes";
@@ -673,16 +673,35 @@ export default function App() {
   const duplicateGroup = (ids: string[]) => {
     const members = graph.nodes.filter((node) => ids.includes(node.id));
     if (!members.length) return;
+    // The frame extends 28 units around node bodies; its header is another 32 above.
+    // Include visible connected ports and labels below each source node as well.
+    const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - 28 - 32;
+    const bottom = Math.max(...members.map((node) => {
+      const bodyBottom = node.y + nodeBox(node).h / 2;
+      const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+      const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+      return Math.max(bodyBottom + 28, bodyBottom + ports * 20 + 23);
+    }));
+    const dy = bottom - top + 16;
     const map = new Map<string, string>();
     const copies = members.map((node) => {
-      const id = makeNode(node.type, node.x + 34, node.y + 34).id;
+      const id = makeNode(node.type, node.x, node.y + dy).id;
       map.set(node.id, id);
-      return { ...node, id, x: node.x + 34, y: node.y + 34, props: { ...node.props } };
+      return { ...node, id, y: node.y + dy, props: { ...node.props } };
     });
     const wires = graph.connections.filter((wire) => map.has(wire.from) && map.has(wire.to)).map((wire) => ({
       ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
     }));
     commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...wires] }, copies.map((node) => node.id)));
+    // Keep the new area accessible when it would otherwise fall below the viewport.
+    const canvas = document.querySelector<HTMLElement>("[data-graph-canvas]");
+    const height = canvas?.clientHeight || window.innerHeight;
+    const width = canvas?.clientWidth || window.innerWidth;
+    if ((bottom + dy) * view.scale + view.y > height - 24 || (top + dy) * view.scale + view.y < 72) {
+      const scale = fitGraphZoom(Math.min(view.scale, Math.max(0.25, (height - 112) / (bottom - top))));
+      const centerX = (Math.min(...copies.map((node) => node.x - nodeBox(node).w / 2)) + Math.max(...copies.map((node) => node.x + nodeBox(node).w / 2))) / 2;
+      setView({ scale, x: scale === view.scale ? view.x : width / 2 - centerX * scale, y: 72 - (top + dy) * scale });
+    }
     setSelectedIds(copies.map((node) => node.id));
     if (!inspectorPinned) setInspectId(null);
     toast(`Дублировано узлов: ${copies.length}`);

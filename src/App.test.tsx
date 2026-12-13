@@ -46,21 +46,25 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 describe("the actual editor", () => {
   it("duplicates a marquee selection with its internal wires and reselects it from the remembered frame", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
-      { id: "wave", type: "Wave", shape: "circle", x: 400, y: 250, props: {} },
+      { id: "wave", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },
       { id: "circle", type: "Circle", shape: "circle", x: 520, y: 250, props: {} },
-      { id: "bloom", type: "Bloom", shape: "circle", x: 640, y: 250, props: {} },
+      { id: "bloom", type: "Bloom", shape: "circle", x: 640, y: 310, props: {} },
     ], connections: [{ id: "one", from: "wave", to: "circle", property: "radius" }, { id: "two", from: "circle", to: "bloom", property: "input" }] } }));
     const { container } = render(<App />);
     const canvas = container.querySelector("[data-graph-canvas]")!;
-    fireEvent.pointerDown(canvas, { button: 0, clientX: 520, clientY: 300 });
-    fireEvent.pointerUp(window, { button: 0, clientX: 1040, clientY: 500 });
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 520, clientY: 220 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 1040, clientY: 560 });
     expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(3);
     expect(container.querySelector("[data-selection-frame-header]")?.textContent).toContain("Область выделения");
     fireEvent.click(screen.getByLabelText("Дублировать область"));
     expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(3);
     await waitFor(() => expect(stored().graph.nodes).toHaveLength(6), { timeout: 3000 });
     const graph = stored().graph, copies = graph.nodes.slice(3);
-    expect(copies.map((n, i) => [n.x - graph.nodes[i].x, n.y - graph.nodes[i].y])).toEqual([[34, 34], [34, 34], [34, 34]]);
+    const offsets = copies.map((n, i) => [n.x - graph.nodes[i].x, n.y - graph.nodes[i].y]);
+    expect(offsets.every(([x, y]) => x === 0 && y === offsets[0][1])).toBe(true);
+    const originalBottom = Math.max(...graph.nodes.slice(0, 3).map((node) => node.y + 28 + 28));
+    const copiedFrameTop = Math.min(...copies.map((node) => node.y - 28 - 28));
+    expect(copiedFrameTop).toBeGreaterThan(originalBottom);
     expect(graph.connections).toHaveLength(4);
     expect(graph.connections.some((c) => c.from === copies[0].id && c.to === copies[1].id)).toBe(true);
     expect(graph.connections.some((c) => c.from === copies[1].id && c.to === copies[2].id)).toBe(true);
