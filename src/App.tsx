@@ -1,7 +1,7 @@
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
-import { DEFAULT_GRAPH_ZOOM, fitGraphToRegions, graphViewRegions, stepGraphZoom, type GraphBounds } from "./lib/graphZoom";
+import { fitGraphToRegions, graphViewRegions, stepGraphZoom, type GraphBounds } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { GraphEditor, nodeBox, type PendingLink } from "./components/GraphEditor";
@@ -205,7 +205,7 @@ export default function App() {
   const graph = history.present;
   const [title, setTitle] = useState(initialProject?.title ?? "Lens Trails");
   const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initialProject?.settings ?? DEFAULT_RENDER));
-  const [view, setView] = useState<ViewState>({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
+  const [view, setView] = useState<ViewState>(() => ({ x: 0, y: 34, scale: readPrefs().baseGraphZoom }));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
@@ -369,7 +369,7 @@ export default function App() {
     setProjectKey(key);
     setStorageProtection(result.skipped ? { kind: "recovered", skipped: result.skipped } : null);
     historyDispatch({ type: "load", graph: project.graph });
-    setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
+    fitGraph(project.graph, uiPrefs.baseGraphZoom);
     setTitle(project.title);
     setRenderSettings(normalizeSettings(project.settings));
     setSavedAt(project.savedAt);
@@ -395,7 +395,7 @@ export default function App() {
       }
       const { graph: imported, title: importedTitle, settings } = result.project;
       historyDispatch({ type: "load", graph: imported });
-      setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
+      fitGraph(imported, uiPrefs.baseGraphZoom);
       setTitle(importedTitle);
       setRenderSettings(normalizeSettings(settings));
       setSelectedIds([]);
@@ -438,7 +438,7 @@ export default function App() {
     toast("Кадр сохранён в PNG");
   };
 
-  const fitContent = (bounds: GraphBounds, preserveVisible: boolean) => {
+  const fitContent = (bounds: GraphBounds, preserveVisible: boolean, maxScale = 3) => {
     const canvas = document.querySelector<HTMLElement>("[data-graph-canvas]");
     const rect = canvas?.getBoundingClientRect();
     const width = rect?.width || window.innerWidth, height = rect?.height || window.innerHeight;
@@ -450,25 +450,45 @@ export default function App() {
       if (r.width && r.height) obstacles.push({ left: r.left - left - 8, top: r.top - top - 8, right: r.right - left + 8, bottom: r.bottom - top + 8 });
     });
     const regions = graphViewRegions(viewport, obstacles);
-    const result = fitGraphToRegions(bounds, regions.length ? regions : [viewport], view, preserveVisible ? view.scale : 3, preserveVisible);
+    const result = fitGraphToRegions(bounds, regions.length ? regions : [viewport], view, preserveVisible ? view.scale : maxScale, preserveVisible);
     setView(result.view);
-    return regions.length > 0 && result.fits;
+    return { view: result.view, fits: regions.length > 0 && result.fits };
   };
 
-  const fitView = () => {
-    if (!graph.nodes.length) return;
-    const bounds = {
-      left: Math.min(...graph.nodes.map((node) => node.x - nodeBox(node).w / 2)) - 90,
-      right: Math.max(...graph.nodes.map((node) => node.x + nodeBox(node).w / 2)) + 90,
-      top: Math.min(...graph.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
-      bottom: Math.max(...graph.nodes.map((node) => {
-        const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
-        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-        return node.y + nodeBox(node).h / 2 + Math.max(90, ports * 20 + 23);
-      })),
-    };
-    if (!fitContent(bounds, false)) toast("Весь граф не помещается в доступной области при минимальном масштабе 25%");
+  const fitGraph = (content: Graph, maxScale = 3, fixedScale = false) => {
+    if (!content.nodes.length) return;
+    let scale = maxScale;
+    for (let i = 0; i < 12; i++) {
+      const bounds = {
+        left: Math.min(...content.nodes.map((node) => node.x - Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)))),
+        right: Math.max(...content.nodes.map((node) => node.x + Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)))),
+        top: Math.min(...content.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
+        bottom: Math.max(...content.nodes.map((node) => {
+          const connected = new Set(content.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+          const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+          return node.y + nodeBox(node).h / 2 + Math.max(90, ports * 20 + 26 / scale);
+        })),
+      };
+      const result = fitContent(bounds, false, maxScale);
+      if (fixedScale && result.view.scale !== maxScale) {
+        const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+        setView({ scale: maxScale, x: result.view.x + cx * (result.view.scale - maxScale), y: result.view.y + cy * (result.view.scale - maxScale) });
+        break;
+      }
+      if (result.view.scale >= scale) {
+        if (!result.fits) toast("Весь граф не помещается в доступной области при минимальном масштабе 25%");
+        break;
+      }
+      scale = result.view.scale;
+    }
   };
+  const fitView = () => fitGraph(graph);
+
+  useEffect(() => {
+    if (initialProject) fitGraph(initialProject.graph, uiPrefs.baseGraphZoom);
+    // Only the initial load is handled here; subsequent opens fit their own graph.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const zoomBy = (direction: 1 | -1) => {
     const cx = window.innerWidth / 2;
@@ -548,7 +568,7 @@ export default function App() {
         const x = existing.x * view.scale + view.x, y = existing.y * view.scale + view.y;
         const body = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
         sceneNodes.push(body);
-        const full = { ...body, bottom: body.bottom + 22 * view.scale };
+        const full = { ...body, bottom: body.bottom + 26 };
         elements.get(existing.id)?.querySelectorAll<HTMLElement>("[data-node-label], [data-param-ports]").forEach((element) => {
           const rect = element.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
@@ -565,8 +585,8 @@ export default function App() {
       });
       const requested = pendingLink && (target && suggestion?.flow === "into" ? { x: target.x - 180, y: target.y + 110 } : pendingLink.point);
       const preferred = requested ? { x: requested.x * view.scale + view.x, y: requested.y * view.scale + view.y } : undefined;
-      const nodeWidth = Math.max(56, def.label.length * 8 + 16) * view.scale;
-      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, preferred });
+      const nodeWidth = Math.max(56 * view.scale, def.label.length * 8 + 16);
+      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, labelHeight: 26, preferred });
       if (!position) { toast("Нет свободного места в видимой области — переместите панели или уменьшите масштаб"); return; }
       anchor = { x: (position.x - view.x) / view.scale, y: (position.y - view.y) / view.scale };
     }
@@ -687,16 +707,26 @@ export default function App() {
   const duplicateGroup = (ids: string[]) => {
     const members = graph.nodes.filter((node) => ids.includes(node.id));
     if (!members.length) return;
-    // The frame extends 28 units around node bodies; its header is another 32 above.
-    // Include visible connected ports and labels below each source node as well.
+    // Account for labels in screen pixels, including any zoom-out needed to fit both areas.
     const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - 28 - 32;
-    const bottom = Math.max(...members.map((node) => {
-      const bodyBottom = node.y + nodeBox(node).h / 2;
-      const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
-      const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-      return Math.max(bodyBottom + 28, bodyBottom + ports * 20 + 23);
-    }));
-    const dy = bottom - top + 16;
+    const frameLeft = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - 28;
+    const frameRight = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + 28;
+    let scale = view.scale, dy = 0, fits = true;
+    for (let i = 0; i < 12; i++) {
+      const bottom = Math.max(...members.map((node) => {
+        const bodyBottom = node.y + nodeBox(node).h / 2;
+        const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+        return Math.max(bodyBottom + 28, bodyBottom + ports * 20 + 26 / scale);
+      }));
+      dy = bottom - top + 16;
+      const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
+      const right = Math.max(frameRight + 8, frameLeft + 210, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
+      const result = fitContent({ left, right, top, bottom: bottom + dy }, true);
+      fits = result.fits;
+      if (result.view.scale >= scale) break;
+      scale = result.view.scale;
+    }
     const map = new Map<string, string>();
     const copies = members.map((node) => {
       const id = makeNode(node.type, node.x, node.y + dy).id;
@@ -707,9 +737,6 @@ export default function App() {
       ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
     }));
     commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...wires] }, copies.map((node) => node.id)));
-    const frameLeft = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - 28;
-    const frameRight = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + 28;
-    const fits = fitContent({ left: frameLeft - 8, right: Math.max(frameRight + 8, frameLeft + 210), top, bottom: bottom + dy }, true);
     setSelectedIds(copies.map((node) => node.id));
     if (!inspectorPinned) setInspectId(null);
     toast(fits ? `Дублировано узлов: ${copies.length}` : "Области не помещаются целиком в доступной области при минимальном масштабе 25%");
@@ -748,6 +775,14 @@ export default function App() {
     toast("Вставлено из буфера");
   };
 
+  const openPinnedLibrary = () => {
+    setLibraryAnchor(null);
+    setReplaceNodeId(null);
+    setPending(null);
+    setLibraryOpen(true);
+    setLibraryFocus((value) => value + 1);
+  };
+
   const newProject = () => {
     if (storageProtection && !window.confirm("Изменения текущего графа не сохранены. Создать новый проект без сохранения?")) return;
     const wave = makeNode("Wave", 120, 330);
@@ -783,7 +818,7 @@ export default function App() {
     setProjectKey(newKey);
     setStorageProtection(null);
     historyDispatch({ type: "load", graph: starter });
-    setView({ x: 0, y: 34, scale: DEFAULT_GRAPH_ZOOM });
+    fitGraph(starter, uiPrefs.baseGraphZoom, true);
     setTitle("Untitled project");
     setRenderSettings(DEFAULT_RENDER);
     setSelectedIds([]);
@@ -795,7 +830,9 @@ export default function App() {
   };
 
   const randomize = () => {
-    commit(randomGraph(makeNode));
+    const generated = randomGraph(makeNode);
+    commit(generated);
+    fitGraph(generated, uiPrefs.baseGraphZoom);
     setSelectedIds([]);
     setInspectId(null);
     setPending(null);
@@ -941,11 +978,10 @@ export default function App() {
         if (!recording) historyDispatch({ type: "redo" });
         return;
       }
-      if (typing) return;
+      if (typing && !(event.key === "Tab" && libraryAnchor && target?.closest("[data-node-library]"))) return;
       if (event.key === "Tab" && !modifier) {
         event.preventDefault();
-        setLibraryOpen(true);
-        setLibraryFocus((value) => value + 1);
+        openPinnedLibrary();
         return;
       }
       if (modifier && event.key.toLowerCase() === "e") {
@@ -1184,6 +1220,7 @@ export default function App() {
           toast(snap ? "Snap to grid выключена" : "Snap to grid включена");
         }}
         onHomeView={fitView}
+        onLibrary={openPinnedLibrary}
         onSettings={() => setModal("settings")}
         onShortcuts={() => setModal("shortcuts")}
         onAudio={() => setModal("audio")}
@@ -1205,6 +1242,7 @@ export default function App() {
             setPending(null);
           }}
           onAdd={(type) => addNode(type)}
+          onPinMode={libraryAnchor ? openPinnedLibrary : undefined}
           focusSignal={libraryFocus}
           replacementMode={Boolean(replaceNodeId)}
           replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
@@ -1220,20 +1258,6 @@ export default function App() {
         };
         return <AvailableNodes fromNode={fromNode} graph={graph} direction={pendingLink.direction ?? "output"} anchor={anchor} onClose={() => setPending(null)} onAdd={(type) => addNode(type)} />;
       })()}
-      {!libraryOpen && (
-        <button
-          type="button"
-          onClick={() => {
-            setLibraryOpen(true);
-            setLibraryFocus((value) => value + 1);
-          }}
-          className="fixed bottom-3 right-3 z-[60] flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-[#141716]/95 px-3 text-[13px] text-white/70 shadow-xl backdrop-blur transition hover:border-[var(--accent)]/35 hover:text-white"
-        >
-          <Icon name="plus" size={12} />
-          Узлы
-          <span className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-white/35">Tab</span>
-        </button>
-      )}
 
 
       <button

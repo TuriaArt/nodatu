@@ -1,10 +1,11 @@
+import { DEFAULT_GRAPH_ZOOM, GRAPH_ZOOM_LEVELS } from "./graphZoom";
 import { validPreviewFrame, type PreviewFrame } from "./previewFrame";
 
 export type EditorBackground = "dots" | "grid" | "image" | "animated";
 
 export const QUICK_ACTION_IDS = [
   "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize", "randomParameters", "randomNodes",
-  "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
+  "library", "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
 ] as const;
 export type QuickActionId = typeof QUICK_ACTION_IDS[number];
 
@@ -15,6 +16,7 @@ export interface UiPrefs {
   accent: string;
   pinnedActions: QuickActionId[];
   previewFrame: PreviewFrame | null;
+  baseGraphZoom: number;
 }
 
 export const ACCENT_PRESETS = [
@@ -34,6 +36,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   accent: ACCENT_PRESETS[0],
   pinnedActions: ["undo", "redo"],
   previewFrame: null,
+  baseGraphZoom: DEFAULT_GRAPH_ZOOM,
 };
 
 const PREFS_KEY = "nodatu-ui-prefs-v1";
@@ -49,6 +52,7 @@ export function readPrefs(): UiPrefs {
         : "dots",
       bgImage: typeof parsed.bgImage === "string" ? parsed.bgImage : null,
       previewFrame: validPreviewFrame(parsed.previewFrame) ? parsed.previewFrame : null,
+      baseGraphZoom: GRAPH_ZOOM_LEVELS.includes(parsed.baseGraphZoom as typeof GRAPH_ZOOM_LEVELS[number]) ? parsed.baseGraphZoom! : DEFAULT_GRAPH_ZOOM,
       pinnedActions: Array.isArray(parsed.pinnedActions)
         ? [...new Set(parsed.pinnedActions.filter((id): id is QuickActionId => QUICK_ACTION_IDS.includes(id as QuickActionId)))]
         : [...DEFAULT_PREFS.pinnedActions],

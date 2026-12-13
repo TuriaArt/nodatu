@@ -11,6 +11,7 @@ interface NodeLibraryProps {
   open: boolean;
   onClose: () => void;
   onAdd: (type: string) => void;
+  onPinMode?: () => void;
   focusSignal?: number;
   replacementMode?: boolean;
   replacementSource?: NodeDef;
@@ -108,7 +109,7 @@ function readFrame(): LibraryFrame {
   return fitFrame({ x: 12, y: viewport.height - h - 12, w, h }, viewport, false);
 }
 
-export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
+export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -189,6 +190,7 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacement
     if (event.key === "Tab") {
       event.preventDefault();
       event.stopPropagation();
+      if (onPinMode) { onPinMode(); return; }
       const index = TABS.findIndex((item) => item.id === tab);
       setTab(TABS[(index + 1) % TABS.length].id);
       return;
@@ -400,7 +402,7 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacement
                           activeIndex === index ? "text-[var(--accent)]" : "text-white/75 group-hover:text-white"
                         }`}
                       >
-                        <Icon name={def.icon} size={30} strokeWidth={1.25} />
+                        <Icon name={def.icon} size={42} strokeWidth={1.25} />
                       </span>
                       <span className={`max-w-full truncate px-0.5 text-[12px] leading-tight ${activeIndex === index ? "text-[var(--accent)]" : "text-white/65 group-hover:text-white/90"}`}>
                         {def.label}
@@ -427,7 +429,7 @@ export function NodeLibrary({ open, onClose, onAdd, focusSignal = 0, replacement
                       }`}
                     >
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-black/25 text-white/75">
-                        <Icon name={def.icon} size={18} strokeWidth={1.3} />
+                        <Icon name={def.icon} size={28} strokeWidth={1.3} />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className={`block truncate text-[12px] ${activeIndex === index ? "text-[var(--accent)]" : "text-white/80"}`}>{def.label}</span>

@@ -36,6 +36,7 @@ interface TopBarProps {
   snap: boolean;
   onToggleSnap: () => void;
   onHomeView: () => void;
+  onLibrary: () => void;
   onSettings: () => void;
   onShortcuts: () => void;
   onAudio: () => void;
@@ -81,7 +82,7 @@ function IslandButton({
           : "border-transparent px-2.5 text-white/65 hover:bg-white/[0.06] hover:text-white"
       } ${className}`}
     >
-      <Icon name={icon} size={15} strokeWidth={1.5} />
+      <Icon name={icon} size={18} strokeWidth={1.5} />
       {label && <span className="hidden whitespace-nowrap md:inline">{label}</span>}
       {children}
     </button>
@@ -97,12 +98,14 @@ function activeIconStyle(active: boolean) {
 
 export function TopBar(props: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [randomOpen, setRandomOpen] = useState(false);
   const [fpsOpen, setFpsOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
   const anyOpen = menuOpen || fpsOpen || userOpen || Boolean(props.layersOpen);
 
   const closeAll = () => {
     setMenuOpen(false);
+    setRandomOpen(false);
     setFpsOpen(false);
     setUserOpen(false);
     if (props.layersOpen) props.onLayers();
@@ -152,6 +155,7 @@ export function TopBar(props: TopBarProps) {
     randomParameters: { icon: "dice", label: "Рандом параметров", action: props.onRandomParameters },
     randomNodes: { icon: "dice", label: "Рандом узлов", action: props.onRandomNodes },
     randomize: { icon: "dice", label: "Случайный граф", action: props.onRandomize, shortcut: "⌘E" },
+    library: { icon: "book", label: "Библиотека узлов", action: props.onLibrary, shortcut: "Tab" },
     home: { icon: "home", label: "Домашний вид", action: props.onHomeView, shortcut: "H" },
     snap: { icon: "grid", label: `${props.snap ? "Отключить" : "Включить"} привязку к сетке`, action: props.onToggleSnap, shortcut: "G" },
     autosave: { icon: "save", label: `${props.autosave ? "Отключить" : "Включить"} автосохранение`, action: props.onToggleAutosave },
@@ -220,7 +224,7 @@ export function TopBar(props: TopBarProps) {
               }`}
               title="Главное меню"
             >
-              <Icon name="menu" size={16} />
+              <Icon name="menu" size={19} />
             </button>
           {props.pinnedActions.length > 0 && <>
             <span className="mx-1.5 h-5 w-px shrink-0 bg-white/[0.1]" />
@@ -230,7 +234,7 @@ export function TopBar(props: TopBarProps) {
                 return <button key={id} type="button" data-quick-action={id} aria-label={label} title={label} disabled={disabled}
                   onClick={() => { closeAll(); action(); }}
                   className="grid h-9 w-8 shrink-0 place-items-center rounded-lg border border-transparent text-white/65 transition hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:text-white/25 disabled:hover:bg-transparent">
-                  <Icon name={icon} size={15} />
+                  <Icon name={icon} size={18} />
                 </button>;
               })}
             </div>
@@ -253,7 +257,7 @@ export function TopBar(props: TopBarProps) {
               !props.playing ? activeIconStyle(true) : "border-transparent text-white/65 hover:bg-white/[0.06] hover:text-white"
             }`}
           >
-            <Icon name={props.playing ? "pause" : "play"} size={15} />
+            <Icon name={props.playing ? "pause" : "play"} size={18} />
           </button>
           <div className="relative">
             <button
@@ -269,7 +273,7 @@ export function TopBar(props: TopBarProps) {
               title="Слои · выходные цепочки"
               className={`relative grid h-9 w-8 place-items-center rounded-lg border transition ${activeIconStyle(Boolean(props.layersOpen))}`}
             >
-              <Icon name="layers" size={16} />
+              <Icon name="layers" size={18} />
               <span className="absolute -right-0.5 top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full border border-[#1b1d1d] bg-white/15 px-0.5 font-mono text-[9px] text-white">
                 {props.layerCount}
               </span>
@@ -291,7 +295,7 @@ export function TopBar(props: TopBarProps) {
             aria-label="Все параметры выделенного узла"
             className={`grid h-9 w-8 place-items-center rounded-lg border transition max-sm:hidden ${activeIconStyle(Boolean(props.paramsOpen))}`}
           >
-            <Icon name="plug" size={16} />
+            <Icon name="plug" size={18} />
           </button>
           <IslandButton icon="share" label="Поделиться" active={props.activePanel === "share"} onClick={() => { closeAll(); props.onShare(); }} className="max-lg:hidden" />
           <span className="mx-1.5 hidden h-5 w-px bg-white/[0.1] sm:block" />
@@ -363,10 +367,18 @@ export function TopBar(props: TopBarProps) {
               {(["new", "open", "save", "saveAs", "import", "exportProject"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Правка</div>
-              {(["undo", "redo", "randomParameters", "randomNodes", "randomize"] as QuickActionId[]).map(mainItem)}
+              {(["undo", "redo"] as QuickActionId[]).map(mainItem)}
+              <div>
+                <button type="button" aria-label="Рандомизация" aria-expanded={randomOpen} onClick={() => setRandomOpen((value) => !value)} className="flex w-full items-center gap-2.5 rounded-md px-2 py-[7px] text-left text-[12px] text-white/75 hover:bg-white/[0.06]">
+                  <Icon name="dice" size={13} className="text-white/45" /><span className="flex-1">Рандомизация</span><span aria-hidden="true">›</span>
+                </button>
+                <div className={randomOpen ? "ml-3 border-l border-white/10 pl-1" : "hidden"}>
+                  {(["randomParameters", "randomNodes", "randomize"] as QuickActionId[]).map(mainItem)}
+                </div>
+              </div>
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Вид</div>
-              {(["home", "snap", "autosave", "settings", "midi", "audio"] as QuickActionId[]).map(mainItem)}
+              {(["library", "home", "snap", "autosave", "settings", "midi", "audio"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Помощь</div>
               {(["learn", "shortcuts", "docs", "about"] as QuickActionId[]).map(mainItem)}
@@ -403,7 +415,7 @@ export function TopBar(props: TopBarProps) {
               title="Аккаунт"
             >
               <span className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full border border-white/15 bg-[linear-gradient(140deg,#3a2b46,#16271c)] font-mono text-[10px] font-medium text-[#d8fbe0]">
-                {initials ?? <Icon name="user" size={13} className="text-white/80" />}
+                {initials ?? <Icon name="user" size={16} className="text-white/80" />}
               </span>
               <span className="hidden max-w-[92px] truncate text-[13px] text-white/80 sm:inline">{props.user?.name ?? "Гость"}</span>
               <Icon name="chevronDown" size={11} className="hidden text-white/35 sm:block" />

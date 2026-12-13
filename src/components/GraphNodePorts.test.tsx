@@ -37,6 +37,14 @@ describe("dynamic numeric ports", () => {
     expect(container.querySelector("[data-node-glyph] svg")?.getAttribute("width")).toBe("50.4");
   });
 
+  it("counter-scales the label independently of graph zoom", () => {
+    const card = (viewScale: number) => <GraphNodeCard viewScale={viewScale} node={target} selected={false} linkFrom={null} isTarget={false} connections={[]} {...handlers} />;
+    const { container, rerender } = render(card(0.5));
+    expect((container.querySelector("[data-node-label]") as HTMLElement).style.transform).toBe("scale(2) translateX(-50%)");
+    rerender(card(2));
+    expect((container.querySelector("[data-node-label]") as HTMLElement).style.transform).toBe("scale(0.5) translateX(-50%)");
+  });
+
   it("routes the wire endpoint to its port, including reverse-id lanes and moving the target", () => {
     const nodes = new Map([[source.id, source], [target.id, target]]);
     const wires = [wire("a", "rotX"), wire("b", "rotY")];

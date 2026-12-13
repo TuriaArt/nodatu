@@ -15,6 +15,13 @@ describe("global quick action preferences", () => {
     localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ previewFrame: { x: 0, y: 0, w: -1, h: 200 } }));
     expect(readPrefs().previewFrame).toBeNull();
   });
+  it("defaults, stores and validates the base zoom", () => {
+    expect(readPrefs().baseGraphZoom).toBe(1.5);
+    savePrefs({ ...readPrefs(), baseGraphZoom: 0.75 });
+    expect(readPrefs().baseGraphZoom).toBe(0.75);
+    localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ baseGraphZoom: 1.3 }));
+    expect(readPrefs().baseGraphZoom).toBe(1.5);
+  });
   it("preserves an empty selection and filters invalid and duplicate IDs", () => {
     const prefs = readPrefs();
     savePrefs({ ...prefs, pinnedActions: [] });
