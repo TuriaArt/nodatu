@@ -913,6 +913,13 @@ export function GraphEditor({
     onOpenLibraryAt(toWorld(event.clientX, event.clientY));
   };
 
+  const openAtDoubleClick = (event: ReactMouseEvent) => {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest("[data-node-id], [data-wire], [data-wire-label], [data-graph-frame], [data-wire-menu], [data-wire-actions], [data-wire-insert-menu], [data-target-menu], [data-node-menu], button, input, select, textarea, a")) return;
+    event.preventDefault();
+    onOpenLibraryAt(toWorld(event.clientX, event.clientY));
+  };
+
   const onNodeContext = (node: GraphNode, event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -991,9 +998,11 @@ export function GraphEditor({
   return (
     <div
       ref={rootRef}
+      data-graph-canvas
       className="absolute inset-0 overflow-hidden bg-[#080a09] text-white"
       onPointerDown={beginCanvasPointer}
       onContextMenu={openEmptyMenu}
+      onDoubleClick={openAtDoubleClick}
       style={{ touchAction: "none", cursor: panReady ? "grab" : undefined }}
     >
       {editorBackground !== "image" && (

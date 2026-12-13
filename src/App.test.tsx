@@ -44,6 +44,23 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("places a library node at the exact double-click position, even when another node is nearby", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Manual", graph: { nodes: [
+      { id: "old", type: "Circle", shape: "circle", x: 600, y: 138, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    fireEvent.doubleClick(container.querySelector("[data-graph-canvas]")!, { button: 0, clientX: 901, clientY: 241 });
+    const tile = [...container.querySelectorAll("[data-node-tile]")].find((element) => element.textContent?.trim() === "Число");
+    expect(tile).toBeDefined();
+    fireEvent.click(tile!);
+    await waitFor(() => {
+      const added = stored().graph.nodes.find((node) => node.type === "Number");
+      expect(added?.x).toBeCloseTo(901 / 1.5, 8);
+      expect(added?.y).toBeCloseTo((241 - 34) / 1.5, 8);
+    }, { timeout: 3000 });
+    expect(container.querySelector("[data-node-library]")).toBeNull();
+  });
+
   it("creates and deletes a node and removes connections attached to a deleted node", async () => {
     const { container } = render(<App />);
     await waitForSave();

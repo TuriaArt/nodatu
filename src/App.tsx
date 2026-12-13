@@ -1,3 +1,4 @@
+import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
 import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
@@ -259,6 +260,7 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [replaceNodeId, setReplaceNodeId] = useState<string | null>(null);
   const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
+  useEffect(() => { if (!libraryOpen) setLibraryAnchor(null); }, [libraryOpen]);
   const [libraryFocus, setLibraryFocus] = useState(0);
   const [inspectorPinned, setInspectorPinned] = useState(false);
   const [inspectorVisible, setInspectorVisible] = useState(true);
@@ -565,24 +567,45 @@ export default function App() {
       toast(result.detached ? `Узел заменён · отключено связей: ${result.detached}` : "Узел заменён · связи сохранены");
       return;
     }
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const screenX = width >= 1000 ? Math.min(310, width * 0.22) : width * 0.32;
-    const screenY = width < 780 ? height * 0.84 : height * 0.68;
-    const spread = (graph.nodes.length % 4) * 58;
     const target = pendingLink ? graph.nodes.find((item) => item.id === pendingLink.from) : undefined;
     const suggestion = target && pendingLink ? nodeSuggestions(target, graph, pendingLink.direction ?? "output").find((item) => item.def.type === type) : undefined;
-    const anchor = libraryAnchor ?? (target && suggestion?.flow === "into"
-      ? { x: Math.max(60, target.x - 180), y: target.y + 110 }
-      : pendingLink
-      ? { x: pendingLink.point.x, y: pendingLink.point.y }
-      : {
-          x: (screenX + spread - view.x) / view.scale,
-          y: (screenY + (graph.nodes.length % 2) * 52 - view.y) / view.scale,
+    let anchor: Vec2 | null = libraryAnchor;
+    if (!anchor) {
+      const root = document.querySelector<HTMLElement>("[data-graph-canvas]");
+      const bounds = root?.getBoundingClientRect();
+      const left = bounds?.left ?? 0, top = bounds?.top ?? 0;
+      const width = bounds?.width || window.innerWidth, height = bounds?.height || window.innerHeight;
+      const elements = new Map([...document.querySelectorAll<HTMLElement>("[data-node-id]")].map((element) => [element.dataset.nodeId, element]));
+      const sceneNodes: PlacementRect[] = [];
+      const nodes: PlacementRect[] = graph.nodes.map((existing) => {
+        const w = (existing.expanded ? 128 : 56) * view.scale;
+        const h = 56 * view.scale;
+        const x = existing.x * view.scale + view.x, y = existing.y * view.scale + view.y;
+        const body = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
+        sceneNodes.push(body);
+        const full = { ...body, bottom: body.bottom + 22 * view.scale };
+        elements.get(existing.id)?.querySelectorAll<HTMLElement>("[data-node-label], [data-param-ports]").forEach((element) => {
+          const rect = element.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            full.left = Math.min(full.left, rect.left - left); full.right = Math.max(full.right, rect.right - left);
+            full.top = Math.min(full.top, rect.top - top); full.bottom = Math.max(full.bottom, rect.bottom - top);
+          }
         });
-    let addY = anchor.y;
-    while (graph.nodes.some((existing) => Math.abs(existing.x - anchor.x) < 76 && Math.abs(existing.y - addY) < 76)) addY += 84;
-    const node = makeNode(type, Math.round(anchor.x), Math.round(addY));
+        return full;
+      });
+      const panels: PlacementRect[] = [{ left: 0, top: 0, right: width, bottom: Math.min(64, height) }];
+      document.querySelectorAll<HTMLElement>("[data-node-library], [data-render-view] > .render-window, [data-properties], [data-layers-panel]").forEach((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) panels.push({ left: rect.left - left, top: rect.top - top, right: rect.right - left, bottom: rect.bottom - top });
+      });
+      const requested = pendingLink && (target && suggestion?.flow === "into" ? { x: target.x - 180, y: target.y + 110 } : pendingLink.point);
+      const preferred = requested ? { x: requested.x * view.scale + view.x, y: requested.y * view.scale + view.y } : undefined;
+      const nodeWidth = Math.max(56, def.label.length * 8 + 16) * view.scale;
+      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, preferred });
+      if (!position) { toast("Нет свободного места в видимой области — переместите панели или уменьшите масштаб"); return; }
+      anchor = { x: (position.x - view.x) / view.scale, y: (position.y - view.y) / view.scale };
+    }
+    const node = makeNode(type, anchor.x, anchor.y);
     let next: Graph = { ...graph, nodes: [...graph.nodes, node] };
     let connected = false;
     if (pendingLink) {
@@ -600,6 +623,7 @@ export default function App() {
     commit(promoteNewLayers(next, [node.id]));
     setSelectedIds([node.id]);
     setInspectId(null);
+    if (libraryAnchor) setLibraryOpen(false);
     setLibraryAnchor(null);
     toast(connected ? `${def.label} добавлен и подключён` : `${def.label} добавлен в граф`);
   };
@@ -1041,6 +1065,7 @@ export default function App() {
         onReplace={(id) => { setPending(null); setLibraryAnchor(null); setReplaceNodeId(id); setLibraryOpen(true); setLibraryFocus((value) => value + 1); }}
         onOpenLibraryAt={(world) => {
           setPendingLink(null);
+          setReplaceNodeId(null);
           setLibraryAnchor(world);
           setLibraryOpen(true);
           setLibraryFocus((value) => value + 1);
