@@ -670,6 +670,24 @@ export default function App() {
     toast("Узел дублирован");
   };
 
+  const duplicateGroup = (ids: string[]) => {
+    const members = graph.nodes.filter((node) => ids.includes(node.id));
+    if (!members.length) return;
+    const map = new Map<string, string>();
+    const copies = members.map((node) => {
+      const id = makeNode(node.type, node.x + 34, node.y + 34).id;
+      map.set(node.id, id);
+      return { ...node, id, x: node.x + 34, y: node.y + 34, props: { ...node.props } };
+    });
+    const wires = graph.connections.filter((wire) => map.has(wire.from) && map.has(wire.to)).map((wire) => ({
+      ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
+    }));
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...wires] }, copies.map((node) => node.id)));
+    setSelectedIds(copies.map((node) => node.id));
+    if (!inspectorPinned) setInspectId(null);
+    toast(`Дублировано узлов: ${copies.length}`);
+  };
+
   const copySelection = () => {
     const nodes = graph.nodes.filter((node) => selectedIds.includes(node.id));
     if (!nodes.length) return;
@@ -1026,6 +1044,7 @@ export default function App() {
         onToggleBypass={toggleBypass}
         onToggleExpand={toggleExpand}
         onDuplicate={duplicateNode}
+        onDuplicateGroup={duplicateGroup}
         onReplace={(id) => { setPending(null); setLibraryAnchor(null); setReplaceNodeId(id); setLibraryOpen(true); setLibraryFocus((value) => value + 1); }}
         onOpenLibraryAt={(world) => {
           setPendingLink(null);

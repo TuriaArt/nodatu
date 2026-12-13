@@ -38,6 +38,7 @@ interface GraphEditorProps {
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onDuplicate: (id: string) => void;
+  onDuplicateGroup: (ids: string[]) => void;
   onReplace: (id: string) => void;
   onOpenLibraryAt: (world: Vec2) => void;
   onRequestLibrary: (fromId: string, point: Vec2) => void;
@@ -542,6 +543,7 @@ export function GraphEditor({
   onToggleBypass,
   onToggleExpand,
   onDuplicate,
+  onDuplicateGroup,
   onReplace,
   onOpenLibraryAt,
   onRequestLibrary,
@@ -590,6 +592,7 @@ export function GraphEditor({
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [insertionMenu]);
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
+  const [marqueeFrame, setMarqueeFrame] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<{ id: string; label: string } | null>(null);
@@ -712,7 +715,9 @@ export function GraphEditor({
             return sx + halfW >= minX && sx - halfW <= maxX && sy + halfH >= minY && sy - halfH <= maxY;
           })
         .map((node) => node.id);
-      onSelect(additive ? [...new Set([...selectedIds, ...hits])] : hits);
+      const next = additive ? [...new Set([...selectedIds, ...hits])] : hits;
+      onSelect(next);
+      if (Math.hypot(end.x - start.x, end.y - start.y) > 3 && next.length) setMarqueeFrame(next);
       setMarquee(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -851,6 +856,7 @@ export function GraphEditor({
   const beginFrameDrag = (event: ReactPointerEvent, ids: string[]) => {
     if (event.button !== 0 || (event.target as Element).closest("button, input")) return;
     event.preventDefault(); event.stopPropagation();
+    onSelect(ids);
     const startX = event.clientX, startY = event.clientY;
     setDragOffset({ ids, dx: 0, dy: 0 });
     const move = (e: PointerEvent) => setDragOffset({ ids, dx: (e.clientX - startX) / viewRef.current.scale, dy: (e.clientY - startY) / viewRef.current.scale });
@@ -975,20 +981,32 @@ export function GraphEditor({
     ? compatibleProps(nodeById.get(targetMenu.from)?.type ?? "", nodeById.get(targetMenu.to)?.type ?? "")
     : [];
 
-  const selectionNodes = graph.nodes
-    .filter((node) => selectedIds.includes(node.id))
+  const displayMembers = (ids: string[]) => graph.nodes
+    .filter((node) => ids.includes(node.id))
     .map((node) => ({ ...node, x: node.x + (offsetMap.get(node.id)?.x ?? 0), y: node.y + (offsetMap.get(node.id)?.y ?? 0) }));
-  const showGroupBox = selectionNodes.length >= 2 || (Boolean(selectionLabel) && selectionNodes.length >= 1);
-  const selectionBox = showGroupBox
-    ? (() => {
-        const pad = 28;
-        const left = Math.min(...selectionNodes.map((node) => node.x - nodeBox(node).w / 2)) - pad;
-        const right = Math.max(...selectionNodes.map((node) => node.x + nodeBox(node).w / 2)) + pad;
-        const top = Math.min(...selectionNodes.map((node) => node.y - nodeBox(node).h / 2)) - pad;
-        const bottom = Math.max(...selectionNodes.map((node) => node.y + nodeBox(node).h / 2)) + pad;
-        return { left, top, width: right - left, height: bottom - top };
-      })()
-    : null;
+  const selectionNodes = displayMembers(selectedIds);
+  const rememberedNodes = displayMembers(marqueeFrame);
+  const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+  const savedSelection = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, selectedIds));
+  const savedRemembered = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, rememberedNodes.map((node) => node.id)));
+  const selectionBox = (selectionNodes.length >= 2 || (selectionNodes.length >= 1 && (Boolean(selectionLabel) || sameMembers(marqueeFrame, selectedIds)))) && !savedSelection ? selectionNodes : [];
+  const rememberedBox = rememberedNodes.length && !savedRemembered && !sameMembers(rememberedNodes.map((node) => node.id), selectedIds) ? rememberedNodes : [];
+  const selectionFrame = (members: GraphNode[], active: boolean) => {
+    if (!members.length) return null;
+    const ids = members.map((node) => node.id), pad = 28;
+    const left = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - pad;
+    const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad;
+    const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
+    const bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
+    return <div data-group-box data-frame-active={active} className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]" style={{ left, top, width: right - left, height: bottom - top }}>
+      {["top", "bottom", "left", "right"].map((edge) => <div key={edge} data-selection-frame-edge={edge} className="pointer-events-auto absolute" style={edge === "top" ? { left: 0, right: 0, top: -4, height: 8 } : edge === "bottom" ? { left: 0, right: 0, bottom: -4, height: 8 } : edge === "left" ? { left: -4, top: 0, bottom: 0, width: 8 } : { right: -4, top: 0, bottom: 0, width: 8 }} onPointerDown={(event) => beginFrameDrag(event, ids)} />)}
+      <div data-selection-frame-header className="pointer-events-auto absolute -top-8 left-2 flex items-center gap-2 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => beginFrameDrag(event, ids)}>
+        <span>{active && selectionLabel ? selectionLabel : "Область выделения"}</span>
+        <button type="button" aria-label="Дублировать область" title="Дублировать область" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
+      </div>
+      {active && <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(ids); setMarqueeFrame([]); }}>В рамку</button>}
+    </div>;
+  };
 
   const tempWirePath = (from: GraphNode, to: Vec2) =>
     getWireGeometry(from, { ...from, id: "__pending__", x: to.x, y: to.y, size: 0 }).path;
@@ -1153,25 +1171,14 @@ export function GraphEditor({
           return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, frame.nodeIds)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
             <div className="absolute left-2 -top-8 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80">
               {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Дублировать рамку" title="Дублировать рамку" onClick={(event) => { event.stopPropagation(); onDuplicateGroup(frame.nodeIds); }}><Icon name="copy" size={13} /></button>
               <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Удалить рамку" title="Удалить рамку, оставив узлы" onClick={(event) => { event.stopPropagation(); onDeleteFrame(frame.id); }}>×</button>
             </div>
           </div>;
         })}
 
-        {selectionBox && (
-          <div
-            data-group-box
-            className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]"
-            style={selectionBox}
-          >
-            <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(selectionNodes.map((node) => node.id)); }}>В рамку</button>
-            {selectionLabel && (
-              <span className="absolute -top-6 left-4 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#0d1410]/95 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]/80">
-                {selectionLabel}
-              </span>
-            )}
-          </div>
-        )}
+        {selectionFrame(rememberedBox, false)}
+        {selectionFrame(selectionBox, true)}
 
         {graph.nodes.map((node) => {
           const offset = offsetMap.get(node.id);
