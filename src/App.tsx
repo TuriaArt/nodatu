@@ -1,3 +1,4 @@
+import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
 import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -37,7 +38,7 @@ import { useMediaAssets } from "./hooks/useMediaAssets";
 import { disposeFileAudio, syncFileAudio, unlockFileAudio } from "./lib/audioFiles";
 import { deleteMedia, isLocalMedia, saveMedia } from "./lib/mediaAssets";
 import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
-import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
+import type { Connection, Graph, GraphNode, ModalName, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
 import { normalizeRenderSettings } from "./lib/renderSettings";
 
 const STORAGE_KEY = "nodatu-project-v1";
@@ -182,57 +183,6 @@ function makeNode(type: string, x: number, y: number): GraphNode {
   };
 }
 
-function randomValue(def: PropDef) {
-  if (def.type !== "number") return def.default;
-  const min = def.min ?? 0;
-  const max = def.max ?? 100;
-  const step = def.step ?? 1;
-  const raw = min + Math.random() * Math.min(max - min, 600);
-  return Math.round(raw / step) * step;
-}
-
-function randomGraph(): Graph {
-  const sourcePool = ["Circle", "Square", "Triangle", "Polygon", "Grid", "Sphere", "Signal", "Noise", "Line", "Cube"];
-  const effectPool = ["Bloom", "Trail", "Chromatic", "Blur", "Kaleido", "3D Rotate", "Retro"];
-  const pick = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
-
-  const wave = makeNode("Wave", 90, 300);
-  wave.props.frequency = 0.2 + Math.random() * 1.2;
-  wave.props.amplitude = 80 + Math.random() * 260;
-
-  const color = makeNode("Color", 90, 470);
-  color.fill = "orange";
-  color.icon = "dot";
-  color.props.hue = Math.round(Math.random() * 360);
-
-  const sourceType = pick(sourcePool);
-  const source = makeNode(sourceType, 260, 250);
-  source.fill = "green";
-  Object.entries(source.props).forEach(([key]) => {
-    const def = NODE_MAP[sourceType]?.props.find((prop) => prop.name === key);
-    if (def && def.type === "number" && !def.hidden && Math.random() > 0.45) source.props[key] = randomValue(def);
-  });
-
-  const effectType = pick(effectPool);
-  const effect = makeNode(effectType, 470, 320);
-  const post = makeNode("Post", 640, 420);
-
-  const connections: Connection[] = [];
-  const addWire = (from: GraphNode, to: GraphNode, accent?: Connection["accent"]) => {
-    const props = compatibleProps(from.type, to.type);
-    const occupied = new Set(connections.filter((c) => c.to === to.id).map((c) => c.property));
-    const prop = props.find((item) => !occupied.has(item.name));
-    if (!prop) return;
-    connections.push({ id: `c-${from.id}-${to.id}-${prop.name}`, from: from.id, to: to.id, property: prop.name, accent });
-  };
-
-  addWire(wave, source);
-  addWire(color, source);
-  addWire(source, effect, "scene");
-  addWire(effect, post, "scene");
-
-  return { nodes: [wave, color, source, effect, post], connections };
-}
 
 export default function App() {
   const [initial] = useState(() => {
@@ -799,7 +749,7 @@ export default function App() {
   };
 
   const randomize = () => {
-    commit(randomGraph());
+    commit(randomGraph(makeNode));
     setSelectedIds([]);
     setInspectId(null);
     setPending(null);

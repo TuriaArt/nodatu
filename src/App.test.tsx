@@ -44,6 +44,20 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("creates a centered random source without wiring position or rotation", async () => {
+    render(<App />);
+    menu("Случайный граф");
+    await waitFor(() => {
+      const graph = stored().graph;
+      const source = graph.nodes[2];
+      expect(source.props.x).toBe(0);
+      expect(source.props.y).toBe(0);
+      for (const name of ["z", "rot", "rotX", "rotY", "rotZ"]) if (name in source.props) expect(source.props[name]).toBe(0);
+      expect(graph.connections.filter((wire) => wire.to === source.id).map((wire) => wire.property)).not.toContain("x");
+      expect(graph.connections.filter((wire) => wire.to === source.id).map((wire) => wire.property)).not.toContain("y");
+    }, { timeout: 3000 });
+  });
+
   it("places a library node at the exact double-click position, even when another node is nearby", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Manual", graph: { nodes: [
       { id: "old", type: "Circle", shape: "circle", x: 600, y: 138, props: {} },

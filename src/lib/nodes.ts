@@ -297,7 +297,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Плавный интерполированный шум. Скорость движения — расширение NodaTU.",
-    props: [n("width", 240, 0, 4000, 1, "px"), n("height", 136, 0, 4000, 1, "px"), n("period", 80, 4, 1000, 1, "px"), n("harmonics", 2, 0, 8), n("roughness", 0.5, 0, 1, 0.01), n("amplitude", 1, 0, 2, 0.01), n("offset", 0.5, 0, 1, 0.01), n("exponent", 1, 0.1, 4, 0.1), select("noiseMode", "monochrome", ["monochrome", "color", "tint"]), color(), n("speed", 0.4, -10, 10, 0.1), n("seed", 0, 0, 9999), n("opacity", 100, 0, 100)],
+    props: [n("width", 240, 0, 4000, 1, "px"), n("height", 136, 0, 4000, 1, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), n("period", 80, 4, 1000, 1, "px"), n("harmonics", 2, 0, 8), n("roughness", 0.5, 0, 1, 0.01), n("amplitude", 1, 0, 2, 0.01), n("offset", 0.5, 0, 1, 0.01), n("exponent", 1, 0.1, 4, 0.1), select("noiseMode", "monochrome", ["monochrome", "color", "tint"]), color(), n("speed", 0.4, -10, 10, 0.1), n("seed", 0, 0, 9999), n("opacity", 100, 0, 100)],
     accent: "green",
   },
   {
