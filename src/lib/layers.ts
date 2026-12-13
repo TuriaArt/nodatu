@@ -77,6 +77,25 @@ export function reorderLayerGraph(graph: Graph, frontToBack: string[]): Graph {
   };
 }
 
+/** New independent output chains appear above every existing output chain. */
+export function promoteNewLayers(graph: Graph, newIds: readonly string[]): Graph {
+  const newSet = new Set(newIds);
+  const chains = buildLayerChains(graph);
+  const added = chains.filter((chain) => newSet.has(chain.id));
+  if (!added.length) return graph;
+  const existing = chains.filter((chain) => !newSet.has(chain.id));
+  let max = existing.length ? Math.max(...existing.map((chain) => chain.order)) : -1;
+  // Keep generated orders editable within the layer panel's ordinary range.
+  const reindex = max + added.length > 1000 || !Number.isSafeInteger(max + added.length);
+  const base = reindex ? reorderLayerGraph(graph, existing.map((chain) => chain.id)) : graph;
+  if (reindex) max = existing.length - 1;
+  // The list is front-to-back: preserve the relative order of a pasted group.
+  const orders = new Map(added.map((chain, i) => [chain.id, max + added.length - i]));
+  return { ...base, nodes: base.nodes.map((node) => orders.has(node.id)
+    ? { ...node, props: { ...node.props, _layerOrder: orders.get(node.id)!, _layerVisible: true } }
+    : node) };
+}
+
 /** Layer controls are applied at the render boundary, without changing node evaluation or effects. */
 interface CompositeLayer {
   figure: Figure;

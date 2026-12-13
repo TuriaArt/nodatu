@@ -6,7 +6,7 @@ import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
 import { AvailableNodes } from "./components/AvailableNodes";
 import { LayersPanel } from "./components/LayersMenu";
-import { buildLayerChains, reorderLayerGraph } from "./lib/layers";
+import { buildLayerChains, promoteNewLayers, reorderLayerGraph } from "./lib/layers";
 import { PropertiesPanel } from "./components/PropertiesPanel";
 import { RenderView } from "./components/RenderView";
 import type { RenderHandle } from "./components/GraphRenderer";
@@ -556,7 +556,7 @@ export default function App() {
       const node = makeNode(type, previous.x, previous.y);
       const result = replaceGraphNode(graph, replaceNodeId, node);
       if (!result) return;
-      commit(result.graph);
+      commit(promoteNewLayers(result.graph, [node.id]));
       setSelectedIds([node.id]);
       if (inspectId === replaceNodeId) { setInspectId(node.id); setInspectorVisible(true); }
       if (activeLayerId === replaceNodeId) setActiveLayerId(null);
@@ -597,7 +597,7 @@ export default function App() {
       }
       setPendingLink(null);
     }
-    commit(next);
+    commit(promoteNewLayers(next, [node.id]));
     setSelectedIds([node.id]);
     setInspectId(null);
     setLibraryAnchor(null);
@@ -612,7 +612,7 @@ export default function App() {
     const node = makeNode(type, (from.x + to.x) / 2, (from.y + to.y) / 2);
     const next = insertIntoWire(graph, connectionId, node);
     if (!next) { toast("Этот узел нельзя вставить в связь"); return; }
-    commit(next);
+    commit(promoteNewLayers(next, [node.id]));
     recordWireInsertion(type);
     setSelectedIds([node.id]);
     setInspectId(node.id);
@@ -689,7 +689,7 @@ export default function App() {
     copy.fill = node.fill;
     copy.size = node.size;
     copy.props = { ...node.props };
-    commit({ ...graph, nodes: [...graph.nodes, copy] });
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, copy] }, [copy.id]));
     setSelectedIds([copy.id]);
     setInspectId(copy.id);
     toast("Узел дублирован");
@@ -723,7 +723,7 @@ export default function App() {
       from: idMap.get(connection.from) ?? connection.from,
       to: idMap.get(connection.to) ?? connection.to,
     }));
-    commit({ ...graph, nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] }, nodes.map((node) => node.id)));
     setSelectedIds(nodes.map((node) => node.id));
     toast("Вставлено из буфера");
   };
