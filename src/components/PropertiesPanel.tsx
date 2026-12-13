@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { numericResetValue, snapSliderZero } from "../lib/numericControls";
+import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
 import { bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
@@ -44,14 +46,15 @@ const OUTPUT_RU: Record<string, string> = {
 const PROP_LABEL_RU: Record<string, string> = {
   inputColor: "Входящий цвет", hueShift: "Сдвиг оттенка", saturationShift: "Сдвиг насыщенности", lightnessShift: "Сдвиг яркости",
   radius: "Радиус", side: "Сторона", x: "X", y: "Y", z: "Z", rot: "Поворот", rotX: "Поворот X", rotY: "Поворот Y", rotZ: "Поворот Z",
-  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Прозрачность", strokeWidth: "Толщина обводки",
+  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Непрозрачность", strokeWidth: "Толщина обводки",
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
-  value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", threshold: "Порог", amount: "Величина", decay: "Затухание",
+  value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", sensitivity: "Чувствительность", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",
+  input: "Вход", invert: "Инверсия", mask: "Маска", overlay: "Верхнее изображение", map: "Карта смещения", amountX: "Смещение X", amountY: "Смещение Y", fitMode: "Режим вписывания", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
-  loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
-  outline: "Контур", bounciness: "Упругость", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
-  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Цветов", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
+  play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
+  outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
+  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };
 
@@ -219,8 +222,9 @@ function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Rec
   );
 }
 
-function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, onSwitchConnection }: {
+function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDisconnect, onSwitchConnection }: {
   nodeId: string;
+  nodeType: string;
   prop: PropDef;
   value: PropValue;
   connected?: ConnectedInput;
@@ -236,8 +240,14 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
-  const label = labelFor(prop.name);
+  const label = rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  const [numberDraft, setNumberDraft] = useState(String(numberValue));
+  const editingNumber = useRef(false);
+  const clampNumber = (number: number) => Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, number));
+  useEffect(() => {
+    if (!editingNumber.current) setNumberDraft(String(numberValue));
+  }, [numberValue]);
   useEffect(() => {
     if (prop.type !== "number") return;
     const field = connected ? liveText.current : numberInput.current;
@@ -249,7 +259,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
       const step = typeof prop.step === "number" && prop.step > 0 ? prop.step : 1;
       const next = Number((numberValue + (event.deltaY < 0 ? step : -step)).toPrecision(15));
       const clamped = Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, next));
-      if (clamped !== numberValue) onChange(clamped);
+      if (clamped !== numberValue) { onChange(clamped); setNumberDraft(String(clamped)); }
     };
     field.addEventListener("wheel", onWheel, { passive: false });
     return () => field.removeEventListener("wheel", onWheel);
@@ -258,7 +268,9 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
     if (prop.type !== "number") return;
     event.preventDefault();
     event.stopPropagation();
-    onChange(prop.default);
+    const resetValue = numericResetValue(prop);
+    onChange(resetValue);
+    setNumberDraft(String(resetValue));
   };
 
   return (
@@ -275,7 +287,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input ref={numberInput} id={id} type="number" value={numberValue} step={prop.step ?? 1} title="Двойной клик — значение по умолчанию" onDoubleClick={resetNumber} onChange={(event) => onChange(Number(event.target.value))} />
+            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title={`Двойной клик — сбросить до ${numericResetValue(prop)}`} onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -291,7 +303,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           </button>
         ) : prop.type === "text" && prop.options ? (
           <select id={id} value={String(value)} onChange={(event) => onChange(event.target.value)} className="compact-field-select">
-            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : option}</option>)}
+            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : prop.name === "mode" && nodeType === "Mask" ? ({ alpha: "Альфа", luminance: "Яркость" } as Record<string, string>)[option] ?? option : option}</option>)}
           </select>
         ) : (
           <input id={id} type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} className={`compact-field-text${prop.type === "point" ? " font-mono" : ""}`} />
@@ -308,7 +320,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
           max={prop.max ?? 100}
           step={prop.step ?? 1}
           {...(connected ? { defaultValue: numberValue } : { value: Math.max(prop.min ?? 0, Math.min(prop.max ?? 100, numberValue)) })}
-          onChange={(event) => onChange(Number(event.target.value))}
+          onChange={(event) => onChange(snapSliderZero(Number(event.target.value), prop))}
           className="compact-field-range"
         />
       )}
@@ -319,7 +331,7 @@ function PropertyRow({ nodeId, prop, value, connected, onChange, onDisconnect, o
 export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
-  const props = def?.props.filter((prop) => !prop.hidden || connectedInputs.some((input) => input.property === prop.name)) ?? [];
+  const props = def?.props.filter((prop) => (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"))) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
   const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
   const isColor = node.type === "Color";
@@ -429,7 +441,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
         )}
         <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
           {props.map((prop) => (
-            <PropertyRow key={prop.name} nodeId={node.id} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
+            <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
           ))}
         </div>
       </div>

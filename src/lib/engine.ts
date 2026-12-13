@@ -1,3 +1,6 @@
+import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels";
+import { imagePlacement } from "./imageFit";
+import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
 import { liveAudioLevel, midiStore } from "./stores";
@@ -5,6 +8,7 @@ import { fileAudioLevel } from "./audioFiles";
 import { audioOutput } from "./audioAnalysis";
 import { waveSample } from "./wave";
 import { noiseField } from "./noise";
+import type { NoiseOptions } from "./noise";
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -94,14 +98,23 @@ export interface SignalFigure extends FigureBase {
   y: number;
   frequency: number;
   amplitude: number;
+  speed: number;
   color: string;
 }
 export interface NoiseFigure extends FigureBase {
   kind: "noise";
   x: number;
   y: number;
-  scale: number;
-  detail: number;
+  width: number;
+  height: number;
+  period: number;
+  harmonics: number;
+  roughness: number;
+  amplitude: number;
+  offset: number;
+  exponent: number;
+  seed: number;
+  mode: NoiseOptions["mode"];
   speed: number;
   color: string;
 }
@@ -111,6 +124,9 @@ export interface WireFigure extends FigureBase {
   x: number;
   y: number;
   size: number;
+  width: number;
+  height: number;
+  z: number;
   detail: number;
   rotX: number;
   rotY: number;
@@ -118,7 +134,6 @@ export interface WireFigure extends FigureBase {
   fov: number;
   color: string;
   strokeWidth: number;
-  cull: boolean;
 }
 export interface BouncingFigure extends FigureBase {
   kind: "bouncing";
@@ -136,6 +151,8 @@ export interface MediaFigure extends FigureBase {
   y: number;
   rot: number;
   width: number;
+  height: number;
+  fitMode: ImageFitMode;
   src: string;
 }
 export interface PlaceholderFigure extends FigureBase {
@@ -157,6 +174,7 @@ export interface EffectFigure extends FigureBase {
   kind: "effect";
   effect: string;
   child: Figure | null;
+  auxiliary: Figure | null;
   params: Record<string, number>;
   text: Record<string, string>;
   time: number;
@@ -279,7 +297,7 @@ const blendOf = (name: unknown): GlobalCompositeOperation => BLEND_OPS[str(name,
 export function isOutputChainEnd(graph: Graph, node: GraphNode): boolean {
   const def = NODE_MAP[node.type];
   if (!def || def.outputs !== "figure") return false;
-  return !graph.connections.some((c) => c.from === node.id && c.property === "input");
+  return !graph.connections.some((c) => c.from === node.id && (c.property === "input" || c.property === "mask" || c.property === "overlay" || c.property === "map"));
 }
 
 export interface OutputChain {
@@ -302,7 +320,7 @@ export function getOutputChains(graph: Graph): OutputChain[] {
         label: def?.label ?? node.type,
         family: def?.family ?? "tools",
         bypassed: Boolean(node.bypassed),
-        zindex: num(node.props.zindex, 0),
+        zindex: num(node.props._layerOrder, 0),
       };
     })
     .sort((a, b) => a.zindex - b.zindex);
@@ -380,7 +398,7 @@ export function wireGeometry(shape: WireFigure["shape"], detail: number): WireGe
     const index: number[][] = [];
     for (let i = 0; i < n; i += 1) {
       const row: number[] = [];
-      for (let j = 0; j < n; j += 1) row.push(add(-1 + (2 * i) / (n - 1), -0.5, -1 + (2 * j) / (n - 1)));
+      for (let j = 0; j < n; j += 1) row.push(add(-1 + (2 * i) / (n - 1), 0, -1 + (2 * j) / (n - 1)));
       index.push(row);
     }
     for (let i = 0; i < n; i += 1) {
@@ -400,15 +418,20 @@ export function projectWire(f: WireFigure): { x: number; y: number; z: number }[
   const rx = f.rotX * DEG;
   const ry = f.rotY * DEG;
   const rz = f.rotZ * DEG;
-  const F = Math.max(0.8, 3 / Math.tan((clamp(f.fov, 10, 170) / 2) * DEG));
-  return geo.verts.map(([x, y, z]) => {
+  const F = 3;
+  const focalScale = Math.tan(30 * DEG) / Math.tan((clamp(f.fov, 10, 170) / 2) * DEG);
+  return geo.verts.map(([rawX, y, rawZ]) => {
+    const x = f.shape === "plane" ? rawX * f.width / (2 * Math.max(1, f.size)) : rawX;
+    const z = f.shape === "plane" ? rawZ * f.height / (2 * Math.max(1, f.size)) : rawZ;
+    // World X is horizontal, Y vertical and Z points toward the camera.
+    // Apply right-handed X, Y, then Z rotations before projection.
     const y1 = y * Math.cos(rx) - z * Math.sin(rx);
     const z1 = y * Math.sin(rx) + z * Math.cos(rx);
     const x2 = x * Math.cos(ry) + z1 * Math.sin(ry);
     const z2 = -x * Math.sin(ry) + z1 * Math.cos(ry);
     const x3 = x2 * Math.cos(rz) - y1 * Math.sin(rz);
     const y3 = x2 * Math.sin(rz) + y1 * Math.cos(rz);
-    const k = F / (F - z2);
+    const k = focalScale * F / Math.max(0.1, F - z2 - f.z / Math.max(1, f.size));
     return { x: x3 * k * f.size, y: y3 * k * f.size, z: z2 };
   });
 }
@@ -607,8 +630,8 @@ export class GraphEvaluator {
     }
   }
 
-  private childOf(node: GraphNode): Figure | null {
-    const c = this.connectionTo(node.id, "input");
+  private childOf(node: GraphNode, property = "input"): Figure | null {
+    const c = this.connectionTo(node.id, property);
     if (!c) return null;
     const v = this.evalNode(c.from);
     return v.type === "figure" ? v.value : null;
@@ -629,7 +652,7 @@ export class GraphEvaluator {
     const p = this.props(node);
     const base: FigureBase = {
       id: node.id,
-      zindex: num(p.zindex),
+      zindex: num(node.props._layerOrder),
       opacity: clamp(num(p.opacity, 100) / 100, 0, 1),
       blend: "source-over",
     };
@@ -664,7 +687,7 @@ export class GraphEvaluator {
           shape: "square",
           x,
           y,
-          rot: rot + num(p.rotZ),
+          rot,
           size: Math.max(0, num(p.side, 100) / 2),
           color: colorCss(p.color),
           strokeWidth: num(p.strokeWidth, 2),
@@ -718,6 +741,7 @@ export class GraphEvaluator {
           y,
           frequency: num(p.frequency, 2),
           amplitude: num(p.amplitude, 200),
+          speed: num(p.speed, 3),
           color: colorCss(p.color),
         };
         break;
@@ -727,8 +751,16 @@ export class GraphEvaluator {
           kind: "noise",
           x,
           y,
-          scale: num(p.scale, 40),
-          detail: num(p.detail, 4),
+          width: num(p.width, 240),
+          height: num(p.height, 136),
+          period: num(p.period, 80),
+          harmonics: num(p.harmonics, 2),
+          roughness: num(p.roughness, 0.5),
+          amplitude: num(p.amplitude, 1),
+          offset: num(p.offset, 0.5),
+          exponent: num(p.exponent, 1),
+          seed: num(p.seed, 0),
+          mode: p.noiseMode === "color" || p.noiseMode === "tint" ? p.noiseMode : "monochrome",
           speed: num(p.speed, 0.4),
           color: colorCss(p.color),
         };
@@ -743,7 +775,10 @@ export class GraphEvaluator {
           shape: node.type === "Cube" ? "cube" : node.type === "Pyramid" ? "pyramid" : node.type === "Sphere" ? "sphere" : "plane",
           x,
           y,
-          size: Math.max(1, num(node.type === "Plane" ? Math.max(num(p.width, 800), num(p.height, 800)) / 2 : p.size, 200)),
+          size: Math.max(0, num(node.type === "Plane" ? Math.max(num(p.width, 800), num(p.height, 800)) / 2 : p.size, 200)),
+          width: Math.max(0, num(p.width, 800)),
+          height: Math.max(0, num(p.height, 800)),
+          z: num(p.z),
           detail: num(p.detail, node.type === "Plane" ? 8 : 6),
           rotX: num(p.rotX, 20),
           rotY: num(p.rotY, 30),
@@ -751,11 +786,10 @@ export class GraphEvaluator {
           fov: num(p.fov, 60),
           color: colorCss(p.color),
           strokeWidth: num(p.strokeWidth, 2),
-          cull: bool(p.backfaceCulling, true),
         };
         break;
       case "Bouncing":
-        fig = { ...base, kind: "bouncing", x, y, radius: num(p.radius, 60), speed: num(p.speed, 4), bounce: num(p.bounciness, 80), color: colorCss(p.color) };
+        fig = { ...base, kind: "bouncing", x, y, radius: num(p.radius, 60), speed: num(p.speed, 4), bounce: num(p.squash, 80), color: colorCss(p.color) };
         break;
       case "Image":
       case "Video":
@@ -766,12 +800,14 @@ export class GraphEvaluator {
           x,
           y,
           rot,
-          width: num(p.width, 400),
+          width: num(p.width, node.type === "Image" ? 800 : 400),
+          height: num(p.height, 450),
+          fitMode: p.fitMode === "stretch" || p.fitMode === "cover" || p.fitMode === "custom" ? p.fitMode : "fit",
           src: str(p.src ?? node.props.src),
         };
         break;
       case "ISF Parser":
-        fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF shader · load a preset in Properties" };
+        fig = { ...base, kind: "placeholder", x, y, width: 480, label: "ISF: заглушка, шейдеры пока не поддерживаются" };
         break;
       case "Geometry Transform": {
         const child = this.childOf(node);
@@ -779,7 +815,7 @@ export class GraphEvaluator {
         const factor = num(p.scale, 100) / 100;
         const angle = num(p.rot);
         if (child.kind === "wire") {
-          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, rotZ: child.rotZ + angle };
+          fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, width: child.width * factor, height: child.height * factor, rotZ: child.rotZ + angle };
         } else if (child.kind === "grid") {
           fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, spacing: child.spacing * factor, rot: child.rot + angle };
         } else if (child.kind === "instances") {
@@ -807,12 +843,6 @@ export class GraphEvaluator {
         };
         break;
       }
-      case "Blend": {
-        const child = this.childOf(node);
-        if (!child) return null;
-        fig = { ...child, blend: blendOf(p.blendMode), opacity: child.opacity * clamp(num(p.opacity, 100) / 100, 0, 1) };
-        break;
-      }
       default: {
         if (def.family !== "effects" && def.family !== "tools") return null;
         const child = this.childOf(node);
@@ -826,7 +856,9 @@ export class GraphEvaluator {
           else if (typeof v === "string") text[prop.name] = v;
           else if (typeof v === "boolean") params[prop.name] = v ? 1 : 0;
         }
-        fig = { ...base, kind: "effect", effect: node.type, child, params, text, time: this.frame.time };
+        const auxiliaryProperty = node.type === "Mask" ? "mask" : node.type === "Blend" ? "overlay" : node.type === "Displace" ? "map" : "";
+        const auxiliary = auxiliaryProperty ? this.childOf(node, auxiliaryProperty) : null;
+        fig = { ...base, opacity: node.type === "Blend" ? 1 : base.opacity, kind: "effect", effect: node.type, child, auxiliary, params, text, time: this.frame.time };
       }
     }
 
@@ -956,9 +988,9 @@ export class SceneRenderer {
       }
       video.muted = true;
       video.loop = node.props.loop !== false;
-      // Autoplay is only ever attempted muted; the global transport owns play/pause.
-      const autoplay = node.props.autoplay !== false;
-      if (node.bypassed || !autoplay) {
+      // Video is always silent; the node switch and global transport both control playback.
+      const play = node.props.play !== false;
+      if (node.bypassed || !play) {
         if (!video.paused) video.pause();
       } else if (frame.playing) {
         if (video.paused) void video.play().catch(() => undefined);
@@ -1041,7 +1073,7 @@ export class SceneRenderer {
     switch (f.effect) {
       case "Blur": {
         const l = L();
-        if (l) this.blit(ctx, l, `blur(${clamp(P.amount ?? 0, 0, 100) / 2}px)`);
+        if (l) this.blit(ctx, l, `blur(${clamp(P.amount ?? 0, 0, 100)}px)`);
         return;
       }
       case "Chromatic": {
@@ -1075,15 +1107,25 @@ export class SceneRenderer {
       case "Bloom": {
         const l = L();
         if (!l) return;
-        const { c, g } = this.layer(W, H);
-        if ("filter" in g) {
-          g.filter = `blur(${clamp(P.radius ?? 0, 0, 100) / 3}px) contrast(${100 + clamp(P.threshold ?? 0, 0, 100)}%) brightness(${0.6 + clamp(P.intensity ?? 0, 0, 200) / 80})`;
-        }
-        g.drawImage(l, 0, 0);
+        const highlights = this.layer(W, H);
+        highlights.g.drawImage(l, 0, 0);
+        try {
+          const pixels = highlights.g.getImageData(0, 0, highlights.c.width, highlights.c.height);
+          softBloomHighlights(pixels.data, clamp(P.sensitivity ?? 40, 0, 100) / 100);
+          highlights.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        const glow = this.layer(W, H);
+        glow.g.filter = `blur(${clamp(P.radius ?? 0, 0, 100)}px)`;
+        glow.g.drawImage(highlights.c, 0, 0);
         this.blit(ctx, l);
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        ctx.drawImage(c, 0, 0);
+        let intensity = clamp(P.intensity ?? 0, 0, 200) / 100;
+        while (intensity > 0) {
+          ctx.globalAlpha = Math.min(1, intensity);
+          ctx.drawImage(glow.c, 0, 0);
+          intensity -= 1;
+        }
         ctx.restore();
         return;
       }
@@ -1093,6 +1135,14 @@ export class SceneRenderer {
         const buf = this.persistent(this.trails, f.id, W, H);
         const g = buf.getContext("2d")!;
         const decay = clamp(P.decay ?? 80, 0, 100) / 100;
+        const blur = clamp(P.blur ?? 0, 0, 40);
+        if (blur > 0) {
+          const history = this.layer(W, H);
+          history.g.filter = `blur(${blur}px)`;
+          history.g.drawImage(buf, 0, 0);
+          g.globalCompositeOperation = "copy";
+          g.drawImage(history.c, 0, 0);
+        }
         g.globalCompositeOperation = "destination-out";
         g.fillStyle = `rgba(0, 0, 0, ${1 - decay})`;
         g.fillRect(0, 0, W, H);
@@ -1106,28 +1156,33 @@ export class SceneRenderer {
       case "Mask": {
         const l = L();
         if (!l) return;
-        const { c, g } = this.layer(W, H);
-        const invert = T.mode === "invert" || (P.invert ?? 0) > 0.5;
-        if (invert) {
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-          g.globalCompositeOperation = "destination-out";
-          g.drawImage(l, 0, 0);
-        } else if (T.mode === "alpha") {
-          g.drawImage(l, 0, 0);
-          g.globalCompositeOperation = "source-in";
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-        } else {
-          g.drawImage(l, 0, 0);
-          g.globalCompositeOperation = "saturation";
-          g.fillStyle = "#808080";
-          g.fillRect(0, 0, W, H);
-          g.globalCompositeOperation = "source-in";
-          g.fillStyle = "#ffffff";
-          g.fillRect(0, 0, W, H);
-        }
-        this.blit(ctx, c);
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const mask = this.renderLayer(f.auxiliary, W, H, frame);
+        const converted = this.layer(W, H);
+        converted.g.drawImage(mask, 0, 0);
+        try {
+          const pixels = converted.g.getImageData(0, 0, converted.c.width, converted.c.height);
+          maskPixels(pixels.data, T.mode ?? "alpha", (P.invert ?? 0) > 0.5);
+          converted.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        const result = this.layer(W, H);
+        result.g.drawImage(l, 0, 0);
+        result.g.globalCompositeOperation = "destination-in";
+        result.g.drawImage(converted.c, 0, 0);
+        this.blit(ctx, result.c);
+        return;
+      }
+      case "Blend": {
+        const l = L();
+        if (!l) return;
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const upper = this.renderLayer(f.auxiliary, W, H, frame);
+        const result = this.layer(W, H);
+        result.g.drawImage(l, 0, 0);
+        result.g.globalCompositeOperation = blendOf(T.blendMode);
+        result.g.globalAlpha = clamp(P.opacity ?? 100, 0, 100) / 100;
+        result.g.drawImage(upper, 0, 0);
+        this.blit(ctx, result.c);
         return;
       }
       case "Kaleido": {
@@ -1163,6 +1218,12 @@ export class SceneRenderer {
         const th = Math.max(1, Math.floor(H / px));
         const { c, g } = this.layer(tw, th);
         g.drawImage(l, 0, 0, tw, th);
+        const levels = clamp(Math.round(P.colors ?? 12), 2, 64);
+        try {
+          const image = g.getImageData(0, 0, tw, th);
+          for (let i = 0; i < image.data.length; i += 4) for (let channel = 0; channel < 3; channel++) image.data[i + channel] = Math.round(Math.round(image.data[i + channel] / 255 * (levels - 1)) * 255 / (levels - 1));
+          g.putImageData(image, 0, 0);
+        } catch { /* Cross-origin media may disallow pixel reads. */ }
         ctx.save();
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(c, 0, 0, W, H);
@@ -1179,13 +1240,19 @@ export class SceneRenderer {
       case "Displace": {
         const l = L();
         if (!l) return;
-        const amount = P.amount ?? 0;
-        const detail = clamp(P.detail ?? 4, 1, 16);
-        const rows = 6;
-        for (let yy = 0; yy < H; yy += rows) {
-          const dx = amount * Math.sin(yy * 0.012 * detail + f.time * 2.2);
-          ctx.drawImage(l, 0, yy, W, rows, dx, yy, W, rows);
-        }
+        if (!f.auxiliary) { this.blit(ctx, l); return; }
+        const map = this.renderLayer(f.auxiliary, W, H, frame);
+        const result = this.layer(W, H);
+        try {
+          const sourceContext = l.getContext("2d")!, mapContext = map.getContext("2d")!;
+          const width = l.width, height = l.height;
+          const source = sourceContext.getImageData(0, 0, width, height);
+          const coordinates = mapContext.getImageData(0, 0, width, height);
+          const pixels = result.g.createImageData(width, height);
+          pixels.data.set(displacePixels(source.data, coordinates.data, width, height, clamp(P.amountX ?? 0, -400, 400), clamp(P.amountY ?? 0, -400, 400)));
+          result.g.putImageData(pixels, 0, 0);
+        } catch { this.blit(ctx, l); return; }
+        this.blit(ctx, result.c);
         return;
       }
       case "3D Rotate": {
@@ -1193,12 +1260,17 @@ export class SceneRenderer {
         if (!l) return;
         const { c, g } = this.layer(W, H);
         g.translate(W / 2, H / 2);
-        const zoom = (clamp(P.zoom ?? 100, 10, 400) / 100) * (1 + ((P.fov ?? 60) - 60) / 240);
+        const zoom = clamp(P.zoom ?? 100, 10, 400) / 100;
         g.scale(zoom, zoom);
         g.rotate(-(P.rotZ ?? 0) * DEG);
         g.transform(1, 0, -Math.sin((P.rotY ?? 0) * DEG) * 0.6, Math.max(0.08, Math.cos((P.rotX ?? 0) * DEG)), 0, 0);
         g.drawImage(l, -W / 2, -H / 2);
         this.blit(ctx, c);
+        return;
+      }
+      case "ISF Effect": {
+        const l = L();
+        if (l) this.blit(ctx, l);
         return;
       }
       case "Post": {
@@ -1259,20 +1331,22 @@ export class SceneRenderer {
 
   private shapePath(ctx: CanvasRenderingContext2D, f: ShapeFigure): void {
     ctx.beginPath();
-    if (f.shape === "circle") {
-      ctx.arc(0, 0, f.size, 0, TAU);
-    } else if (f.shape === "square") {
+    if (f.shape === "square") {
       const h = f.size;
       const r = Math.min(f.corner, h);
-      ctx.moveTo(-h + r, -h);
-      ctx.lineTo(h - r, -h);
-      ctx.quadraticCurveTo(h, -h, h, -h + r);
-      ctx.lineTo(h, h - r);
-      ctx.quadraticCurveTo(h, h, h - r, h);
-      ctx.lineTo(-h + r, h);
-      ctx.quadraticCurveTo(-h, h, -h, h - r);
-      ctx.lineTo(-h, -h + r);
-      ctx.quadraticCurveTo(-h, -h, -h + r, -h);
+      if (r <= 0) {
+        ctx.rect(-h, -h, 2 * h, 2 * h);
+      } else {
+        ctx.moveTo(-h + r, -h);
+        ctx.lineTo(h - r, -h);
+        ctx.arcTo(h, -h, h, -h + r, r);
+        ctx.lineTo(h, h - r);
+        ctx.arcTo(h, h, h - r, h, r);
+        ctx.lineTo(-h + r, h);
+        ctx.arcTo(-h, h, -h, h - r, r);
+        ctx.lineTo(-h, -h + r);
+        ctx.arcTo(-h, -h, -h + r, -h, r);
+      }
       ctx.closePath();
     } else {
       const n = f.shape === "triangle" ? 3 : f.sides;
@@ -1385,7 +1459,7 @@ export class SceneRenderer {
         ctx.lineWidth = 2 / s;
         ctx.beginPath();
         for (let px = -W / 2; px <= W / 2; px += 4) {
-          const py = f.amplitude * Math.sin(px * 0.018 * f.frequency + frame.time * 3);
+          const py = f.amplitude * Math.sin(px * 0.018 * f.frequency + frame.time * f.speed);
           if (px === -W / 2) ctx.moveTo(px, -py);
           else ctx.lineTo(px, -py);
         }
@@ -1397,19 +1471,23 @@ export class SceneRenderer {
         ctx.save();
         ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
         ctx.scale(s, s);
-        const width = Math.max(0, f.scale) * 6, height = Math.max(0, f.scale) * 3.4;
+        const width = Math.max(0, f.width), height = Math.max(0, f.height);
         if (width && height) {
           const canvas = this.noiseCanvas;
-          if (canvas.width !== 192 || canvas.height !== 110) { canvas.width = 192; canvas.height = 110; }
+          const rasterWidth = Math.max(2, Math.min(512, Math.ceil(width / 2)));
+          const rasterHeight = Math.max(2, Math.min(512, Math.ceil(height / 2)));
+          if (canvas.width !== rasterWidth || canvas.height !== rasterHeight) { canvas.width = rasterWidth; canvas.height = rasterHeight; }
           const noise = canvas.getContext("2d");
           if (noise) {
             const image = noise.createImageData(canvas.width, canvas.height);
-            noiseField(image.data, image.width, image.height, f.detail, frame.time * f.speed);
+            noiseField(image.data, image.width, image.height, { areaWidth: width, areaHeight: height, period: f.period, harmonics: f.harmonics, roughness: f.roughness, amplitude: f.amplitude, offset: f.offset, exponent: f.exponent, seed: f.seed, mode: f.mode, time: frame.time * f.speed });
             noise.putImageData(image, 0, 0);
-            noise.globalCompositeOperation = "source-in";
-            noise.fillStyle = f.color;
-            noise.fillRect(0, 0, canvas.width, canvas.height);
-            noise.globalCompositeOperation = "source-over";
+            if (f.mode === "tint") {
+              noise.globalCompositeOperation = "multiply";
+              noise.fillStyle = f.color;
+              noise.fillRect(0, 0, canvas.width, canvas.height);
+              noise.globalCompositeOperation = "source-over";
+            }
             ctx.imageSmoothingEnabled = true;
             ctx.drawImage(canvas, -width / 2, -height / 2, width, height);
           }
@@ -1425,11 +1503,7 @@ export class SceneRenderer {
         ctx.strokeStyle = f.color;
         ctx.lineWidth = f.strokeWidth / s;
         ctx.lineCap = "round";
-        const base = ctx.globalAlpha;
         for (const [i, j] of wireGeometry(f.shape, f.detail).edges) {
-          const z = (pts[i].z + pts[j].z) / 2;
-          if (f.cull && z < 0) continue;
-          ctx.globalAlpha = base * (0.25 + 0.75 * ((z + 1.8) / 3.6));
           ctx.beginPath();
           ctx.moveTo(pts[i].x, -pts[i].y);
           ctx.lineTo(pts[j].x, -pts[j].y);
@@ -1469,12 +1543,16 @@ export class SceneRenderer {
         if (el && ready) {
           const nw = f.mediaType === "image" ? (el as HTMLImageElement).naturalWidth : (el as HTMLVideoElement).videoWidth;
           const nh = f.mediaType === "image" ? (el as HTMLImageElement).naturalHeight : (el as HTMLVideoElement).videoHeight;
-          const w = f.width * s;
-          const h = (w * nh) / nw;
           ctx.save();
           ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
           ctx.rotate(-f.rot * DEG);
-          ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          if (f.mediaType === "image") {
+            const r = imagePlacement(f.fitMode, nw, nh, W * s, H * s, f.width * s, f.height * s);
+            if (r.dw > 0 && r.dh > 0) ctx.drawImage(el, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+          } else {
+            const w = f.width * s, h = (w * nh) / nw;
+            if (w > 0 && h > 0) ctx.drawImage(el, -w / 2, -h / 2, w, h);
+          }
           ctx.restore();
           return;
         }

@@ -25,6 +25,8 @@ interface TopBarProps {
   onImport: () => void;
   onExportProject: () => void;
   onRandomize: () => void;
+  onRandomParameters: () => void;
+  onRandomNodes: () => void;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
@@ -147,6 +149,8 @@ export function TopBar(props: TopBarProps) {
     exportProject: { icon: "download", label: "Экспорт проекта (.nod)", action: props.onExportProject },
     undo: { icon: "undo", label: "Отменить", action: props.onUndo, shortcut: "⌘Z", disabled: !props.canUndo },
     redo: { icon: "redo", label: "Повторить", action: props.onRedo, shortcut: "⇧⌘Z", disabled: !props.canRedo },
+    randomParameters: { icon: "dice", label: "Рандом параметров", action: props.onRandomParameters },
+    randomNodes: { icon: "dice", label: "Рандом узлов", action: props.onRandomNodes },
     randomize: { icon: "dice", label: "Случайный граф", action: props.onRandomize, shortcut: "⌘E" },
     home: { icon: "home", label: "Домашний вид", action: props.onHomeView, shortcut: "H" },
     snap: { icon: "grid", label: `${props.snap ? "Отключить" : "Включить"} привязку к сетке`, action: props.onToggleSnap, shortcut: "G" },
@@ -359,7 +363,7 @@ export function TopBar(props: TopBarProps) {
               {(["new", "open", "save", "saveAs", "import", "exportProject"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Правка</div>
-              {(["undo", "redo", "randomize"] as QuickActionId[]).map(mainItem)}
+              {(["undo", "redo", "randomParameters", "randomNodes", "randomize"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Вид</div>
               {(["home", "snap", "autosave", "settings", "midi", "audio"] as QuickActionId[]).map(mainItem)}

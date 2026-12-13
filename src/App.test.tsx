@@ -44,6 +44,86 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("duplicates a marquee selection with its internal wires and reselects it from the remembered frame", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
+      { id: "wave", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },
+      { id: "circle", type: "Circle", shape: "circle", x: 520, y: 250, props: {} },
+      { id: "bloom", type: "Bloom", shape: "circle", x: 640, y: 310, props: {} },
+    ], connections: [{ id: "one", from: "wave", to: "circle", property: "radius" }, { id: "two", from: "circle", to: "bloom", property: "input" }] } }));
+    const { container } = render(<App />);
+    const canvas = container.querySelector("[data-graph-canvas]")!;
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 520, clientY: 220 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 1040, clientY: 560 });
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(3);
+    expect(container.querySelector("[data-selection-frame-header]")?.textContent).toContain("Область выделения");
+    fireEvent.click(screen.getByLabelText("Дублировать область"));
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(3);
+    await waitFor(() => expect(stored().graph.nodes).toHaveLength(6), { timeout: 3000 });
+    const graph = stored().graph, copies = graph.nodes.slice(3);
+    const offsets = copies.map((n, i) => [n.x - graph.nodes[i].x, n.y - graph.nodes[i].y]);
+    expect(offsets.every(([x, y]) => x === 0 && y === offsets[0][1])).toBe(true);
+    const originalBottom = Math.max(...graph.nodes.slice(0, 3).map((node) => node.y + 28 + 28));
+    const copiedFrameTop = Math.min(...copies.map((node) => node.y - 28 - 28));
+    expect(copiedFrameTop).toBeGreaterThan(originalBottom);
+    expect(graph.connections).toHaveLength(4);
+    expect(graph.connections.some((c) => c.from === copies[0].id && c.to === copies[1].id)).toBe(true);
+    expect(graph.connections.some((c) => c.from === copies[1].id && c.to === copies[2].id)).toBe(true);
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 1200, clientY: 180 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 1200, clientY: 180 });
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(0);
+    const header = container.querySelector('[data-group-box][data-frame-active="false"] [data-selection-frame-header]')!;
+    fireEvent.pointerDown(header, { button: 0, clientX: 600, clientY: 300 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 600, clientY: 300 });
+    expect([...container.querySelectorAll("[data-node-id].selected")].map((n) => n.getAttribute("data-node-id"))).toEqual(["wave", "circle", "bloom"]);
+  });
+
+  it("selects and duplicates a persisted frame through its header", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
+      { id: "circle", type: "Circle", shape: "circle", x: 450, y: 240, props: {} },
+      { id: "bloom", type: "Bloom", shape: "circle", x: 650, y: 240, props: {} },
+    ], connections: [{ id: "wire", from: "circle", to: "bloom", property: "input" }], frames: [{ id: "frame", label: "Группа", nodeIds: ["circle", "bloom"] }] } }));
+    const { container } = render(<App />);
+    const title = container.querySelector("[data-frame-title]")!;
+    fireEvent.pointerDown(title, { button: 0, clientX: 500, clientY: 280 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 500, clientY: 280 });
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("Дублировать рамку"));
+    await waitFor(() => expect(stored().graph.nodes).toHaveLength(4), { timeout: 3000 });
+    expect(stored().graph.connections).toHaveLength(2);
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(2);
+  });
+
+  it("creates a centered random source without wiring position or rotation", async () => {
+    render(<App />);
+    menu("Случайный граф");
+    await waitFor(() => {
+      const graph = stored().graph;
+      const source = graph.nodes[2];
+      expect(source.props.x).toBe(0);
+      expect(source.props.y).toBe(0);
+      for (const name of ["z", "rot", "rotX", "rotY", "rotZ"]) if (name in source.props) expect(source.props[name]).toBe(0);
+      expect(graph.connections.filter((wire) => wire.to === source.id).map((wire) => wire.property)).not.toContain("x");
+      expect(graph.connections.filter((wire) => wire.to === source.id).map((wire) => wire.property)).not.toContain("y");
+    }, { timeout: 3000 });
+  });
+
+  it("places a library node at the exact double-click position, even when another node is nearby", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Manual", graph: { nodes: [
+      { id: "old", type: "Circle", shape: "circle", x: 600, y: 138, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    fireEvent.doubleClick(container.querySelector("[data-graph-canvas]")!, { button: 0, clientX: 901, clientY: 241 });
+    const tile = [...container.querySelectorAll("[data-node-tile]")].find((element) => element.textContent?.trim() === "Число");
+    expect(tile).toBeDefined();
+    fireEvent.click(tile!);
+    await waitFor(() => {
+      const added = stored().graph.nodes.find((node) => node.type === "Number");
+      expect(added?.x).toBeCloseTo(901 / 1.5, 8);
+      expect(added?.y).toBeCloseTo((241 - 34) / 1.5, 8);
+    }, { timeout: 3000 });
+    expect(container.querySelector("[data-node-library]")).toBeNull();
+  });
+
   it("creates and deletes a node and removes connections attached to a deleted node", async () => {
     const { container } = render(<App />);
     await waitForSave();
@@ -117,7 +197,7 @@ describe("the actual editor", () => {
     fireEvent.doubleClick(radius.querySelector('[data-live-value="radius"]')!);
     await waitFor(() => {
       const graph = stored().graph;
-      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(120);
+      expect(graph.nodes.find((n) => n.id === "n-circle")!.props.radius).toBe(0);
       expect(graph.connections.some((c) => c.id === "c-wave-radius")).toBe(true);
     }, { timeout: 3000 });
     expect(radius.querySelector('[data-live-value="radius"]')).not.toBeNull();
@@ -519,8 +599,8 @@ describe("the actual editor", () => {
     expect((quick().querySelector('[data-quick-action="undo"]') as HTMLButtonElement).disabled).toBe(true);
     expect((quick().querySelector('[data-quick-action="redo"]') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTitle("Главное меню"));
-    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(20);
-    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(20);
+    expect(view.container.querySelectorAll('[data-menu-action]')).toHaveLength(22);
+    expect(view.container.querySelectorAll('[data-menu-action] button[aria-pressed]')).toHaveLength(22);
     fireEvent.click(screen.getByLabelText("Закрепить: Включить привязку к сетке"));
     fireEvent.click(screen.getByLabelText("Открепить: Отменить"));
     expect(quick().querySelector('[data-quick-action="undo"]')).toBeNull();

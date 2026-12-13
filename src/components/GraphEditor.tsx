@@ -1,8 +1,11 @@
+import { nodeVisualFamily } from "../lib/nodeAppearance";
+import { fitGraphZoom, stepGraphZoom } from "../lib/graphZoom";
+import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
-import { bindNodePreview, bindWireColor } from "../lib/liveInspection";
+import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
@@ -35,6 +38,7 @@ interface GraphEditorProps {
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onDuplicate: (id: string) => void;
+  onDuplicateGroup: (ids: string[]) => void;
   onReplace: (id: string) => void;
   onOpenLibraryAt: (world: Vec2) => void;
   onRequestLibrary: (fromId: string, point: Vec2) => void;
@@ -62,16 +66,17 @@ export function nodeBox(node: GraphNode): { w: number; h: number } {
 
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
-  color: "цвет", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "прозрачность",
+  color: "цвет", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "непрозрачность",
   scale: "масштаб", gain: "усиление", decay: "затухание", blur: "размытие", intensity: "интенсивность",
-  threshold: "порог", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
+  sensitivity: "чувствительность", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
   phase: "фаза", increment: "шаг", speed: "скорость", count: "количество", columns: "столбцы", rows: "строки",
+  mask: "маска", overlay: "верхнее изображение", map: "карта смещения", amountX: "смещение X", amountY: "смещение Y", fitMode: "режим вписывания", period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",
   segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "сглаживание", strength: "сила", angle: "угол",
   falloff: "спад", mode: "режим", blendMode: "смешивание", front: "спереди", useScene: "вся сцена", sample: "выборка",
-  backfaceCulling: "скрытие граней", outline: "контур", bounciness: "упругость", wrap: "замыкание", cc: "CC",
+  backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
   channel: "канал", floor: "пол", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
 
@@ -203,7 +208,7 @@ function WireLine({ path, stroke, marker, sourceId, colored, scene }: { path: st
 }
 
 function AudioThumb() {
-  return <Icon name="audio" size={18} className="text-white/75" />;
+  return <Icon name="audio" size={50.4} viewBox="2 2 20 20" className="text-white/75" />;
 }
 
 function NodePreview({ node }: { node: GraphNode }) {
@@ -218,7 +223,7 @@ function NoiseThumb() {
     [],
   );
   return (
-    <div className="grid grid-cols-4 gap-[2.5px] px-0.5" aria-hidden="true">
+    <div className="grid grid-cols-4 gap-[2.5px]" style={{ transform: "scale(2.35)" }} aria-hidden="true">
       {dots.map((dot, i) => (
         <span
           key={i}
@@ -232,7 +237,7 @@ function NoiseThumb() {
 
 function WaveThumb() {
   return (
-    <svg viewBox="0 0 44 14" className="h-6 w-10 overflow-visible" aria-hidden="true">
+    <svg viewBox="0 0 44 14" className="h-6 w-[50px] overflow-visible" aria-hidden="true">
       <path
         className="node-wave-line"
         d="M-2 7c3-6.5 6-6.5 9 0s6 6.5 9 0 6-6.5 9 0 6 6.5 9 0 6-6.5 9 0"
@@ -246,13 +251,24 @@ function WaveThumb() {
 }
 
 function CounterThumb() {
-  return <Icon name="counter" size={18} className="text-white/75" />;
+  return <Icon name="counter" size={50.4} viewBox="2 2 20 20" className="text-white/75" />;
+}
+
+function ColorDot({ node }: { node: GraphNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => ref.current ? bindNodeColor(node.id, ref.current) : undefined, [node.id]);
+  const fallback = node.type === "Color"
+    ? `hsl(${Number(node.props.hue ?? 130)} ${Number(node.props.saturation ?? 78)}% ${Number(node.props.luminosity ?? 62)}%)`
+    : String(node.props.inputColor ?? "#a3f0b0");
+  return <span ref={ref} data-node-color className="block rounded-full" style={{ width: 50.4, height: 50.4, background: fallback }} />;
 }
 
 function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }) {
   const def = NODE_MAP[node.type];
   const icon = node.icon ?? def?.icon ?? "circle";
   const fill = node.fill ?? def?.accent ?? "none";
+
+  if (def?.outputs === "color") return <ColorDot node={node} />;
 
   if (icon === "dot") {
     const hslDot =
@@ -274,8 +290,8 @@ function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }
       <span
         className="block rounded-full"
         style={{
-          width: large ? 13 : 12,
-          height: large ? 13 : 12,
+          width: large ? 13 : 50.4,
+          height: large ? 13 : 50.4,
           background: dotColor,
           boxShadow: fill === "green" ? "0 0 12px rgba(141,245,163,.65)" : "0 0 12px rgba(70,140,255,.4)",
         }}
@@ -291,7 +307,7 @@ function NodeGlyph({ node, large = false }: { node: GraphNode; large?: boolean }
     if (node.type === "Wave") return <WaveThumb />;
   }
 
-  return <Icon name={icon} size={large ? 16 : 19} strokeWidth={1.3} className="text-white/85" />;
+  return <Icon name={icon} size={large ? 16 : 50.4} viewBox={large ? "0 0 24 24" : "2 2 20 20"} strokeWidth={1.3} className="text-white/85" />;
 }
 
 function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: boolean; hovered: boolean }) {
@@ -304,16 +320,16 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
       : "0 0 0 1px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06), 0 10px 24px -14px rgba(0,0,0,.95)",
   } as const;
 
-  if (node.expanded || node.shape === "rounded") {
-    return <div className={`${base} rounded-[16px] border`} style={commonStyle} />;
+  const family = nodeVisualFamily(node.type);
+  if (node.expanded || family === "effect") {
+    return <div data-node-body className={`${base} rounded-[12px] border`} style={commonStyle} />;
   }
-  if (node.shape === "circle") {
-    return <div className={`${base} rounded-full border`} style={commonStyle} />;
+  if (family === "source2d") {
+    return <div data-node-body className={`${base} rounded-full border`} style={commonStyle} />;
   }
-  const points =
-    node.shape === "hex" ? "50,3 93,26 93,74 50,97 7,74 7,26" : node.shape === "triangle" ? "50,5 95,92 5,92" : "50,3 97,50 50,97 3,50";
+  const points = family === "source3d" ? "50,3 93,26 93,74 50,97 7,74 7,26" : "18,3 82,3 97,18 97,82 82,97 18,97 3,82 3,18";
   return (
-    <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" aria-hidden="true">
+    <svg data-node-body className="absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" aria-hidden="true">
       <polygon
         points={points}
         fill="#0c0e0d"
@@ -375,13 +391,14 @@ export function GraphNodeCard({
   return (
     <div
       data-node-id={node.id}
+      data-node-family={nodeVisualFamily(node.type)}
       className={`node-shell group/node absolute select-none ${selected ? "selected" : ""}`}
       style={{
         left: node.x - box.w / 2,
         top: node.y - box.h / 2,
         width: box.w,
         height: box.h,
-        opacity: node.bypassed ? 0.45 : dimmed ? 0.32 : 1,
+        opacity: dimmed ? 0.32 : 1,
         transition: "opacity 120ms ease",
         zIndex: selected ? 8 : 4,
       }}
@@ -403,25 +420,12 @@ export function GraphNodeCard({
       {isTarget && (
         <span className="pointer-events-none absolute -inset-2.5 rounded-full border border-[var(--accent)]/90 bg-[var(--accent)]/5 shadow-[0_0_26px_rgba(163,240,176,.3)]" />
       )}
-      <NodeBody node={node} selected={selected} hovered={hot} />
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-        {expanded ? (
-          <NodePreview node={node} />
-        ) : hot ? (
-          <span className="max-w-[104px] truncate px-1 text-center text-[12px] font-medium text-white/90">
-            {def?.label ?? node.type}
-          </span>
-        ) : (
-          <NodeGlyph node={node} />
-        )}
+      <div className="absolute inset-0" style={{ opacity: node.bypassed ? 0.45 : 1 }}>
+        <NodeBody node={node} selected={selected} hovered={hot} />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
+          {expanded ? <NodePreview node={node} /> : <NodeGlyph node={node} />}
+        </div>
       </div>
-
-      {node.bypassed && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="absolute inset-0 rounded-full bg-black/30" />
-          <span className="text-[20px] leading-none text-white/80">ø</span>
-        </span>
-      )}
 
       {canLink && (
         <>
@@ -502,21 +506,19 @@ export function GraphNodeCard({
         </div>
       )}
 
-      {numeric.length > 0 && (
+      {visiblePorts.length > 0 && (
         <div data-param-ports className="absolute z-20" style={{ left: -5, top: box.h }}>
-          {visiblePorts.length === 0 ? (
-            <span data-param-count className="pointer-events-none whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[10px] text-white/55">параметры: {numeric.length}</span>
-          ) : visiblePorts.map((prop) => (
+          {visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
-              title={`${PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
+              title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
               className="flex h-5 w-max items-center gap-1 whitespace-nowrap rounded bg-[#101313]/95 pr-1.5 text-[10px] text-white/80">
               <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/55"}`} />
-              <span>{PROP_RU[prop.name] ?? prop.name}</span>
+              <span>{rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}</span>
             </div>
           ))}
         </div>
       )}
-      <span className="pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80 opacity-0 transition group-hover/node:opacity-100" style={{ top: box.h + (numeric.length ? Math.max(1, visiblePorts.length) * 20 : 0) + 12 }}>
+      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + visiblePorts.length * 20 + 3 }}>
         {def?.label ?? node.type}
       </span>
     </div>
@@ -541,6 +543,7 @@ export function GraphEditor({
   onToggleBypass,
   onToggleExpand,
   onDuplicate,
+  onDuplicateGroup,
   onReplace,
   onOpenLibraryAt,
   onRequestLibrary,
@@ -589,6 +592,7 @@ export function GraphEditor({
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [insertionMenu]);
   const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
+  const [marqueeFrame, setMarqueeFrame] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<{ id: string; label: string } | null>(null);
@@ -629,13 +633,15 @@ export function GraphEditor({
       event.preventDefault();
       const rect = root.getBoundingClientRect();
       const current = viewRef.current;
-      const factor = Math.exp(-event.deltaY * 0.0012);
-      const scale = Math.max(0.32, Math.min(1.9, current.scale * factor));
+      if (!event.deltaY) return;
+      const scale = stepGraphZoom(current.scale, event.deltaY < 0 ? 1 : -1);
       const px = event.clientX - rect.left;
       const py = event.clientY - rect.top;
       const worldX = (px - current.x) / current.scale;
       const worldY = (py - current.y) / current.scale;
-      onViewChange({ scale, x: px - worldX * scale, y: py - worldY * scale });
+      const next = { scale, x: px - worldX * scale, y: py - worldY * scale };
+      viewRef.current = next;
+      onViewChange(next);
     };
     root.addEventListener("wheel", onWheel, { passive: false });
     return () => root.removeEventListener("wheel", onWheel);
@@ -709,7 +715,9 @@ export function GraphEditor({
             return sx + halfW >= minX && sx - halfW <= maxX && sy + halfH >= minY && sy - halfH <= maxY;
           })
         .map((node) => node.id);
-      onSelect(additive ? [...new Set([...selectedIds, ...hits])] : hits);
+      const next = additive ? [...new Set([...selectedIds, ...hits])] : hits;
+      onSelect(next);
+      if (Math.hypot(end.x - start.x, end.y - start.y) > 3 && next.length) setMarqueeFrame(next);
       setMarquee(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -848,6 +856,7 @@ export function GraphEditor({
   const beginFrameDrag = (event: ReactPointerEvent, ids: string[]) => {
     if (event.button !== 0 || (event.target as Element).closest("button, input")) return;
     event.preventDefault(); event.stopPropagation();
+    onSelect(ids);
     const startX = event.clientX, startY = event.clientY;
     setDragOffset({ ids, dx: 0, dy: 0 });
     const move = (e: PointerEvent) => setDragOffset({ ids, dx: (e.clientX - startX) / viewRef.current.scale, dy: (e.clientY - startY) / viewRef.current.scale });
@@ -910,6 +919,13 @@ export function GraphEditor({
     onOpenLibraryAt(toWorld(event.clientX, event.clientY));
   };
 
+  const openAtDoubleClick = (event: ReactMouseEvent) => {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest("[data-node-id], [data-wire], [data-wire-label], [data-graph-frame], [data-wire-menu], [data-wire-actions], [data-wire-insert-menu], [data-target-menu], [data-node-menu], button, input, select, textarea, a")) return;
+    event.preventDefault();
+    onOpenLibraryAt(toWorld(event.clientX, event.clientY));
+  };
+
   const onNodeContext = (node: GraphNode, event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -938,7 +954,7 @@ export function GraphEditor({
     const maxY = Math.max(...ys) + 90;
     const width = root.clientWidth;
     const height = root.clientHeight;
-    const scale = Math.max(0.4, Math.min(1.15, Math.min((width - 120) / (maxX - minX), (height - 180) / (maxY - minY))));
+    const scale = fitGraphZoom(Math.min((width - 120) / (maxX - minX), (height - 180) / (maxY - minY)));
     onViewChange({
       scale,
       x: (width - (maxX - minX) * scale) / 2 - minX * scale,
@@ -946,12 +962,12 @@ export function GraphEditor({
     });
   };
 
-  const zoomBy = (factor: number) => {
+  const zoomBy = (direction: 1 | -1) => {
     const root = rootRef.current;
     if (!root) return;
     const cx = root.clientWidth / 2;
     const cy = root.clientHeight / 2;
-    const scale = Math.max(0.32, Math.min(1.9, view.scale * factor));
+    const scale = stepGraphZoom(view.scale, direction);
     const worldX = (cx - view.x) / view.scale;
     const worldY = (cy - view.y) / view.scale;
     onViewChange({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
@@ -965,20 +981,32 @@ export function GraphEditor({
     ? compatibleProps(nodeById.get(targetMenu.from)?.type ?? "", nodeById.get(targetMenu.to)?.type ?? "")
     : [];
 
-  const selectionNodes = graph.nodes
-    .filter((node) => selectedIds.includes(node.id))
+  const displayMembers = (ids: string[]) => graph.nodes
+    .filter((node) => ids.includes(node.id))
     .map((node) => ({ ...node, x: node.x + (offsetMap.get(node.id)?.x ?? 0), y: node.y + (offsetMap.get(node.id)?.y ?? 0) }));
-  const showGroupBox = selectionNodes.length >= 2 || (Boolean(selectionLabel) && selectionNodes.length >= 1);
-  const selectionBox = showGroupBox
-    ? (() => {
-        const pad = 28;
-        const left = Math.min(...selectionNodes.map((node) => node.x - nodeBox(node).w / 2)) - pad;
-        const right = Math.max(...selectionNodes.map((node) => node.x + nodeBox(node).w / 2)) + pad;
-        const top = Math.min(...selectionNodes.map((node) => node.y - nodeBox(node).h / 2)) - pad;
-        const bottom = Math.max(...selectionNodes.map((node) => node.y + nodeBox(node).h / 2)) + pad;
-        return { left, top, width: right - left, height: bottom - top };
-      })()
-    : null;
+  const selectionNodes = displayMembers(selectedIds);
+  const rememberedNodes = displayMembers(marqueeFrame);
+  const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+  const savedSelection = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, selectedIds));
+  const savedRemembered = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, rememberedNodes.map((node) => node.id)));
+  const selectionBox = (selectionNodes.length >= 2 || (selectionNodes.length >= 1 && (Boolean(selectionLabel) || sameMembers(marqueeFrame, selectedIds)))) && !savedSelection ? selectionNodes : [];
+  const rememberedBox = rememberedNodes.length && !savedRemembered && !sameMembers(rememberedNodes.map((node) => node.id), selectedIds) ? rememberedNodes : [];
+  const selectionFrame = (members: GraphNode[], active: boolean) => {
+    if (!members.length) return null;
+    const ids = members.map((node) => node.id), pad = 28;
+    const left = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - pad;
+    const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad;
+    const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
+    const bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
+    return <div data-group-box data-frame-active={active} className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]" style={{ left, top, width: right - left, height: bottom - top }}>
+      {["top", "bottom", "left", "right"].map((edge) => <div key={edge} data-selection-frame-edge={edge} className="pointer-events-auto absolute" style={edge === "top" ? { left: 0, right: 0, top: -4, height: 8 } : edge === "bottom" ? { left: 0, right: 0, bottom: -4, height: 8 } : edge === "left" ? { left: -4, top: 0, bottom: 0, width: 8 } : { right: -4, top: 0, bottom: 0, width: 8 }} onPointerDown={(event) => beginFrameDrag(event, ids)} />)}
+      <div data-selection-frame-header className="pointer-events-auto absolute -top-8 left-2 flex items-center gap-2 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => beginFrameDrag(event, ids)}>
+        <span>{active && selectionLabel ? selectionLabel : "Область выделения"}</span>
+        <button type="button" aria-label="Дублировать область" title="Дублировать область" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
+      </div>
+      {active && <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(ids); setMarqueeFrame([]); }}>В рамку</button>}
+    </div>;
+  };
 
   const tempWirePath = (from: GraphNode, to: Vec2) =>
     getWireGeometry(from, { ...from, id: "__pending__", x: to.x, y: to.y, size: 0 }).path;
@@ -988,9 +1016,11 @@ export function GraphEditor({
   return (
     <div
       ref={rootRef}
+      data-graph-canvas
       className="absolute inset-0 overflow-hidden bg-[#080a09] text-white"
       onPointerDown={beginCanvasPointer}
       onContextMenu={openEmptyMenu}
+      onDoubleClick={openAtDoubleClick}
       style={{ touchAction: "none", cursor: panReady ? "grab" : undefined }}
     >
       {editorBackground !== "image" && (
@@ -1106,7 +1136,7 @@ export function GraphEditor({
               data-wire-label={connection.id}
               role="group"
               tabIndex={0}
-              aria-label={`Связь: ${PROP_RU[connection.property] ?? connection.property}`}
+              aria-label={`Связь: ${rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}`}
               onPointerDown={(event) => { lastWirePointer.current = event.pointerType; if (event.button !== 1) event.stopPropagation(); }}
               onPointerMove={(event) => hoverConnection(connection.id, event)}
               onPointerLeave={(event) => leaveConnection(connection.id, event)}
@@ -1125,7 +1155,7 @@ export function GraphEditor({
               {previous !== null && (
                 <button type="button" aria-label="Предыдущее свойство связи" title="Предыдущее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, previous)}>←</button>
               )}
-              <span data-wire-property className="px-0.5">{PROP_RU[connection.property] ?? connection.property}</span>
+              <span data-wire-property className="px-0.5">{rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}</span>
               {next !== null && (
                 <button type="button" aria-label="Следующее свойство связи" title="Следующее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, next)}>→</button>
               )}
@@ -1141,25 +1171,14 @@ export function GraphEditor({
           return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, frame.nodeIds)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
             <div className="absolute left-2 -top-8 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80">
               {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Дублировать рамку" title="Дублировать рамку" onClick={(event) => { event.stopPropagation(); onDuplicateGroup(frame.nodeIds); }}><Icon name="copy" size={13} /></button>
               <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Удалить рамку" title="Удалить рамку, оставив узлы" onClick={(event) => { event.stopPropagation(); onDeleteFrame(frame.id); }}>×</button>
             </div>
           </div>;
         })}
 
-        {selectionBox && (
-          <div
-            data-group-box
-            className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]"
-            style={selectionBox}
-          >
-            <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(selectionNodes.map((node) => node.id)); }}>В рамку</button>
-            {selectionLabel && (
-              <span className="absolute -top-6 left-4 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#0d1410]/95 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent)]/80">
-                {selectionLabel}
-              </span>
-            )}
-          </div>
-        )}
+        {selectionFrame(rememberedBox, false)}
+        {selectionFrame(selectionBox, true)}
 
         {graph.nodes.map((node) => {
           const offset = offsetMap.get(node.id);
@@ -1336,7 +1355,7 @@ export function GraphEditor({
                   onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name); onPendingLinkChange(null); setTargetMenu(null); }}
                   className={`flex min-w-0 items-center justify-between gap-1 rounded-md px-1 text-left hover:bg-white/[0.07] ${occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:text-white"}`}
                   style={{ fontSize: compact ? 9 : 12 }} title={occupied ? `${prop.name} · занято` : prop.name}>
-                  <span className="min-w-0 truncate">{PROP_RU[prop.name] ?? prop.name}</span>
+                  <span className="min-w-0 truncate">{rotationLabel(prop.name, nodeById.get(targetMenu.to)?.type ?? "") ?? PROP_RU[prop.name] ?? prop.name}</span>
                   {!compact && <span className="shrink-0 font-mono text-[10px] text-white/30">{occupied ? "занято" : prop.type}</span>}
                 </button>;
               })}
@@ -1348,13 +1367,13 @@ export function GraphEditor({
       })()}
 
       <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-lg border border-white/10 bg-[#111413]/90 p-1 shadow-lg backdrop-blur">
-        <button type="button" onClick={() => zoomBy(1.2)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Приблизить">
-          <Icon name="plus" size={12} />
-        </button>
-        <button type="button" onClick={() => zoomBy(1 / 1.2)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Отдалить">
+        <button type="button" onClick={() => zoomBy(-1)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Отдалить">
           <Icon name="minus" size={12} />
         </button>
-        <span className="w-9 text-center font-mono text-[11px] text-white/50">{Math.round(view.scale * 100)}%</span>
+        <span data-graph-zoom className="w-9 text-center font-mono text-[11px] text-white/50">{Math.round(view.scale * 100)}%</span>
+        <button type="button" onClick={() => zoomBy(1)} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Приблизить">
+          <Icon name="plus" size={12} />
+        </button>
         <span className="h-3 w-px bg-white/10" />
         <button type="button" onClick={fitView} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Показать весь граф (H)">
           <Icon name="home" size={12} />

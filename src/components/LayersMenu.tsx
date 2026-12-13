@@ -249,7 +249,7 @@ export function LayersPanel({ chains, activeId, onSelect, onPreviewOrder, onReor
             data-layer-row={chain.id}
             onClick={() => onSelect(chain.id)}
             className={`layers-edit-row ${activeId === chain.id ? "is-active" : ""} ${drag?.id === chain.id ? "is-dragging" : ""}`}
-            style={{ gridTemplateColumns: wide ? "22px minmax(90px, 1fr) minmax(208px, 242px) 24px 24px" : "22px minmax(0, 1fr) 24px 24px" }}
+            style={{ gridTemplateColumns: wide ? "22px minmax(90px, 1fr) minmax(310px, 350px) 24px 24px" : "22px minmax(0, 1fr) 24px 24px" }}
           >
             <button
               type="button"
@@ -299,6 +299,9 @@ export function LayersPanel({ chains, activeId, onSelect, onPreviewOrder, onReor
 function LayerFields({ chain, onUpdate }: { chain: LayerChain; onUpdate: (id: string, patch: Record<string, number | string | boolean>) => void }) {
   return (
     <div className="flex min-w-0 items-center gap-2" onClick={(event) => event.stopPropagation()}>
+      <button type="button" data-layer-order-down={chain.id} title="Уменьшить порядок слоя" aria-label={`${chain.label}: уменьшить порядок слоя`} onClick={() => onUpdate(chain.id, { _layerOrder: Math.max(-1000, chain.order - 1) })} className="compact-icon-button">−</button>
+      <LayerOrderInput chain={chain} onUpdate={onUpdate} />
+      <button type="button" data-layer-order-up={chain.id} title="Увеличить порядок слоя" aria-label={`${chain.label}: увеличить порядок слоя`} onClick={() => onUpdate(chain.id, { _layerOrder: Math.min(1000, chain.order + 1) })} className="compact-icon-button">+</button>
       <input data-layer-opacity={chain.id} type="range" aria-label={`${chain.label}: непрозрачность слоя`} title="Непрозрачность слоя после настроек нод" min={0} max={100} value={chain.opacity} onChange={(event) => onUpdate(chain.id, { _layerOpacity: Number(event.target.value) })} className="h-1 w-12 min-w-5 flex-1 cursor-pointer accent-[#a3f0b0]" />
       <span className="w-8 shrink-0 text-right font-mono text-[11px] text-white/60">{chain.opacity}%</span>
       <select data-layer-blend={chain.id} aria-label={`${chain.label}: режим наложения`} title="Режим наложения слоя" value={chain.blend} onChange={(event) => onUpdate(chain.id, { _layerBlend: event.target.value })} className="h-6 w-[108px] shrink-0 rounded border border-white/10 bg-[#151817] pl-1.5 text-[12px] text-white/80 outline-none focus:border-[var(--accent)]/50">
@@ -306,4 +309,16 @@ function LayerFields({ chain, onUpdate }: { chain: LayerChain; onUpdate: (id: st
       </select>
     </div>
   );
+}
+
+function LayerOrderInput({ chain, onUpdate }: { chain: LayerChain; onUpdate: (id: string, patch: Record<string, number | string | boolean>) => void }) {
+  const [draft, setDraft] = useState(String(chain.order));
+  const editing = useRef(false);
+  useEffect(() => { if (!editing.current) setDraft(String(chain.order)); }, [chain.order]);
+  return <input data-layer-order={chain.id} type="number" min={-1000} max={1000} step={1} aria-label={`${chain.label}: порядок слоя`} title="Порядок слоя: больше — выше" value={draft} onFocus={() => { editing.current = true; }} onChange={(event) => setDraft(event.target.value)} onBlur={() => {
+    editing.current = false;
+    const value = draft === "" || !Number.isFinite(Number(draft)) ? chain.order : Math.max(-1000, Math.min(1000, Math.round(Number(draft))));
+    setDraft(String(value));
+    if (value !== chain.order) onUpdate(chain.id, { _layerOrder: value });
+  }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className="h-6 w-14 shrink-0 rounded border border-white/10 bg-[#151817] px-1 text-[11px] text-white/80" />;
 }

@@ -1,7 +1,9 @@
+import { validPreviewFrame, type PreviewFrame } from "./previewFrame";
+
 export type EditorBackground = "dots" | "grid" | "image" | "animated";
 
 export const QUICK_ACTION_IDS = [
-  "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize",
+  "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize", "randomParameters", "randomNodes",
   "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
 ] as const;
 export type QuickActionId = typeof QUICK_ACTION_IDS[number];
@@ -12,6 +14,7 @@ export interface UiPrefs {
   bgImage: string | null;
   accent: string;
   pinnedActions: QuickActionId[];
+  previewFrame: PreviewFrame | null;
 }
 
 export const ACCENT_PRESETS = [
@@ -30,6 +33,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   bgImage: null,
   accent: ACCENT_PRESETS[0],
   pinnedActions: ["undo", "redo"],
+  previewFrame: null,
 };
 
 const PREFS_KEY = "nodatu-ui-prefs-v1";
@@ -44,6 +48,7 @@ export function readPrefs(): UiPrefs {
         ? (parsed.background as EditorBackground)
         : "dots",
       bgImage: typeof parsed.bgImage === "string" ? parsed.bgImage : null,
+      previewFrame: validPreviewFrame(parsed.previewFrame) ? parsed.previewFrame : null,
       pinnedActions: Array.isArray(parsed.pinnedActions)
         ? [...new Set(parsed.pinnedActions.filter((id): id is QuickActionId => QUICK_ACTION_IDS.includes(id as QuickActionId)))]
         : [...DEFAULT_PREFS.pinnedActions],
