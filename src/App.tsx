@@ -1,3 +1,4 @@
+import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
 import { DEFAULT_GRAPH_ZOOM, fitGraphZoom, stepGraphZoom } from "./lib/graphZoom";
@@ -757,6 +758,19 @@ export default function App() {
     toast("Граф изменён — Ctrl+Z отменит");
   };
 
+  const randomParameters = () => {
+    const result = randomizeParameters(graph, selectedIds);
+    commit(result.graph);
+    toast(result.skipped ? `Параметры изменены; модуляторов положения пропущено: ${result.skipped}` : "Параметры изменены");
+  };
+
+  const randomNodes = () => {
+    const result = randomizeNodes(graph, selectedIds, makeNode);
+    if (!result.replaced) { toast("Нет подходящих узлов для замены"); return; }
+    commit(result.graph);
+    toast(`Заменено узлов: ${result.replaced}${result.detached ? ` · несовместимых связей удалено: ${result.detached}` : ""}`);
+  };
+
   const applyTemplate = (template: Template) => {
     setTitle(template.name);
     setRenderSettings(normalizeSettings(template.settings));
@@ -1108,6 +1122,8 @@ export default function App() {
         onImport={importProject}
         onExportProject={downloadProject}
         onRandomize={randomize}
+        onRandomParameters={randomParameters}
+        onRandomNodes={randomNodes}
         onUndo={() => { if (!recording) historyDispatch({ type: "undo" }); }}
         onRedo={() => { if (!recording) historyDispatch({ type: "redo" }); }}
         canUndo={!recording && history.past.length > 0}

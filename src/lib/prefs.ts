@@ -3,7 +3,7 @@ import { validPreviewFrame, type PreviewFrame } from "./previewFrame";
 export type EditorBackground = "dots" | "grid" | "image" | "animated";
 
 export const QUICK_ACTION_IDS = [
-  "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize",
+  "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize", "randomParameters", "randomNodes",
   "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
 ] as const;
 export type QuickActionId = typeof QUICK_ACTION_IDS[number];
