@@ -141,6 +141,57 @@ describe("the actual editor", () => {
     expect(container.querySelectorAll("[data-node-id]")).toHaveLength(3);
   });
 
+  it("restores group-disabled nodes via a new frame or individual eye after cancelling or undoing trash", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "ReFrame", graph: {
+      nodes: [
+        { id: "a", type: "Circle", shape: "circle", x: 380, y: 200, props: {}, bypassed: false },
+        { id: "b", type: "Circle", shape: "circle", x: 500, y: 200, props: {}, bypassed: false },
+        { id: "c", type: "Circle", shape: "circle", x: 620, y: 200, props: {}, bypassed: true },
+      ],
+      connections: [],
+      frames: [{ id: "f1", label: "Первая", nodeIds: ["a", "b", "c"] }],
+    } }));
+    const { container } = render(<App />);
+    const frameById = (id: string) => container.querySelector<HTMLElement>(`[data-graph-frame="${id}"]`)!;
+
+    // 1) Disable all via Frame 1 eye, then cancel Frame 1 with ×.
+    fireEvent.click(within(frameById("f1")).getByLabelText("Выключить узлы рамки"));
+    await waitFor(() => expect(stored().graph.nodes.every((n: { bypassed?: boolean }) => n.bypassed)).toBe(true));
+    fireEvent.click(within(frameById("f1")).getByLabelText("Отменить рамку"));
+    expect(container.querySelector('[data-graph-frame="f1"]')).toBeNull();
+    expect(stored().graph.nodes.every((n: { bypassed?: boolean }) => n.bypassed)).toBe(true);
+
+    // 2) Marquee-select the same disabled nodes and wrap them in a brand-new frame.
+    const canvas = container.querySelector("[data-graph-canvas]")!;
+    const transform = (container.querySelector('[data-node-id="a"]')!.parentElement as HTMLElement).style.transform;
+    const [, vx, vy, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 330 * scale + vx, clientY: 140 * scale + vy });
+    fireEvent.pointerUp(window, { button: 0, clientX: 670 * scale + vx, clientY: 260 * scale + vy });
+    fireEvent.click(container.querySelector("[data-create-frame]")!);
+
+    const newFrame = container.querySelector<HTMLElement>("[data-graph-frame]")!;
+    expect(newFrame).not.toBeNull();
+    // New frame immediately offers restore and turns a, b back on while keeping c bypassed.
+    fireEvent.click(within(newFrame).getByLabelText("Восстановить узлы рамки"));
+    await waitFor(() => expect(stored().graph.nodes.filter((n: { bypassed?: boolean }) => n.bypassed).map((n: { id: string }) => n.id)).toEqual(["c"]));
+
+    // 3) Disable via new frame → Trash → Undo → cancel frame → individual eye still works immediately.
+    fireEvent.click(within(newFrame).getByLabelText("Выключить узлы рамки"));
+    await waitFor(() => expect(stored().graph.nodes.every((n: { bypassed?: boolean }) => n.bypassed)).toBe(true));
+    fireEvent.click(within(newFrame).getByLabelText("Удалить узлы рамки"));
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(3);
+    const restoredFrame = container.querySelector<HTMLElement>("[data-graph-frame]")!;
+    fireEvent.click(within(restoredFrame).getByLabelText("Отменить рамку"));
+
+    // Individual eye on node "a" turns "a" back on immediately.
+    const nodeA = container.querySelector<HTMLElement>('[data-node-id="a"]')!;
+    fireEvent.pointerEnter(nodeA);
+    fireEvent.click(within(nodeA).getByLabelText("Включить узел"));
+    await waitFor(() => expect(stored().graph.nodes.filter((n: { bypassed?: boolean }) => n.bypassed).map((n: { id: string }) => n.id)).toEqual(["b", "c"]));
+  });
+
   it("duplicates a marquee selection with its internal wires and reselects it from the remembered frame", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
       { id: "wave", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },

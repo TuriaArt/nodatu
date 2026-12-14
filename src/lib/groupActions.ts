@@ -1,4 +1,4 @@
-import type { Graph, GroupBypass } from "./types";
+import type { Graph, GraphNode, GroupBypass } from "./types";
 
 /** A saved frame follows its members; include nodes and nested frames inside its current bounds. */
 export function frameContents(graph: Graph, frameId: string): string[] {
@@ -32,48 +32,143 @@ export function frameContents(graph: Graph, frameId: string): string[] {
 export const selectionBypassKey = (ids: string[]) => `selection:${JSON.stringify([...ids].sort())}`;
 export const frameBypassKey = (id: string) => `frame:${id}`;
 
-/** Snapshot only nodes actually turned off; overlapping groups transfer restoration responsibility. */
+const heldByOtherGroup = (groups: GroupBypass[], key: string, id: string) =>
+  groups.some((group) => group.key !== key && group.nodeIds.includes(id));
+
+const clearBeforeGroup = (node: GraphNode, bypassed: boolean): GraphNode => {
+  const next: GraphNode = { ...node, bypassed };
+  delete next.bypassBeforeGroup;
+  return next;
+};
+
+/**
+ * Whether this group's eye is currently in the "disabled / restore" state.
+ * - If any member is currently active, clicking the eye should disable the group (false).
+ * - If all members are bypassed and this group owns a lock -> ready to restore (true).
+ * - If all members are bypassed and NOT completely held by another active group
+ *   (e.g. after a previous frame was cancelled or nodes were manually bypassed) -> ready to restore/enable (true).
+ * - If all members are already held by another active enclosing group -> not yet locked by this group (false).
+ */
+export function isGroupBypassed(graph: Graph, key: string, ids: string[]): boolean {
+  const members = graph.nodes.filter((node) => ids.includes(node.id));
+  if (!members.length) return false;
+  if (!members.every((node) => Boolean(node.bypassed))) return false;
+  const active = graph.groupBypasses ?? [];
+  if (active.some((group) => group.key === key)) return true;
+  return !members.every((node) => heldByOtherGroup(active, key, node.id));
+}
+
+/**
+ * Group bypass using per-node `bypassBeforeGroup` so saved pre-group states survive
+ * frame cancellation, Undo, and wrapping the same nodes in a new frame.
+ */
 export function toggleGroupBypass(graph: Graph, key: string, ids: string[]): Graph {
   const active = graph.groupBypasses ?? [];
   const existing = active.find((group) => group.key === key);
-  if (!existing) {
-    const members = graph.nodes.filter((node) => ids.includes(node.id));
-    if (!members.length) return graph;
-    const group: GroupBypass = { key, nodeIds: members.map((node) => node.id), restoreIds: members.filter((node) => !node.bypassed).map((node) => node.id) };
-    return { ...graph, nodes: graph.nodes.map((node) => ids.includes(node.id) ? { ...node, bypassed: true } : node), groupBypasses: [...active, group] };
+  const memberSet = new Set(ids);
+  const members = graph.nodes.filter((node) => memberSet.has(node.id));
+  if (!members.length) return graph;
+
+  const otherActive = active.filter((group) => group.key !== key);
+
+  if (!isGroupBypassed(graph, key, ids)) {
+    const nodes = graph.nodes.map((node) => {
+      if (!memberSet.has(node.id)) return node;
+      const prev = heldByOtherGroup(otherActive, key, node.id)
+        ? (node.bypassBeforeGroup ?? Boolean(node.bypassed))
+        : Boolean(node.bypassed);
+      return { ...node, bypassed: true, bypassBeforeGroup: prev };
+    });
+    const restoreIds = nodes
+      .filter((node) => memberSet.has(node.id) && node.bypassBeforeGroup === false)
+      .map((node) => node.id);
+    const group: GroupBypass = { key, nodeIds: members.map((node) => node.id), restoreIds };
+    return { ...graph, nodes, groupBypasses: [...otherActive, group] };
   }
-  const others = active.filter((group) => group.key !== key).map((group) => ({ ...group, restoreIds: [...group.restoreIds] }));
-  const restore = new Set<string>();
-  for (const id of existing.restoreIds) {
-    const blocking = others.find((group) => group.nodeIds.includes(id));
-    if (blocking) { if (!blocking.restoreIds.includes(id)) blocking.restoreIds.push(id); }
-    else restore.add(id);
-  }
-  return { ...graph, nodes: graph.nodes.map((node) => restore.has(node.id) ? { ...node, bypassed: false } : node), groupBypasses: others };
+
+  const unblockedIds = new Set(
+    members.filter((node) => !heldByOtherGroup(otherActive, key, node.id)).map((node) => node.id),
+  );
+  const hasSavedRestore = members.some((node) => unblockedIds.has(node.id) && node.bypassBeforeGroup === false);
+  const enableAllUnblocked = !existing && !hasSavedRestore;
+
+  const nodes = graph.nodes.map((node) => {
+    if (!unblockedIds.has(node.id)) return node;
+    if (enableAllUnblocked) return clearBeforeGroup(node, false);
+    if (node.bypassBeforeGroup !== undefined) return clearBeforeGroup(node, node.bypassBeforeGroup);
+    return node;
+  });
+
+  const syncedOthers = otherActive.map((group) => ({
+    ...group,
+    restoreIds: group.nodeIds.filter((id) => nodes.find((n) => n.id === id)?.bypassBeforeGroup === false),
+  }));
+
+  return { ...graph, nodes, groupBypasses: syncedOthers };
 }
 
-/** Cancelling a frame leaves nodes off, but nested active groups still own their restoration. */
+/**
+ * Cancelling a frame removes only the frame's active lock.
+ * Each node retains its own `bypassBeforeGroup` so a new frame or nested frame can restore it.
+ */
 export function forgetGroupBypass(graph: Graph, key: string): Graph {
-  const group = graph.groupBypasses?.find((item) => item.key === key);
-  if (!group) return graph;
-  const others = graph.groupBypasses!.filter((item) => item.key !== key).map((item) => ({ ...item, restoreIds: [...item.restoreIds] }));
-  for (const id of group.restoreIds) {
-    const blocking = others.find((item) => item.nodeIds.includes(id));
-    if (blocking && !blocking.restoreIds.includes(id)) blocking.restoreIds.push(id);
-  }
-  return { ...graph, groupBypasses: others };
+  const active = graph.groupBypasses;
+  if (!active?.some((item) => item.key === key)) return graph;
+  return { ...graph, groupBypasses: active.filter((item) => item.key !== key) };
 }
 
-/** Manual bypass changes supersede a group's saved state for that node. */
+/**
+ * When converting a bypassed selection into a permanent frame, transfer the active lock
+ * key from `selection:...` to `frame:<id>` so no orphan selection lock blocks the frame.
+ */
+export function adoptSelectionBypass(graph: Graph, ids: string[], frameId: string): Graph {
+  const active = graph.groupBypasses;
+  const selKey = selectionBypassKey(ids);
+  if (!active?.some((item) => item.key === selKey)) return graph;
+  const nextKey = frameBypassKey(frameId);
+  return {
+    ...graph,
+    groupBypasses: active.map((item) => (item.key === selKey ? { ...item, key: nextKey } : item)),
+  };
+}
+
+/** Manual bypass changes supersede any saved pre-group state on that node. */
 export function toggleNodeBypass(graph: Graph, id: string): Graph {
-  return { ...graph, nodes: graph.nodes.map((node) => node.id === id ? { ...node, bypassed: !node.bypassed } : node),
-    ...(graph.groupBypasses ? { groupBypasses: graph.groupBypasses.map((group) => ({ ...group, restoreIds: group.restoreIds.filter((item) => item !== id) })) } : {}) };
+  const nodes = graph.nodes.map((node) => (node.id === id ? clearBeforeGroup(node, !node.bypassed) : node));
+  if (!graph.groupBypasses) return { ...graph, nodes };
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const groupBypasses = graph.groupBypasses
+    .map((group) => ({
+      ...group,
+      restoreIds: group.restoreIds.filter((item) => item !== id),
+    }))
+    .filter((group) => group.nodeIds.some((nodeId) => Boolean(byId.get(nodeId)?.bypassed)));
+  return { ...graph, nodes, groupBypasses };
 }
 
 export function removeGroupNodes(graph: Graph, ids: string[]): Graph {
   const removed = new Set(ids);
-  return { ...graph, nodes: graph.nodes.filter((node) => !removed.has(node.id)),
+  return {
+    ...graph,
+    nodes: graph.nodes.filter((node) => !removed.has(node.id)),
     connections: graph.connections.filter((wire) => !removed.has(wire.from) && !removed.has(wire.to)),
-    ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.filter((id) => !removed.has(id)) })).filter((frame) => frame.nodeIds.length) } : {}),
-    ...(graph.groupBypasses ? { groupBypasses: graph.groupBypasses.map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => !removed.has(id)), restoreIds: group.restoreIds.filter((id) => !removed.has(id)) })).filter((group) => group.nodeIds.length) } : {}) };
+    ...(graph.frames
+      ? {
+          frames: graph.frames
+            .map((frame) => ({ ...frame, nodeIds: frame.nodeIds.filter((id) => !removed.has(id)) }))
+            .filter((frame) => frame.nodeIds.length),
+        }
+      : {}),
+    ...(graph.groupBypasses
+      ? {
+          groupBypasses: graph.groupBypasses
+            .map((group) => ({
+              ...group,
+              nodeIds: group.nodeIds.filter((id) => !removed.has(id)),
+              restoreIds: group.restoreIds.filter((id) => !removed.has(id)),
+            }))
+            .filter((group) => group.nodeIds.length),
+        }
+      : {}),
+  };
 }

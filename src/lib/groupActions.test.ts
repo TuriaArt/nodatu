@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forgetGroupBypass, frameBypassKey, frameContents, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./groupActions";
+import { adoptSelectionBypass, forgetGroupBypass, frameBypassKey, frameContents, isGroupBypassed, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./groupActions";
 import { readGraph } from "./projectImport";
 import { GraphEvaluator } from "./engine";
 import type { Graph } from "./types";
@@ -62,5 +62,122 @@ describe("group node actions", () => {
     expect(result.nodes.map((node) => node.id)).toEqual(["n10"]);
     expect(result.connections).toEqual([]);
     expect(result.frames).toEqual([]);
+  });
+
+  it("restores nodes via a new frame after the original frame is cancelled", () => {
+    let graph = fixture();
+    const ids = frameContents(graph, "outer");
+    graph = toggleGroupBypass(graph, frameBypassKey("outer"), ids);
+    graph = { ...forgetGroupBypass(graph, frameBypassKey("outer")), frames: [] };
+    expect(disabled(graph)).toEqual(ids);
+
+    // Wrapping the same disabled nodes in a brand-new frame recognises and restores per-node states.
+    graph = { ...graph, frames: [{ id: "replacement", label: "Новая", nodeIds: ids }] };
+    expect(isGroupBypassed(graph, frameBypassKey("replacement"), ids)).toBe(true);
+    graph = toggleGroupBypass(graph, frameBypassKey("replacement"), ids);
+    expect(disabled(graph)).toEqual(["n3"]);
+    expect(graph.nodes.every((node) => node.bypassBeforeGroup === undefined)).toBe(true);
+  });
+
+  it("keeps frame A nodes disabled while frame B toggles independently after frame A is cancelled", () => {
+    let graph: Graph = {
+      nodes: [
+        { id: "a0", type: "Circle", shape: "circle", x: 100, y: 100, props: {}, bypassed: false },
+        { id: "a1", type: "Circle", shape: "circle", x: 200, y: 100, props: {}, bypassed: false },
+        { id: "b0", type: "Circle", shape: "circle", x: 700, y: 100, props: {}, bypassed: false },
+        { id: "b1", type: "Circle", shape: "circle", x: 800, y: 100, props: {}, bypassed: true },
+      ],
+      connections: [],
+      frames: [{ id: "frameA", label: "A", nodeIds: ["a0", "a1"] }],
+    };
+    graph = toggleGroupBypass(graph, frameBypassKey("frameA"), ["a0", "a1"]);
+    graph = { ...forgetGroupBypass(graph, frameBypassKey("frameA")), frames: [] };
+
+    graph = { ...graph, frames: [{ id: "frameB", label: "B", nodeIds: ["b0", "b1"] }] };
+    graph = toggleGroupBypass(graph, frameBypassKey("frameB"), ["b0", "b1"]);
+    expect(disabled(graph)).toEqual(["a0", "a1", "b0", "b1"]);
+    graph = toggleGroupBypass(graph, frameBypassKey("frameB"), ["b0", "b1"]);
+    expect(disabled(graph)).toEqual(["a0", "a1", "b1"]);
+
+    // Later framing A still restores A cleanly.
+    graph = { ...graph, frames: [...(graph.frames ?? []), { id: "frameA2", label: "A2", nodeIds: ["a0", "a1"] }] };
+    graph = toggleGroupBypass(graph, frameBypassKey("frameA2"), ["a0", "a1"]);
+    expect(disabled(graph)).toEqual(["b1"]);
+  });
+
+  it("respects individually re-enabled nodes across a subsequent group hide and restore", () => {
+    let graph: Graph = {
+      nodes: [
+        { id: "n0", type: "Circle", shape: "circle", x: 100, y: 100, props: {}, bypassed: false },
+        { id: "n1", type: "Circle", shape: "circle", x: 200, y: 100, props: {}, bypassed: false },
+        { id: "n2", type: "Circle", shape: "circle", x: 300, y: 100, props: {}, bypassed: false },
+      ],
+      connections: [],
+      frames: [{ id: "f1", label: "F1", nodeIds: ["n0", "n1", "n2"] }],
+    };
+    graph = toggleGroupBypass(graph, frameBypassKey("f1"), ["n0", "n1", "n2"]);
+    graph = { ...forgetGroupBypass(graph, frameBypassKey("f1")), frames: [] };
+    // Individually turn n0 back on; n1 and n2 remain off.
+    graph = toggleNodeBypass(graph, "n0");
+    expect(disabled(graph)).toEqual(["n1", "n2"]);
+
+    // New frame over all 3: first eye click hides n0 too (saving n0=on, n1/n2=off); second restores n0 only.
+    const key = frameBypassKey("f2");
+    expect(isGroupBypassed(graph, key, ["n0", "n1", "n2"])).toBe(false);
+    graph = toggleGroupBypass(graph, key, ["n0", "n1", "n2"]);
+    expect(disabled(graph)).toEqual(["n0", "n1", "n2"]);
+    graph = toggleGroupBypass(graph, key, ["n0", "n1", "n2"]);
+    expect(disabled(graph)).toEqual(["n1", "n2"]);
+  });
+
+  it("transfers active selection bypass cleanly when converted into a permanent frame", () => {
+    let graph: Graph = {
+      nodes: [
+        { id: "n0", type: "Circle", shape: "circle", x: 100, y: 100, props: {}, bypassed: false },
+        { id: "n1", type: "Circle", shape: "circle", x: 200, y: 100, props: {}, bypassed: true },
+      ],
+      connections: [],
+    };
+    graph = toggleGroupBypass(graph, selectionBypassKey(["n0", "n1"]), ["n0", "n1"]);
+    graph = adoptSelectionBypass(graph, ["n0", "n1"], "f-new");
+    expect(isGroupBypassed(graph, frameBypassKey("f-new"), ["n0", "n1"])).toBe(true);
+    graph = toggleGroupBypass(graph, frameBypassKey("f-new"), ["n0", "n1"]);
+    expect(disabled(graph)).toEqual(["n1"]);
+    expect(graph.groupBypasses).toEqual([]);
+  });
+
+  it("enables all nodes when a brand-new frame wraps individually bypassed nodes", () => {
+    let graph: Graph = {
+      nodes: [
+        { id: "n0", type: "Circle", shape: "circle", x: 100, y: 100, props: {}, bypassed: true },
+        { id: "n1", type: "Circle", shape: "circle", x: 200, y: 100, props: {}, bypassed: true },
+      ],
+      connections: [],
+      frames: [{ id: "f1", label: "F1", nodeIds: ["n0", "n1"] }],
+    };
+    expect(isGroupBypassed(graph, frameBypassKey("f1"), ["n0", "n1"])).toBe(true);
+    graph = toggleGroupBypass(graph, frameBypassKey("f1"), ["n0", "n1"]);
+    expect(disabled(graph)).toEqual([]);
+  });
+
+  it("persists per-node bypassBeforeGroup and hydrates legacy groupBypasses on import", () => {
+    const legacy = {
+      nodes: [
+        { id: "n0", type: "Circle", shape: "circle", x: 100, y: 100, props: {}, bypassed: true },
+        { id: "n1", type: "Circle", shape: "circle", x: 200, y: 100, props: {}, bypassed: true },
+      ],
+      connections: [],
+      frames: [{ id: "f1", label: "F1", nodeIds: ["n0", "n1"] }],
+      groupBypasses: [{ key: "frame:f1", nodeIds: ["n0", "n1"], restoreIds: ["n0"] }],
+    };
+    const loaded = readGraph(legacy, false);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.graph.nodes[0].bypassBeforeGroup).toBe(false);
+    expect(loaded.graph.nodes[1].bypassBeforeGroup).toBe(true);
+    // Even if legacy frame f1 is cancelled after load, a new frame restores n0 and keeps n1 off.
+    let g: Graph = { ...forgetGroupBypass(loaded.graph, frameBypassKey("f1")), frames: [] };
+    g = toggleGroupBypass(g, frameBypassKey("f2"), ["n0", "n1"]);
+    expect(disabled(g)).toEqual(["n1"]);
   });
 });

@@ -1,4 +1,4 @@
-import { frameBypassKey, frameContents, selectionBypassKey } from "../lib/groupActions";
+import { frameBypassKey, frameContents, isGroupBypassed, selectionBypassKey } from "../lib/groupActions";
 import { nodeVisualFamily } from "../lib/nodeAppearance";
 import { stepGraphZoom } from "../lib/graphZoom";
 import { rotationLabel } from "../lib/propertyLabels";
@@ -1001,11 +1001,12 @@ export function GraphEditor({
     const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad;
     const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
     const bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
+    const selectionDisabled = isGroupBypassed(graph, selectionBypassKey(ids), ids);
     return <div data-group-box data-frame-active={active} className="pointer-events-none absolute z-[2] rounded-[28px] border border-dashed border-[var(--accent)]/40 bg-[var(--accent)]/[0.015]" style={{ left, top, width: right - left, height: bottom - top }}>
       {["top", "bottom", "left", "right"].map((edge) => <div key={edge} data-selection-frame-edge={edge} className="pointer-events-auto absolute" style={edge === "top" ? { left: 0, right: 0, top: -4, height: 8 } : edge === "bottom" ? { left: 0, right: 0, bottom: -4, height: 8 } : edge === "left" ? { left: -4, top: 0, bottom: 0, width: 8 } : { right: -4, top: 0, bottom: 0, width: 8 }} onPointerDown={(event) => beginFrameDrag(event, ids)} />)}
       <div data-selection-frame-header className="pointer-events-auto absolute -top-8 left-2 flex items-center gap-2 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => beginFrameDrag(event, ids)}>
         <span>{active && selectionLabel ? selectionLabel : "Область выделения"}</span>
-        <button type="button" aria-label={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "Восстановить узлы области" : "Выключить узлы области"} title={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "Восстановить прежнее состояние узлов" : "Выключить узлы области"} aria-pressed={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ?? false} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids); }}><Icon name={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "eyeOff" : "eye"} size={13} /></button>
+        <button type="button" aria-label={selectionDisabled ? "Восстановить узлы области" : "Выключить узлы области"} title={selectionDisabled ? "Восстановить прежнее состояние узлов" : "Выключить узлы области"} aria-pressed={selectionDisabled} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids); }}><Icon name={selectionDisabled ? "eyeOff" : "eye"} size={13} /></button>
         <button type="button" aria-label="Удалить узлы области" title="Удалить узлы области" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDeleteGroup(ids); }}><Icon name="trash" size={13} /></button>
         <button type="button" aria-label="Дублировать область" title="Дублировать область" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
       </div>
@@ -1194,7 +1195,7 @@ export function GraphEditor({
           const pad = 28, left = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - pad, top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
           const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad, bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
           const ids = frameContents(graph, frame.id);
-          const groupDisabled = graph.groupBypasses?.some((group) => group.key === frameBypassKey(frame.id)) ?? false;
+          const groupDisabled = isGroupBypassed(graph, frameBypassKey(frame.id), ids);
           return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, ids)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
             <div className="absolute left-2 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" style={{ top: headerOffsets.get(frame.id) ?? -32 }}>
               {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}

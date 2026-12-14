@@ -44,6 +44,8 @@ export interface GraphNode {
   fill?: NodeAccent;
   label?: string;
   bypassed?: boolean;
+  /** Per-node saved bypass state from before a group hide; survives frame removal. */
+  bypassBeforeGroup?: boolean;
   /** Expanded nodes render as a rounded card with icon + label (double-click toggles). */
   expanded?: boolean;
   props: Record<string, PropValue>;

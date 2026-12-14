@@ -1,4 +1,4 @@
-import { forgetGroupBypass, frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
+import { adoptSelectionBypass, forgetGroupBypass, frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
@@ -1072,7 +1072,10 @@ export default function App() {
   }, []);
 
   const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
-  const renderVisible = hasRenderableOutput(graph) || Boolean(graph.groupBypasses?.length && graph.nodes.some((node) => NODE_MAP[node.type]?.family === "sources" && NODE_MAP[node.type]?.outputs === "figure"));
+  const renderVisible = hasRenderableOutput(graph) || Boolean(
+    (graph.groupBypasses?.length || graph.nodes.some((node) => node.bypassed && node.bypassBeforeGroup === false))
+    && graph.nodes.some((node) => NODE_MAP[node.type]?.family === "sources" && NODE_MAP[node.type]?.outputs === "figure")
+  );
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
@@ -1084,7 +1087,11 @@ export default function App() {
         onFitView={fitView}
         selectedIds={selectedIds}
         onSelect={onSelect}
-        onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
+        onCreateFrame={(ids) => {
+          const frameId = `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          const base = adoptSelectionBypass(graph, ids, frameId);
+          commit({ ...base, frames: [...(base.frames ?? []), { id: frameId, label: "Рамка", nodeIds: [...ids] }] });
+        }}
         onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
         onDeleteFrame={(id) => commit({ ...forgetGroupBypass(graph, frameBypassKey(id)), frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
         onToggleGroup={(ids, frameId) => commit(toggleGroupBypass(graph, frameId ? frameBypassKey(frameId) : selectionBypassKey(ids), ids))}
