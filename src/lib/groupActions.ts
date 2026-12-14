@@ -52,6 +52,18 @@ export function toggleGroupBypass(graph: Graph, key: string, ids: string[]): Gra
   return { ...graph, nodes: graph.nodes.map((node) => restore.has(node.id) ? { ...node, bypassed: false } : node), groupBypasses: others };
 }
 
+/** Cancelling a frame leaves nodes off, but nested active groups still own their restoration. */
+export function forgetGroupBypass(graph: Graph, key: string): Graph {
+  const group = graph.groupBypasses?.find((item) => item.key === key);
+  if (!group) return graph;
+  const others = graph.groupBypasses!.filter((item) => item.key !== key).map((item) => ({ ...item, restoreIds: [...item.restoreIds] }));
+  for (const id of group.restoreIds) {
+    const blocking = others.find((item) => item.nodeIds.includes(id));
+    if (blocking && !blocking.restoreIds.includes(id)) blocking.restoreIds.push(id);
+  }
+  return { ...graph, groupBypasses: others };
+}
+
 /** Manual bypass changes supersede a group's saved state for that node. */
 export function toggleNodeBypass(graph: Graph, id: string): Graph {
   return { ...graph, nodes: graph.nodes.map((node) => node.id === id ? { ...node, bypassed: !node.bypassed } : node),

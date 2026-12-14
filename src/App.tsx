@@ -1,4 +1,4 @@
-import { frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
+import { forgetGroupBypass, frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
@@ -1086,7 +1086,7 @@ export default function App() {
         onSelect={onSelect}
         onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
         onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
-        onDeleteFrame={(id) => commit({ ...graph, frames: (graph.frames ?? []).filter((frame) => frame.id !== id), ...(graph.groupBypasses ? { groupBypasses: graph.groupBypasses.filter((group) => group.key !== frameBypassKey(id)) } : {}) })}
+        onDeleteFrame={(id) => commit({ ...forgetGroupBypass(graph, frameBypassKey(id)), frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
         onToggleGroup={(ids, frameId) => commit(toggleGroupBypass(graph, frameId ? frameBypassKey(frameId) : selectionBypassKey(ids), ids))}
         onDeleteGroup={deleteNodes}
         onMoveNodes={(ids, dx, dy) => {

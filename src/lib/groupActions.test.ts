@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameBypassKey, frameContents, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./groupActions";
+import { forgetGroupBypass, frameBypassKey, frameContents, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./groupActions";
 import { readGraph } from "./projectImport";
 import { GraphEvaluator } from "./engine";
 import type { Graph } from "./types";
@@ -35,6 +35,18 @@ describe("group node actions", () => {
       graph = toggleGroupBypass(graph, frameBypassKey(second[0]), second[1]);
       expect(disabled(graph)).toEqual(["n3"]);
     }
+  });
+
+  it("preserves restoration for an active nested group when its outer frame is cancelled", () => {
+    let graph = fixture();
+    const outer = frameContents(graph, "outer"), inner = frameContents(graph, "inner");
+    graph = toggleGroupBypass(graph, frameBypassKey("outer"), outer);
+    graph = toggleGroupBypass(graph, frameBypassKey("inner"), inner);
+    graph = forgetGroupBypass(graph, frameBypassKey("outer"));
+    expect(outer.every((id) => graph.nodes.find((node) => node.id === id)?.bypassed)).toBe(true);
+    graph = toggleGroupBypass(graph, frameBypassKey("inner"), inner);
+    expect(inner.every((id) => graph.nodes.find((node) => node.id === id)?.bypassed === (id === "n3"))).toBe(true);
+    expect(graph.nodes.find((node) => node.id === "n0")?.bypassed).toBe(true);
   });
 
   it("does not re-enable nodes manually changed after group hiding", () => {
