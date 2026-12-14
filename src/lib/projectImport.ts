@@ -124,7 +124,19 @@ export function readGraph(value: unknown, recover: boolean): GraphResult {
     frameIds.add(frame.id);
     frames.push({ id: frame.id, label: frame.label, nodeIds: frame.nodeIds as string[] });
   }
-  return { ok: true, graph: { nodes: [...nodes.values()], connections, ...(value.frames !== undefined ? { frames } : {}) }, skipped };
+  const groupBypasses: NonNullable<Graph["groupBypasses"]> = [];
+  const groupKeys = new Set<string>();
+  if (value.groupBypasses !== undefined && !Array.isArray(value.groupBypasses)) return { ok: false, error: "Групповые состояния должны быть массивом" };
+  for (const [index, group] of (value.groupBypasses ?? []).entries()) {
+    if (!record(group) || !nonEmptyString(group.key) || groupKeys.has(group.key) || !Array.isArray(group.nodeIds) || !group.nodeIds.length || group.nodeIds.some((id: unknown) => !nonEmptyString(id) || !nodes.has(id)) || new Set(group.nodeIds).size !== group.nodeIds.length || !Array.isArray(group.restoreIds) || group.restoreIds.some((id: unknown) => !nonEmptyString(id) || !(group.nodeIds as unknown[]).includes(id)) || new Set(group.restoreIds).size !== group.restoreIds.length) {
+      if (!recover) return { ok: false, error: `Групповое состояние ${index + 1}: некорректные данные` };
+      skipped += 1;
+      continue;
+    }
+    groupKeys.add(group.key);
+    groupBypasses.push({ key: group.key, nodeIds: group.nodeIds as string[], restoreIds: group.restoreIds as string[] });
+  }
+  return { ok: true, graph: { nodes: [...nodes.values()], connections, ...(value.frames !== undefined ? { frames } : {}), ...(value.groupBypasses !== undefined ? { groupBypasses } : {}) }, skipped };
 }
 
 /** Validate the complete file before any application state or storage is changed. */

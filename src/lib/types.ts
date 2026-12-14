@@ -59,10 +59,13 @@ export interface Connection {
 
 export interface GraphFrame { id: string; label: string; nodeIds: string[] }
 
+export interface GroupBypass { key: string; nodeIds: string[]; restoreIds: string[] }
+
 export interface Graph {
   nodes: GraphNode[];
   connections: Connection[];
   frames?: GraphFrame[];
+  groupBypasses?: GroupBypass[];
 }
 
 export interface RenderSettings {

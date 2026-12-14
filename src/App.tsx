@@ -1,3 +1,4 @@
+import { frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
 import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
@@ -660,10 +661,7 @@ export default function App() {
   };
 
   const toggleBypass = (nodeId: string) => {
-    commit({
-      ...graph,
-      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, bypassed: !node.bypassed } : node)),
-    });
+    commit(toggleNodeBypass(graph, nodeId));
   };
 
   /** Double-click on a node toggles between the compact circle and the labelled card. */
@@ -676,12 +674,7 @@ export default function App() {
 
   const deleteNodes = (ids: string[]) => {
     if (!ids.length) return;
-    commit({
-      ...graph,
-      nodes: graph.nodes.filter((node) => !ids.includes(node.id)),
-      connections: graph.connections.filter((connection) => !ids.includes(connection.from) && !ids.includes(connection.to)),
-      ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.filter((id) => !ids.includes(id)) })).filter((frame) => frame.nodeIds.length) } : {}),
-    });
+    commit(removeGroupNodes(graph, ids));
     setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
     if (inspectId && ids.includes(inspectId)) setInspectId(null);
     if (pendingLink && ids.includes(pendingLink.from)) setPending(null);
@@ -721,7 +714,7 @@ export default function App() {
       }));
       dy = bottom - top + 16;
       const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
-      const right = Math.max(frameRight + 8, frameLeft + 210, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
+      const right = Math.max(frameRight + 8, frameLeft + 260, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
       const result = fitContent({ left, right, top, bottom: bottom + dy }, true);
       fits = result.fits;
       if (result.view.scale >= scale) break;
@@ -1079,7 +1072,7 @@ export default function App() {
   }, []);
 
   const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
-  const renderVisible = hasRenderableOutput(graph);
+  const renderVisible = hasRenderableOutput(graph) || Boolean(graph.groupBypasses?.length && graph.nodes.some((node) => NODE_MAP[node.type]?.family === "sources" && NODE_MAP[node.type]?.outputs === "figure"));
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
@@ -1093,7 +1086,9 @@ export default function App() {
         onSelect={onSelect}
         onCreateFrame={(ids) => commit({ ...graph, frames: [...(graph.frames ?? []), { id: `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: "Рамка", nodeIds: [...ids] }] })}
         onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
-        onDeleteFrame={(id) => commit({ ...graph, frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
+        onDeleteFrame={(id) => commit({ ...graph, frames: (graph.frames ?? []).filter((frame) => frame.id !== id), ...(graph.groupBypasses ? { groupBypasses: graph.groupBypasses.filter((group) => group.key !== frameBypassKey(id)) } : {}) })}
+        onToggleGroup={(ids, frameId) => commit(toggleGroupBypass(graph, frameId ? frameBypassKey(frameId) : selectionBypassKey(ids), ids))}
+        onDeleteGroup={deleteNodes}
         onMoveNodes={(ids, dx, dy) => {
           commit({
             ...graph,

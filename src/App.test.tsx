@@ -95,6 +95,52 @@ describe("the actual editor", () => {
     expect(container.querySelector('[data-quick-action="library"]')).not.toBeNull();
   });
 
+  it("toggles a frame's nodes while preserving earlier bypass, deletes nested contents with undo, and cancels only the frame", async () => {
+    const nodes = Array.from({ length: 11 }, (_, i) => ({ id: `g${i}`, type: "Circle", shape: "circle", x: i === 10 ? 3000 : 200 + (i % 5) * 100, y: 200 + Math.floor(i / 5) * 100, props: {}, bypassed: i === 3 }));
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Group", graph: { nodes, connections: [{ id: "link", from: "g0", to: "g1", property: "x" }], frames: [{ id: "outer", label: "Внешняя", nodeIds: ["g0", "g4", "g5", "g9"] }, { id: "inner", label: "Внутренняя", nodeIds: ["g1", "g2", "g6", "g7"] }] } }));
+    const { container } = render(<App />);
+    const frame = () => container.querySelector<HTMLElement>('[data-graph-frame="outer"]')!;
+    fireEvent.click(within(frame()).getByLabelText("Выключить узлы рамки"));
+    await waitFor(() => expect(stored().graph.nodes.slice(0, 10).every((node) => node.bypassed)).toBe(true));
+    expect(stored().graph.nodes[10].bypassed).toBe(false);
+    fireEvent.click(within(frame()).getByLabelText("Восстановить узлы рамки"));
+    await waitFor(() => expect(stored().graph.nodes.filter((node) => node.bypassed).map((node) => node.id)).toEqual(["g3"]));
+    fireEvent.click(within(frame()).getByLabelText("Удалить узлы рамки"));
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-graph-frame]")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(11);
+    expect(container.querySelectorAll("[data-graph-frame]")).toHaveLength(2);
+    expect(container.querySelector('[data-wire-id="link"]')).not.toBeNull();
+    fireEvent.click(within(frame()).getByLabelText("Отменить рамку"));
+    expect(container.querySelector('[data-graph-frame="outer"]')).toBeNull();
+    expect(container.querySelector('[data-graph-frame="inner"]')).not.toBeNull();
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(11);
+  });
+
+  it("offers bypass and deletion for a plain multiple selection", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Selection", graph: { nodes: [
+      { id: "a", type: "Circle", shape: "circle", x: 400, y: 190, props: {} },
+      { id: "b", type: "Circle", shape: "circle", x: 500, y: 190, props: {}, bypassed: true },
+      { id: "outside", type: "Circle", shape: "circle", x: 800, y: 300, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    const canvas = container.querySelector("[data-graph-canvas]")!;
+    const transform = (container.querySelector('[data-node-id="a"]')!.parentElement as HTMLElement).style.transform;
+    const [, x, y, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 350 * scale + x, clientY: 140 * scale + y });
+    fireEvent.pointerUp(window, { button: 0, clientX: 550 * scale + x, clientY: 240 * scale + y });
+    expect(container.querySelectorAll("[data-node-id].selected")).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("Выключить узлы области"));
+    await waitFor(() => expect(stored().graph.nodes.slice(0, 2).every((node) => node.bypassed)).toBe(true));
+    fireEvent.click(screen.getByLabelText("Восстановить узлы области"));
+    await waitFor(() => expect(stored().graph.nodes.filter((node) => node.bypassed).map((node) => node.id)).toEqual(["b"]));
+    fireEvent.click(screen.getByLabelText("Удалить узлы области"));
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(1);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(3);
+  });
+
   it("duplicates a marquee selection with its internal wires and reselects it from the remembered frame", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Frame", graph: { nodes: [
       { id: "wave", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },

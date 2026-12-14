@@ -1,3 +1,4 @@
+import { frameBypassKey, frameContents, selectionBypassKey } from "../lib/groupActions";
 import { nodeVisualFamily } from "../lib/nodeAppearance";
 import { stepGraphZoom } from "../lib/graphZoom";
 import { rotationLabel } from "../lib/propertyLabels";
@@ -31,6 +32,8 @@ interface GraphEditorProps {
   onCreateFrame: (ids: string[]) => void;
   onRenameFrame: (id: string, label: string) => void;
   onDeleteFrame: (id: string) => void;
+  onToggleGroup: (ids: string[], frameId?: string) => void;
+  onDeleteGroup: (ids: string[]) => void;
   onAddConnection: (from: string, to: string, property?: string) => void;
   onSetConnectionProperty: (id: string, property: string) => void;
   onDisconnect: (id: string) => void;
@@ -551,6 +554,8 @@ export function GraphEditor({
   onCreateFrame,
   onRenameFrame,
   onDeleteFrame,
+  onToggleGroup,
+  onDeleteGroup,
   onAddConnection,
   onSetConnectionProperty,
   onDisconnect,
@@ -985,8 +990,8 @@ export function GraphEditor({
   const selectionNodes = displayMembers(selectedIds);
   const rememberedNodes = displayMembers(marqueeFrame);
   const sameMembers = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
-  const savedSelection = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, selectedIds));
-  const savedRemembered = (graph.frames ?? []).some((frame) => sameMembers(frame.nodeIds, rememberedNodes.map((node) => node.id)));
+  const savedSelection = (graph.frames ?? []).some((frame) => sameMembers(frameContents(graph, frame.id), selectedIds));
+  const savedRemembered = (graph.frames ?? []).some((frame) => sameMembers(frameContents(graph, frame.id), rememberedNodes.map((node) => node.id)));
   const selectionBox = (selectionNodes.length >= 2 || (selectionNodes.length >= 1 && (Boolean(selectionLabel) || sameMembers(marqueeFrame, selectedIds)))) && !savedSelection ? selectionNodes : [];
   const rememberedBox = rememberedNodes.length && !savedRemembered && !sameMembers(rememberedNodes.map((node) => node.id), selectedIds) ? rememberedNodes : [];
   const selectionFrame = (members: GraphNode[], active: boolean) => {
@@ -1000,11 +1005,33 @@ export function GraphEditor({
       {["top", "bottom", "left", "right"].map((edge) => <div key={edge} data-selection-frame-edge={edge} className="pointer-events-auto absolute" style={edge === "top" ? { left: 0, right: 0, top: -4, height: 8 } : edge === "bottom" ? { left: 0, right: 0, bottom: -4, height: 8 } : edge === "left" ? { left: -4, top: 0, bottom: 0, width: 8 } : { right: -4, top: 0, bottom: 0, width: 8 }} onPointerDown={(event) => beginFrameDrag(event, ids)} />)}
       <div data-selection-frame-header className="pointer-events-auto absolute -top-8 left-2 flex items-center gap-2 whitespace-nowrap rounded border border-[var(--accent)]/25 bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => beginFrameDrag(event, ids)}>
         <span>{active && selectionLabel ? selectionLabel : "Область выделения"}</span>
+        <button type="button" aria-label={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "Восстановить узлы области" : "Выключить узлы области"} title={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "Восстановить прежнее состояние узлов" : "Выключить узлы области"} aria-pressed={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ?? false} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids); }}><Icon name={graph.groupBypasses?.some((group) => group.key === selectionBypassKey(ids)) ? "eyeOff" : "eye"} size={13} /></button>
+        <button type="button" aria-label="Удалить узлы области" title="Удалить узлы области" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDeleteGroup(ids); }}><Icon name="trash" size={13} /></button>
         <button type="button" aria-label="Дублировать область" title="Дублировать область" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
       </div>
       {active && <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(ids); setMarqueeFrame([]); }}>В рамку</button>}
     </div>;
   };
+
+  // Nested frame headers can occupy the same row; move later headers up rather than hiding their buttons.
+  const headerOffsets = new Map<string, number>();
+  const occupiedHeaders: { left: number; right: number; top: number; bottom: number }[] = [];
+  const frameHeaders = (graph.frames ?? []).map((frame) => {
+    const nodes = displayMembers(frame.nodeIds);
+    if (!nodes.length) return null;
+    const left = Math.min(...nodes.map((node) => node.x - nodeBox(node).w / 2)) - 28;
+    const right = Math.max(...nodes.map((node) => node.x + nodeBox(node).w / 2)) + 28;
+    const top = Math.min(...nodes.map((node) => node.y - nodeBox(node).h / 2)) - 28;
+    const bottom = Math.max(...nodes.map((node) => node.y + nodeBox(node).h / 2)) + 28;
+    return { frame, left, top, area: (right - left) * (bottom - top) };
+  }).filter((item): item is NonNullable<typeof item> => item !== null).sort((a, b) => b.area - a.area);
+  for (const item of frameHeaders) {
+    let offset = -32;
+    const left = item.left + 8, right = left + Math.max(230, item.frame.label.length * 7 + 120);
+    while (occupiedHeaders.some((rect) => left < rect.right && right > rect.left && item.top + offset < rect.bottom && item.top + offset + 30 > rect.top)) offset -= 32;
+    occupiedHeaders.push({ left, right, top: item.top + offset, bottom: item.top + offset + 30 });
+    headerOffsets.set(item.frame.id, offset);
+  }
 
   const tempWirePath = (from: GraphNode, to: Vec2) =>
     getWireGeometry(from, { ...from, id: "__pending__", x: to.x, y: to.y, size: 0 }).path;
@@ -1166,11 +1193,15 @@ export function GraphEditor({
           if (!members.length) return null;
           const pad = 28, left = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - pad, top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - pad;
           const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad, bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
-          return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, frame.nodeIds)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
-            <div className="absolute left-2 -top-8 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80">
+          const ids = frameContents(graph, frame.id);
+          const groupDisabled = graph.groupBypasses?.some((group) => group.key === frameBypassKey(frame.id)) ?? false;
+          return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, ids)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
+            <div className="absolute left-2 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" style={{ top: headerOffsets.get(frame.id) ?? -32 }}>
               {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}
-              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Дублировать рамку" title="Дублировать рамку" onClick={(event) => { event.stopPropagation(); onDuplicateGroup(frame.nodeIds); }}><Icon name="copy" size={13} /></button>
-              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Удалить рамку" title="Удалить рамку, оставив узлы" onClick={(event) => { event.stopPropagation(); onDeleteFrame(frame.id); }}>×</button>
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label={groupDisabled ? "Восстановить узлы рамки" : "Выключить узлы рамки"} title={groupDisabled ? "Восстановить прежнее состояние узлов" : "Выключить узлы рамки"} aria-pressed={groupDisabled} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids, frame.id); }}><Icon name={groupDisabled ? "eyeOff" : "eye"} size={13} /></button>
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Удалить узлы рамки" title="Удалить узлы рамки" onClick={(event) => { event.stopPropagation(); onDeleteGroup(ids); }}><Icon name="trash" size={13} /></button>
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Дублировать рамку" title="Дублировать рамку" onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
+              <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label="Отменить рамку" title="Отменить рамку, оставив узлы" onClick={(event) => { event.stopPropagation(); onDeleteFrame(frame.id); }}>×</button>
             </div>
           </div>;
         })}
