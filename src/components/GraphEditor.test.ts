@@ -20,8 +20,16 @@ describe("wire routing", () => {
     const geometry = getWireGeometries(connections, new Map([["z", analyzer], ["a", target]]), new Map([["z", { x: 10, y: 20 }]]));
     for (const [index, channel] of ["snare", "volume"].entries()) {
       const start = curve(geometry.get(channel)!.path)[0];
-      expect(start.x).toBe(190); expect(start.y).toBe(100 + 20 - 108 + 47 + [1, 6][index] * 24);
+      expect(start.x).toBe(162); expect(start.y).toBe(100 + 20 - 108 + 47 + [1, 6][index] * 24);
     }
+  });
+  it.each([.5, 1.5, 3])("anchors analyzer input badges correctly at zoom %s", (scale) => {
+    const source = node("source", 0, 100), analyzer = { ...node("analyzer", 400, 100), type: "Audio Analysis" };
+    const connection: Connection = { id: "gain", from: "source", to: "analyzer", property: "gain" };
+    const geometry = getWireGeometries([connection], new Map([[source.id, source], [analyzer.id, analyzer]]), undefined, new Map([[analyzer.id, ["gain"]]]), scale).get("gain")!;
+    const end = curve(geometry.path)[3];
+    expect(end.x).toBe(400 - 52);
+    expect(end.y).toBe(100 + 108 + 10 / Math.min(scale, 1));
   });
   it("leaves a single wire identical to the original route, including reverse flow", () => {
     const a = node("a", 100, 100), b = node("b", 400, 150, true), nodes = new Map([["a", a], ["b", b]]);

@@ -249,6 +249,33 @@ describe("the actual editor", () => {
     expect(container.querySelectorAll("[data-node-id]")).toHaveLength(11);
   });
 
+  it("closes a temporary selection with × without removing nodes or wires", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Selection", graph: { nodes: [
+      { id: "a", type: "Wave", shape: "circle", x: 400, y: 190, props: {} },
+      { id: "b", type: "Circle", shape: "circle", x: 500, y: 190, props: {} },
+      { id: "other", type: "Circle", shape: "circle", x: 800, y: 300, props: {} },
+    ], connections: [{ id: "wire", from: "a", to: "b", property: "radius" }] } }));
+    const { container } = render(<App />);
+    const canvas = container.querySelector("[data-graph-canvas]")!;
+    const transform = (container.querySelector('[data-node-id="a"]')!.parentElement as HTMLElement).style.transform;
+    const [, x, y, scale] = transform.match(/translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([-.\d]+)\)/)!.map(Number);
+    const select = () => { fireEvent.pointerDown(canvas, { button: 0, clientX: 350 * scale + x, clientY: 140 * scale + y }); fireEvent.pointerUp(window, { button: 0, clientX: 550 * scale + x, clientY: 240 * scale + y }); };
+    select();
+    expect(container.querySelectorAll('[data-node-id].selected')).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("Снять выделение области"));
+    expect(container.querySelector('[data-group-box]')).toBeNull();
+    expect(container.querySelectorAll('[data-node-id].selected')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-node-id]')).toHaveLength(3);
+    expect(container.querySelector('[data-wire-id="wire"]')).not.toBeNull();
+    select();
+    fireEvent.pointerDown(container.querySelector('[data-node-id="other"]')!, { button: 0 }); fireEvent.pointerUp(window, { button: 0 });
+    expect(container.querySelector('[data-group-box][data-frame-active="false"]')).not.toBeNull();
+    fireEvent.click(screen.getByLabelText("Снять выделение области"));
+    expect(container.querySelector('[data-group-box]')).toBeNull();
+    expect(container.querySelector('[data-node-id="other"].selected')).not.toBeNull();
+    await waitFor(() => expect(stored().graph.connections).toHaveLength(1));
+  });
+
   it("offers bypass and deletion for a plain multiple selection", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Selection", graph: { nodes: [
       { id: "a", type: "Circle", shape: "circle", x: 400, y: 190, props: {} },

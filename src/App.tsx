@@ -6,7 +6,7 @@ import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
 import { fitGraphToRegions, graphViewRegions, stepGraphZoom, type GraphBounds } from "./lib/graphZoom";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { GraphEditor, nodeBox, type PendingLink } from "./components/GraphEditor";
+import { GraphEditor, nodeAnnotationScale, nodeBox, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
 import { AvailableNodes } from "./components/AvailableNodes";
@@ -462,13 +462,13 @@ export default function App() {
     let scale = maxScale;
     for (let i = 0; i < 12; i++) {
       const bounds = {
-        left: Math.min(...content.nodes.map((node) => node.x - Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)))),
-        right: Math.max(...content.nodes.map((node) => node.x + Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)))),
+        left: Math.min(...content.nodes.map((node) => node.x - Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))))),
+        right: Math.max(...content.nodes.map((node) => node.x + Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))))),
         top: Math.min(...content.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
         bottom: Math.max(...content.nodes.map((node) => {
           const connected = new Set(content.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
           const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-          return node.y + nodeBox(node).h / 2 + Math.max(90, (ports * 20 + 26) / scale + 7);
+          return node.y + nodeBox(node).h / 2 + Math.max(90, (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
         })),
       };
       const result = fitContent(bounds, false, maxScale);
@@ -723,11 +723,11 @@ export default function App() {
         const bodyBottom = node.y + nodeBox(node).h / 2;
         const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
         const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
-        return Math.max(bodyBottom + 28, bodyBottom + (ports * 20 + 26) / scale + 7);
+        return Math.max(bodyBottom + 28, bodyBottom + (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
       }));
       dy = bottom - top + 16;
-      const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
-      const right = Math.max(frameRight + 8, frameLeft + 260, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * scale)));
+      const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))));
+      const right = Math.max(frameRight + 8, frameLeft + 260, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))));
       const result = fitContent({ left, right, top, bottom: bottom + dy }, true);
       fits = result.fits;
       if (result.view.scale >= scale) break;

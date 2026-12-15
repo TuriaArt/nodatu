@@ -67,9 +67,12 @@ const NODE_COMPACT = 56;
 const NODE_EXPANDED = { w: 128, h: 56 };
 
 export function nodeBox(node: Pick<GraphNode, "type" | "expanded">): { w: number; h: number } {
-  if (node.type === "Audio Analysis") return { w: 160, h: 216 };
+  if (node.type === "Audio Analysis") return { w: 104, h: 216 };
   return node.expanded ? { ...NODE_EXPANDED } : { w: NODE_COMPACT, h: NODE_COMPACT };
 }
+
+/** Keep the analyzer's attached labels readable relative to its larger card. */
+export const nodeAnnotationScale = (node: Pick<GraphNode, "type">, scale: number) => node.type === "Audio Analysis" ? Math.min(scale, 1) : scale;
 
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
@@ -206,7 +209,8 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
       if (!from || !to) return;
       const portIndex = shownPorts?.get(to.id)?.indexOf(connection.property) ?? -1;
       const delta = offset?.get(to.id) ?? { x: 0, y: 0 };
-      const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + (10 + portIndex * 20) / viewScale };
+      const annotationScale = nodeAnnotationScale(to, viewScale);
+      const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + (10 + portIndex * 20) / annotationScale };
       const channelIndex = from.type === "Audio Analysis" ? (NODE_MAP[from.type].outputChannels ?? []).findIndex((channel) => channel.id === (connection.channel ?? "kick")) : -1;
       const sourceDelta = offset?.get(from.id) ?? { x: 0, y: 0 };
       const sourceAnchor = channelIndex < 0 ? undefined : { x: from.x + sourceDelta.x + nodeBox(from).w / 2, y: from.y + sourceDelta.y - nodeBox(from).h / 2 + 47 + channelIndex * 24 };
@@ -415,6 +419,7 @@ export function GraphNodeCard({
   const def = NODE_MAP[node.type];
   const dimmed = Boolean(linkFrom && linkFrom.id !== node.id && !compatibleProps(linkFrom.type, node.type).length);
   const analyzer = node.type === "Audio Analysis";
+  const annotationScale = nodeAnnotationScale(node, viewScale);
   const canLink = def?.outputs !== undefined;
   const showTools = hot || selected;
   const expanded = Boolean(node.expanded);
@@ -462,7 +467,7 @@ export function GraphNodeCard({
         </div>}
       </div>
       {analyzer && <div className="absolute inset-0" data-analyzer-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
-        <div data-analyzer-heading className="flex h-[35px] items-center gap-1 whitespace-nowrap border-b border-white/10 px-1.5 text-[11px] font-semibold text-white/90"><Icon name="activity" size={14} className="shrink-0" /><span>Аудио-анализатор</span></div>
+        <div data-analyzer-heading className="flex h-[35px] items-center gap-1 border-b border-white/10 px-1 text-[11px] font-semibold leading-[12px] text-white/90"><Icon name="activity" size={12} className="shrink-0" /><span>Аудио-<br />анализатор</span></div>
         {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pr-3 text-[11px] text-white/75" style={{ top: 35 + index * 24 }}>
           <span>{channel.label}</span>
           <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
@@ -550,7 +555,7 @@ export function GraphNodeCard({
       )}
 
       {visiblePorts.length > 0 && (
-        <div data-param-ports className="absolute z-20" style={{ left: -5 / viewScale, top: box.h, transform: `scale(${1 / viewScale})`, transformOrigin: "top left" }}>
+        <div data-param-ports className="absolute z-20" style={{ left: -5 / annotationScale, top: box.h, transform: `scale(${1 / annotationScale})`, transformOrigin: "top left" }}>
           {visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
               title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
@@ -561,7 +566,7 @@ export function GraphNodeCard({
           ))}
         </div>
       )}
-      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / viewScale) + 3 / viewScale, transform: `scale(${1 / viewScale}) translateX(-50%)`, transformOrigin: "top left" }}>
+      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
         {autoLabel ?? def?.label ?? node.type}
       </span>
     </div>
@@ -1035,8 +1040,9 @@ export function GraphEditor({
         <button type="button" aria-label={selectionDisabled ? "Восстановить узлы области" : "Выключить узлы области"} title={selectionDisabled ? "Восстановить прежнее состояние узлов" : "Выключить узлы области"} aria-pressed={selectionDisabled} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids); }}><Icon name={selectionDisabled ? "eyeOff" : "eye"} size={13} /></button>
         <button type="button" aria-label="Удалить узлы области" title="Удалить узлы области" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDeleteGroup(ids); }}><Icon name="trash" size={13} /></button>
         <button type="button" aria-label="Дублировать область" title="Дублировать область" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDuplicateGroup(ids); }}><Icon name="copy" size={13} /></button>
+        {active && <button type="button" data-create-frame className="rounded border border-white/15 px-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(ids); setMarqueeFrame([]); }}>В рамку</button>}
+        <button type="button" aria-label="Снять выделение области" title="Убрать область, оставив узлы" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (active) onSelect([]); setMarqueeFrame([]); }}>×</button>
       </div>
-      {active && <button type="button" data-create-frame className="pointer-events-auto absolute -top-7 right-0 rounded border border-white/15 bg-[#101713] px-2 py-1 text-[11px] text-white/80" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onCreateFrame(ids); setMarqueeFrame([]); }}>В рамку</button>}
     </div>;
   };
 
