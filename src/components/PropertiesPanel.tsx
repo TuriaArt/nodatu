@@ -4,6 +4,7 @@ import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
 import { isAudioNodeType } from "../lib/audioSnapshot";
 import { AUDIO_BANDS } from "../lib/audioAnalysis";
+import { sliderBounds } from "../lib/paramRegistry";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
@@ -266,6 +267,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
   const label = rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
+  const bounds = sliderBounds(nodeType, prop);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
   const [numberDraft, setNumberDraft] = useState(String(numberValue));
   const editingNumber = useRef(false);
@@ -346,11 +348,11 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
           type="range"
           disabled={Boolean(connected)}
           aria-label={`${label}: ползунок`}
-          min={prop.min ?? 0}
-          max={prop.max ?? 100}
-          step={prop.step ?? 1}
-          {...(connected ? { defaultValue: numberValue } : { value: Math.max(prop.min ?? 0, Math.min(prop.max ?? 100, numberValue)) })}
-          onChange={(event) => onChange(snapSliderZero(Number(event.target.value), prop))}
+          min={bounds.min}
+          max={bounds.max}
+          step={bounds.step}
+          {...(connected ? { defaultValue: Math.max(bounds.min, Math.min(bounds.max, numberValue)) } : { value: Math.max(bounds.min, Math.min(bounds.max, numberValue)) })}
+          onChange={(event) => onChange(snapSliderZero(Number(event.target.value), prop, bounds))}
           className="compact-field-range"
         />
       )}

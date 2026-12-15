@@ -46,6 +46,18 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("uses a narrow position slider without clipping typed coordinates", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Bounds", graph: { nodes: [{ id: "circle", type: "Circle", shape: "circle", x: 200, y: 300, props: {} }], connections: [] } }));
+    const { container } = render(<App />);
+    fireEvent.contextMenu(container.querySelector('[data-node-id="circle"]')!, { clientX: 200, clientY: 300 });
+    const field = container.querySelector<HTMLElement>('[data-property="x"]')!;
+    const slider = field.querySelector<HTMLInputElement>('input[type=range]')!, input = field.querySelector<HTMLInputElement>('input[type=number]')!;
+    expect([slider.min, slider.max, input.min, input.max]).toEqual(["-640", "640", "-4000", "4000"]);
+    fireEvent.focus(input); fireEvent.change(input, { target: { value: "1500" } }); fireEvent.blur(input);
+    await waitFor(() => expect(stored().graph.nodes[0].props.x).toBe(1500));
+    expect(input.value).toBe("1500"); expect(slider.value).toBe("640");
+  });
+
   it.each(["Audio", "Audio Analysis"])("toggles output mute for %s", async (type) => {
     const status = vi.spyOn(audioFiles, "fileAudioStatus").mockReturnValue("звук воспроизводится");
     const unlock = vi.spyOn(audioFiles, "unlockFileAudio").mockImplementation(() => {});

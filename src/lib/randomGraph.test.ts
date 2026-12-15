@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomGraph, RANDOM_EFFECTS, RANDOM_SOURCES } from "./randomGraph";
 import { defaultProps, NODE_MAP } from "./nodes";
+import { randomRange } from "./paramRegistry";
 import { GraphEvaluator } from "./engine";
 import type { GraphNode } from "./types";
 
@@ -40,6 +41,23 @@ describe("random scenes", () => {
       if ("strokeWidth" in node.props) {
         if (["Circle", "Square", "Triangle", "Polygon"].includes(node.type)) expect(node.props.fillOpacity).toBeGreaterThan(0);
         else expect(node.props.strokeWidth).toBeGreaterThan(0);
+      }
+    }
+  });
+  it("keeps animated signals inside the audited range over 100 scenes per source", () => {
+    for (let source = 0; source < RANDOM_SOURCES.length; source++) for (let i = 0; i < 100; i++) {
+      const values = [(source + .5) / RANDOM_SOURCES.length, Math.random()];
+      const graph = randomGraph(makeNode, () => values.shift() ?? Math.random());
+      const target = graph.nodes[2], wave = graph.nodes[0];
+      const wire = graph.connections.find((item) => item.from === wave.id && item.to === target.id)!;
+      const prop = NODE_MAP[target.type].props.find((item) => item.name === wire.property)!;
+      const range = randomRange(target.type, prop)!;
+      expect(Number(wave.props.offset) - Number(wave.props.amplitude)).toBeGreaterThanOrEqual(range.min);
+      expect(Number(wave.props.offset) + Number(wave.props.amplitude)).toBeLessThanOrEqual(range.max);
+      for (const name of ["amplitude", "frequency", "offset"]) {
+        const control = NODE_MAP.Wave.props.find((item) => item.name === name)!, zone = randomRange("Wave", control)!;
+        expect(Number(wave.props[name])).toBeGreaterThanOrEqual(zone.min);
+        expect(Number(wave.props[name])).toBeLessThanOrEqual(zone.max);
       }
     }
   });
