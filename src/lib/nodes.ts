@@ -265,6 +265,11 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "green",
   },
   {
+    type: "Particles", label: "Частицы", family: "sources", icon: "particles", shape: "circle", outputs: "figure", accent: "green",
+    description: "2D-частицы рождаются в точке и движутся под действием скорости и гравитации. Не более 2000 одновременно; работает на CPU, не GPU-реализация POP.",
+    props: [n("rate", 60, 0, 1000, 1, "частиц/с"), n("lifetime", 3, .1, 20, .1, "с"), n("speed", 100, 0, 2000, 1, "px/с"), deg("angle", 90), n("spread", 90, 0, 360, 1, "°"), n("gravity", -30, -2000, 2000, 1, "px/с²"), n("radius", 4, 0, 100, .5, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), color(), n("opacity", 100, 0, 100, 1, "%"), n("seed", 1, 0, 9999)],
+  },
+  {
     type: "Image",
     label: "Изображение",
     family: "sources",

@@ -434,6 +434,19 @@ describe("the actual editor", () => {
     expect(container.querySelector("[data-node-library]")).toBeNull();
   });
 
+  it("adds the particle emitter from the library and edits its controls", async () => {
+    const { container } = render(<App />);
+    const tile = [...container.querySelectorAll("[data-node-tile]")].find((item) => item.textContent?.trim() === "Частицы");
+    expect(tile).toBeDefined(); fireEvent.click(tile!);
+    await waitFor(() => expect(stored().graph.nodes.some((item) => item.type === "Particles")).toBe(true));
+    const id = stored().graph.nodes.find((item) => item.type === "Particles")!.id;
+    fireEvent.contextMenu(container.querySelector(`[data-node-id="${id}"]`)!, { clientX: 200, clientY: 300 });
+    for (const name of ["rate", "lifetime", "speed", "angle", "spread", "gravity", "radius", "color"]) expect(container.querySelector(`[data-property="${name}"]`)).not.toBeNull();
+    const rate = container.querySelector<HTMLInputElement>('[data-property="rate"] input[type=number]')!;
+    fireEvent.focus(rate); fireEvent.change(rate, { target: { value: "80" } }); fireEvent.blur(rate);
+    await waitFor(() => expect(stored().graph.nodes.find((item) => item.id === id)?.props.rate).toBe(80));
+  });
+
   it("creates and deletes a node and removes connections attached to a deleted node", async () => {
     const { container } = render(<App />);
     await waitForSave();

@@ -19,6 +19,7 @@ const overrides: Record<string, Record<string, Override>> = {
   Bouncing: { radius: range(0, 500, 30, 140), speed: range(0, 10, .5, 8), squash: range(0, 100, 35, 90) },
   Image: { width: range(0, 1280, 240, 1000), height: range(0, 720, 160, 650) },
   Video: { width: range(0, 1280, 240, 1000) },
+  Particles: { rate: range(0, 200, 20, 120), lifetime: range(.1, 10, 1, 5), speed: range(0, 400, 40, 200), spread: range(0, 360, 30, 180), gravity: range(-400, 400, -100, 0), radius: range(0, 20, 2, 8), seed: range(0, 9999, 0, 9999) },
   Grid: { spacing: range(0, 500, 35, 110), columns: range(1, 16, 3, 10), rows: range(1, 16, 3, 10) },
   Blur: { amount: range(0, 40, 2, 18) }, Chromatic: { amount: range(0, 30, 2, 14) },
   Bloom: { radius: range(0, 80, 15, 55), intensity: range(0, 150, 35, 110) },

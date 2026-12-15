@@ -10,6 +10,7 @@ import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAn
 import type { AudioSnapshot } from "./audioSnapshot";
 import { remapValue } from "./remap";
 import { waveSample } from "./wave";
+import { advanceParticles, type ParticleState } from "./particles";
 import { noiseField } from "./noise";
 import type { NoiseOptions } from "./noise";
 
@@ -87,6 +88,12 @@ export interface GridFigure extends FigureBase {
   columns: number;
   rows: number;
   spacing: number;
+  color: string;
+}
+export interface ParticlesFigure extends FigureBase {
+  kind: "particles";
+  points: PointValue[];
+  radius: number;
   color: string;
 }
 export interface TextFigure extends FigureBase {
@@ -189,6 +196,7 @@ export type Figure =
   | ShapeFigure
   | LineFigure
   | GridFigure
+  | ParticlesFigure
   | TextFigure
   | SignalFigure
   | NoiseFigure
@@ -458,6 +466,7 @@ function pointsOf(fig: Figure | null): PointValue[] | null {
   if (!fig) return null;
   if (fig.kind === "wire") return projectWire(fig).map((p) => ({ x: fig.x + p.x, y: fig.y + p.y, rot: 0 }));
   if (fig.kind === "grid") return gridPoints(fig);
+  if (fig.kind === "particles") return fig.points;
   if (fig.kind === "instances") return fig.points;
   return null;
 }
@@ -483,6 +492,7 @@ export class GraphEvaluator {
   private incoming = new Map<string, Connection[]>();
   private order = new Map<string, number>();
   private mouse = new Map<string, PointValue>();
+  private particles = new Map<string, ParticleState>();
   private audioEnvelope = new Map<string, EnvelopeState>();
   private remapEnvelope = new Map<string, EnvelopeState>();
   private analyzerStates = new Map<string, AnalyzerState>();
@@ -497,6 +507,7 @@ export class GraphEvaluator {
     this.visiting.clear();
     this.frame = frame;
     this.byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    for (const id of this.particles.keys()) if (this.byId.get(id)?.type !== "Particles" || this.byId.get(id)?.bypassed) this.particles.delete(id);
     for (const id of this.audioEnvelope.keys()) if (this.byId.get(id)?.type !== "Audio") this.audioEnvelope.delete(id);
     for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
     for (const id of this.analyzerStates.keys()) if (this.byId.get(id)?.type !== "Audio Analysis") this.analyzerStates.delete(id);
@@ -792,6 +803,15 @@ export class GraphEvaluator {
           color: colorCss(p.color),
         };
         break;
+      case "Particles": {
+        const state = advanceParticles(this.particles.get(node.id), this.frame.time, this.frame.playing, {
+          x, y, rate: num(p.rate, 60), lifetime: num(p.lifetime, 3), speed: num(p.speed, 100), angle: num(p.angle, 90),
+          spread: num(p.spread, 90), gravity: num(p.gravity, -30), seed: num(p.seed, 1),
+        });
+        this.particles.set(node.id, state);
+        fig = { ...base, kind: "particles", points: state.particles.map((point) => ({ x: point.x, y: point.y, rot: 0 })), radius: clamp(num(p.radius, 4), 0, 100), color: colorCss(p.color) };
+        break;
+      }
       case "Type":
         fig = { ...base, kind: "text", x, y, text: str(p.value, "NodaTU"), size: num(p.size, 120), color: colorCss(p.color) };
         break;
@@ -880,9 +900,9 @@ export class GraphEvaluator {
           fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, size: child.size * factor, width: child.width * factor, height: child.height * factor, rotZ: child.rotZ + angle };
         } else if (child.kind === "grid") {
           fig = { ...child, id: node.id, x: child.x + x, y: child.y + y, spacing: child.spacing * factor, rot: child.rot + angle };
-        } else if (child.kind === "instances") {
+        } else if (child.kind === "instances" || child.kind === "particles") {
           const a = angle * DEG, cs = Math.cos(a), sn = Math.sin(a);
-          fig = { ...child, id: node.id, points: child.points.map((point) => ({ x: x + factor * (point.x * cs - point.y * sn), y: y + factor * (point.x * sn + point.y * cs), rot: point.rot + angle })) };
+          fig = { ...child, id: node.id, points: child.points.map((point) => ({ x: x + factor * (point.x * cs - point.y * sn), y: y + factor * (point.x * sn + point.y * cs), rot: point.rot + angle })), ...(child.kind === "particles" ? { radius: Math.abs(factor) * child.radius } : {}) };
         } else fig = { ...child, id: node.id };
         break;
       }
@@ -1503,6 +1523,21 @@ export class SceneRenderer {
             ctx.fill();
           }
         }
+        ctx.restore();
+        return;
+      }
+      case "particles": {
+        if (f.radius <= 0 || !f.points.length) return;
+        ctx.save();
+        ctx.translate(W / 2 + ax, H / 2 - ay);
+        ctx.scale(s, s);
+        ctx.fillStyle = f.color;
+        ctx.beginPath();
+        for (const point of f.points) {
+          ctx.moveTo(point.x + f.radius, -point.y);
+          ctx.arc(point.x, -point.y, f.radius, 0, TAU);
+        }
+        ctx.fill();
         ctx.restore();
         return;
       }
