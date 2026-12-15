@@ -81,7 +81,8 @@ const PROP_RU: Record<string, string> = {
   segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "сглаживание", strength: "сила", angle: "угол",
   falloff: "спад", mode: "режим", blendMode: "смешивание", front: "спереди", useScene: "вся сцена", sample: "выборка",
   backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
-  channel: "канал", floor: "пол", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
+  inMin: "вход мин.", inMax: "вход макс.", outMin: "выход мин.", outMax: "выход макс.", curve: "кривая", attack: "атака", release: "затухание",
+  channel: "канал", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
 
 export function nodeSize(_node: GraphNode) {

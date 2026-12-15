@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindLiveValue, bindNodeColor, bindNodePreview, bindWireColor, clearInspection, inspectFrame } from "./liveInspection";
+import { bindAudioMeter, bindLiveValue, bindNodeColor, bindNodePreview, bindWireColor, clearInspection, inspectFrame } from "./liveInspection";
 import { GraphEvaluator } from "./engine";
+import * as stores from "./stores";
 import { defaultProps } from "./nodes";
 import type { Graph, GraphNode } from "./types";
 
@@ -43,6 +44,19 @@ describe("live inspection", () => {
     expect(dot.style.backgroundColor).toBe("rgb(0, 255, 0)");
     unbind(); unbindDot(); clearInspection(evaluator);
   });
+  it("meters the same preset and connected frequency band as the Audio evaluator", () => {
+    const audio: GraphNode = { ...node("audio", 0), type: "Audio", props: { ...defaultProps("Audio"), bandPreset: "bass" } };
+    const number: GraphNode = { ...node("number", 0), type: "Number", props: { value: 100 } };
+    const graph: Graph = { nodes: [audio, number], connections: [{ id: "band", from: "number", to: "audio", property: "minFrequency" }] };
+    const read = vi.spyOn(stores, "liveAudioLevel").mockReturnValue(0.4);
+    const label = document.createElement("span"), bar = document.createElement("span");
+    const unbind = bindAudioMeter("audio", label, bar), evaluator = new GraphEvaluator();
+    evaluator.evaluate(graph, frame); inspectFrame(evaluator, graph, frame);
+    expect(read).toHaveBeenLastCalledWith(100, 250);
+    expect(label.textContent).toBe("40%");
+    unbind(); clearInspection(evaluator);
+  });
+
   it("draws only connected, expanded canvases inside the viewport", () => {
     const context = { clearRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);

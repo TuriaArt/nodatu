@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { AUDIO_BANDS } from "../lib/audioAnalysis";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
@@ -54,7 +55,8 @@ const PROP_LABEL_RU: Record<string, string> = {
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
-  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
+  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
+  bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };
 
@@ -303,7 +305,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
           </button>
         ) : prop.type === "text" && prop.options ? (
           <select id={id} value={String(value)} onChange={(event) => onChange(event.target.value)} className="compact-field-select">
-            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : prop.name === "mode" && nodeType === "Mask" ? ({ alpha: "Альфа", luminance: "Яркость" } as Record<string, string>)[option] ?? option : option}</option>)}
+            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "bandPreset" ? ({ custom: "Свой", subbass: "Саб-бас (20–60 Гц)", bass: "Бас (60–250 Гц)", mid: "Середина (250–2000 Гц)", high: "Верха (2–12 кГц)", full: "Весь спектр" } as Record<string, string>)[option] ?? option : prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : prop.name === "mode" && nodeType === "Mask" ? ({ alpha: "Альфа", luminance: "Яркость" } as Record<string, string>)[option] ?? option : option}</option>)}
           </select>
         ) : (
           <input id={id} type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} className={`compact-field-text${prop.type === "point" ? " font-mono" : ""}`} />
@@ -441,7 +443,16 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
         )}
         <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
           {props.map((prop) => (
-            <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
+            <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => {
+              if (node.type === "Audio" && prop.name === "bandPreset" && typeof value === "string" && Object.prototype.hasOwnProperty.call(AUDIO_BANDS, value)) {
+                const band = AUDIO_BANDS[value as keyof typeof AUDIO_BANDS];
+                const patch = { bandPreset: value, minFrequency: band.minHz, maxFrequency: band.maxHz };
+                if (onUpdateMany) onUpdateMany(node.id, patch); else Object.entries(patch).forEach(([name, item]) => onUpdate(node.id, name, item));
+              } else if (node.type === "Audio" && (prop.name === "minFrequency" || prop.name === "maxFrequency")) {
+                const patch = { [prop.name]: value, bandPreset: "custom" };
+                if (onUpdateMany) onUpdateMany(node.id, patch); else Object.entries(patch).forEach(([name, item]) => onUpdate(node.id, name, item));
+              } else onUpdate(node.id, prop.name, value);
+            }} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
           ))}
         </div>
       </div>

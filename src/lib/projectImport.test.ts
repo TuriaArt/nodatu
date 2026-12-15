@@ -62,6 +62,18 @@ describe("strict project import", () => {
     expect(input).toEqual(before);
   });
 
+  it("round-trips Audio 2.0 and Remap properties with their actual types", () => {
+    const file = fixture();
+    file.graph = { nodes: [
+      { id: "audio", type: "Audio", x: 0, y: 0, shape: "circle", props: { ...defaultProps("Audio"), bandPreset: "bass", attack: 0.02, release: 0.35 } },
+      { id: "remap", type: "Remap", x: 100, y: 0, shape: "circle", props: { ...defaultProps("Remap"), invert: true, clamp: false } },
+    ], connections: [{ id: "c", from: "audio", to: "remap", property: "input" }] };
+    const result = parseProjectImport(JSON.stringify(file));
+    expect(result).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[1].props.clamp = "true";
+    expect(validateProjectImport(file).ok).toBe(false);
+  });
+
   it("rejects invalid types in otherwise valid nodes and connections", () => {
     const file = modified((x) => { x.graph.nodes[0].props.speed = "wrong"; });
     const result = parseProjectImport(file);
