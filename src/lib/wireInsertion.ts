@@ -44,7 +44,9 @@ export function insertIntoWire(graph: Graph, connectionId: string, node: GraphNo
   if (!option) return null;
   let id = `c-${node.id}-input`;
   while (graph.connections.some((item) => item.id === id)) id += "-1";
-  const upstream: Connection = { id, from: wire.from, to: node.id, property: option.input, accent: wire.accent };
-  const downstream: Connection = { ...wire, from: node.id };
+  const upstream: Connection = { id, from: wire.from, to: node.id, property: option.input, accent: wire.accent, ...(wire.channel ? { channel: wire.channel } : {}) };
+  const { channel: _oldChannel, ...rest } = wire;
+  const outputChannel = NODE_MAP[node.type]?.outputChannels?.[0]?.id;
+  const downstream: Connection = { ...rest, from: node.id, ...(outputChannel ? { channel: outputChannel } : {}) };
   return { ...graph, nodes: [...graph.nodes, node], connections: graph.connections.flatMap((item) => item.id === wire.id ? [upstream, downstream] : [item]) };
 }

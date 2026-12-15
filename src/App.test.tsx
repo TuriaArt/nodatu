@@ -45,6 +45,33 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("creates and switches analyzer channels on the wire and in the target inspector", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Analyzer", graph: { nodes: [
+      { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 200, y: 300, props: {} },
+      { id: "circle", type: "Circle", shape: "circle", x: 600, y: 300, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    connect("analyzer", "circle");
+    await waitFor(() => expect(stored().graph.connections).toHaveLength(1));
+    expect(stored().graph.connections[0].channel).toBe("kick");
+    const wire = container.querySelector('[data-wire-label]')!;
+    expect(wire.querySelector('[data-wire-channel]')?.textContent).toBe("Бочка");
+    fireEvent.click(within(wire as HTMLElement).getByLabelText("Следующий канал связи"));
+    await waitFor(() => expect(stored().graph.connections[0].channel).toBe("snare"));
+    expect(wire.querySelector('[data-wire-channel]')?.textContent).toBe("Снэйр");
+    fireEvent.contextMenu(container.querySelector('[data-node-id="circle"]')!, { clientX: 600, clientY: 300 });
+    const property = stored().graph.connections[0].property;
+    const field = container.querySelector<HTMLElement>(`[data-property="${property}"]`)!;
+    const next = field.querySelector<HTMLButtonElement>('[aria-label^="Следующий канал"]')!;
+    fireEvent.click(next);
+    await waitFor(() => expect(stored().graph.connections[0].channel).toBe("low"));
+    expect(field.querySelector('[data-input-channel]')?.textContent).toContain("Низкие");
+    const originalProperty = stored().graph.connections[0].property;
+    fireEvent.click(within(wire as HTMLElement).getByLabelText("Следующее свойство связи"));
+    await waitFor(() => expect(stored().graph.connections[0].property).not.toBe(originalProperty));
+    expect(stored().graph.connections[0].channel).toBe("low");
+  });
+
   it("updates Audio preset boundaries atomically and switches to custom on manual frequency edits", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Audio", graph: { nodes: [{ id: "audio", type: "Audio", shape: "circle", x: 500, y: 250, props: {} }], connections: [] } }));
     const { container } = render(<App />);

@@ -1,7 +1,8 @@
+import { AudioSnapshotReader, isAudioNodeType, type AudioSnapshot } from "./audioSnapshot";
 import { frequencyLevel } from "./audioAnalysis";
 import type { Graph } from "./types";
 
-type FilePlayer = { analyser: AnalyserNode; buffer: AudioBuffer | null; source: AudioBufferSourceNode | null; offset: number; startedAt: number; status: string; abort: AbortController };
+type FilePlayer = { reader: AudioSnapshotReader; analyser: AnalyserNode; buffer: AudioBuffer | null; source: AudioBufferSourceNode | null; offset: number; startedAt: number; status: string; abort: AbortController };
 // One player per asset URL: multiple Audio nodes analyse different bands without doubling playback.
 const players = new Map<string, FilePlayer>();
 const failures = new Map<string, string>();
@@ -86,7 +87,7 @@ async function load(src: string, player: FilePlayer, ctx: AudioContext) {
 
 export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
   playing = isPlaying;
-  const nodes = graph.nodes.filter((n) => n.type === "Audio" && n.props._localAudio === true && typeof n.props.src === "string" && n.props.src && !n.bypassed);
+  const nodes = graph.nodes.filter((n) => isAudioNodeType(n.type) && n.props._localAudio === true && typeof n.props.src === "string" && n.props.src && !n.bypassed);
   nodeSources = new Map(nodes.map((n) => [n.id, n.props.src as string]));
   const sources = new Set(nodeSources.values());
   for (const src of players.keys()) if (!sources.has(src)) remove(src);
@@ -100,7 +101,7 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
         analyser.fftSize = 2048;
         analyser.smoothingTimeConstant = 0.72;
         analyser.connect(ctx.destination);
-        player = { buffer: null, source: null, analyser, offset: 0, startedAt: 0, status: "загрузка аудио…", abort: new AbortController() };
+        player = { reader: new AudioSnapshotReader(), buffer: null, source: null, analyser, offset: 0, startedAt: 0, status: "загрузка аудио…", abort: new AbortController() };
         players.set(src, player);
         failures.delete(src);
         void load(src, player, ctx);
@@ -113,6 +114,12 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
     else { pause(player); setStatus(player, "пауза"); }
   }
   publish();
+}
+
+export function fileAudioSnapshot(id: string): AudioSnapshot | null {
+  const src = nodeSources.get(id);
+  const player = src ? players.get(src) : undefined;
+  return player?.source && context?.state === "running" ? player.reader.read(player.analyser, context.sampleRate) : null;
 }
 
 export function fileAudioLevel(id: string, minHz: number, maxHz: number): number {

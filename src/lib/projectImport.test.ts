@@ -74,6 +74,19 @@ describe("strict project import", () => {
     expect(validateProjectImport(file).ok).toBe(false);
   });
 
+  it("round-trips analyzer channels and rejects unknown or single-output channels", () => {
+    const file = fixture();
+    file.graph = { nodes: [
+      { id: "a", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: defaultProps("Audio Analysis") },
+      { id: "c", type: "Circle", shape: "circle", x: 100, y: 0, props: defaultProps("Circle") },
+    ], connections: [{ id: "wire", from: "a", to: "c", property: "radius", channel: "snare" }] };
+    expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.connections[0].channel = "missing"; expect(validateProjectImport(file).ok).toBe(false);
+    file.graph.nodes[0].type = "Number"; file.graph.nodes[0].props = defaultProps("Number"); file.graph.connections[0].channel = "kick";
+    expect(validateProjectImport(file).ok).toBe(false);
+    delete file.graph.connections[0].channel; expect(validateProjectImport(file).ok).toBe(true);
+  });
+
   it("rejects invalid types in otherwise valid nodes and connections", () => {
     const file = modified((x) => { x.graph.nodes[0].props.speed = "wrong"; });
     const result = parseProjectImport(file);

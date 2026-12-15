@@ -23,6 +23,13 @@ describe("wire insertion", () => {
     expect(insertIntoWire(graph, "wire", node("bad", "Color"))).toBeNull();
     expect(graph.nodes).toHaveLength(2);
   });
+  it("retains the selected analyzer channel on the upstream wire", () => {
+    const graph: Graph = { nodes: [node("source", "Audio Analysis"), node("target", "Circle")], connections: [{ id: "wire", from: "source", to: "target", property: "radius", channel: "volume" }] };
+    const result = insertIntoWire(graph, "wire", node("middle", "Number"))!;
+    expect(result.connections[0].channel).toBe("volume");
+    expect(result.connections[1].channel).toBeUndefined();
+    expect(validateProjectImport({ app: "NodaTU", version: 2, title: "test", settings: DEFAULT_RENDER, graph: result }).ok).toBe(true);
+  });
   it("includes every type-compatible node and orders by actual insertion frequency", () => {
     localStorage.clear();
     const graph: Graph = { nodes: [node("from", "Circle"), node("to", "Bloom")], connections: [{ id: "wire", from: "from", to: "to", property: "input" }] };

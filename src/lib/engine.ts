@@ -3,9 +3,11 @@ import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
-import { liveAudioLevel, midiStore } from "./stores";
-import { fileAudioLevel } from "./audioFiles";
+import { liveAudioLevel, liveAudioSnapshot, midiStore } from "./stores";
+import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import { audioOutput, audioTarget, resolveAudioBand, smoothEnvelope, type EnvelopeState } from "./audioAnalysis";
+import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAnalyzer";
+import type { AudioSnapshot } from "./audioSnapshot";
 import { remapValue } from "./remap";
 import { waveSample } from "./wave";
 import { noiseField } from "./noise";
@@ -481,15 +483,21 @@ export class GraphEvaluator {
   private mouse = new Map<string, PointValue>();
   private audioEnvelope = new Map<string, EnvelopeState>();
   private remapEnvelope = new Map<string, EnvelopeState>();
+  private analyzerStates = new Map<string, AnalyzerState>();
+  private analyzerValues = new Map<string, AnalyzerValues>();
+  private analyzerSnapshots = new Map<string, AudioSnapshot | null>();
   sampler: ((figure: Figure, x: number, y: number) => number) | null = null;
 
   evaluate(graph: Graph, frame: FrameContext): Figure[] {
     this.memo.clear();
+    this.analyzerValues.clear();
+    this.analyzerSnapshots.clear();
     this.visiting.clear();
     this.frame = frame;
     this.byId = new Map(graph.nodes.map((n) => [n.id, n]));
     for (const id of this.audioEnvelope.keys()) if (this.byId.get(id)?.type !== "Audio") this.audioEnvelope.delete(id);
     for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
+    for (const id of this.analyzerStates.keys()) if (this.byId.get(id)?.type !== "Audio Analysis") this.analyzerStates.delete(id);
     this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
     this.incoming.clear();
     for (const c of graph.connections) {
@@ -514,6 +522,20 @@ export class GraphEvaluator {
   }
 
   inspectValue(id: string): StreamValue { return this.evalNode(id); }
+
+  inspectAudioAnalysis(id: string): { values: AnalyzerValues | undefined; snapshot: AudioSnapshot | null } {
+    this.evalNode(id);
+    return { values: this.analyzerValues.get(id), snapshot: this.analyzerSnapshots.get(id) ?? null };
+  }
+
+  private evalChannel(id: string, channel?: string): StreamValue {
+    const value = this.evalNode(id);
+    const def = NODE_MAP[this.byId.get(id)?.type ?? ""];
+    if (!def?.outputChannels?.length) return value;
+    const name = channel ?? def.outputChannels[0].id;
+    const values = this.analyzerValues.get(id);
+    return values && name in values ? { type: "number", value: values[name as keyof AnalyzerValues] } : { type: "number", value: 0 };
+  }
 
   inspectAudioBand(id: string): { minHz: number; maxHz: number } {
     const p = this.inspectProps(id);
@@ -547,7 +569,7 @@ export class GraphEvaluator {
     for (const prop of def?.props ?? []) {
       const c = prop.type === "figure" ? undefined : this.connectionTo(node.id, prop.name);
       if (c) {
-        const v = this.evalNode(c.from);
+        const v = this.evalChannel(c.from, c.channel);
         if (v.type === prop.type && v.type !== "figure") {
           out[prop.name] = v.value;
           continue;
@@ -612,6 +634,14 @@ export class GraphEvaluator {
         const base = num(p.angle) * DEG;
         const a = base + t * num(p.speed);
         return { type: "point", value: { x: num(p.x) + Math.cos(a) * 140, y: num(p.y) + Math.sin(a) * 140, rot: num(p.angle) } };
+      }
+      case "Audio Analysis": {
+        const snapshot = node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
+        const result = analyzeAudio(snapshot, { gain: num(p.gain, 1), smooth: num(p.smooth, 0.16), lowThresh: num(p.lowThresh, 35), midThresh: num(p.midThresh, 25), highThresh: num(p.highThresh, 15), kickThresh: num(p.kickThresh, 35), snareThresh: num(p.snareThresh, 35), rhythmThresh: num(p.rhythmThresh, 30), beatDecay: num(p.beatDecay, 0.22) }, t, this.analyzerStates.get(node.id));
+        this.analyzerStates.set(node.id, result.state);
+        this.analyzerValues.set(node.id, result.values);
+        this.analyzerSnapshots.set(node.id, snapshot);
+        return { type: "number", value: result.values.kick };
       }
       case "Audio": {
         const { minHz, maxHz } = resolveAudioBand(str(p.bandPreset, "custom"), num(p.minFrequency, 20), num(p.maxFrequency, 2000), Boolean(this.connectionTo(node.id, "minFrequency")), Boolean(this.connectionTo(node.id, "maxFrequency")));

@@ -158,6 +158,17 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "grey",
   },
   {
+    type: "Audio Analysis", label: "Аудио-анализатор", family: "streams", icon: "activity", shape: "circle", outputs: "number", accent: "grey",
+    description: "Раскладывает музыку на 7 каналов (низкие, середина, верха, бочка, снэйр, ритм, громкость) со спектром. Любой канал можно подключить к любому числу.",
+    outputChannels: [
+      { id: "kick", label: "Бочка", type: "number" }, { id: "snare", label: "Снэйр", type: "number" },
+      { id: "low", label: "Низкие", type: "number" }, { id: "mid", label: "Середина", type: "number" },
+      { id: "high", label: "Верха", type: "number" }, { id: "rhythm", label: "Ритм", type: "number" },
+      { id: "volume", label: "Громкость", type: "number" },
+    ],
+    props: [n("gain", 1, 0, 5, 0.05), n("smooth", 0.16, 0, 1.5, 0.01, "с"), n("lowThresh", 35, 0, 95, 1, "%"), n("midThresh", 25, 0, 95, 1, "%"), n("highThresh", 15, 0, 95, 1, "%"), n("kickThresh", 35, 0, 100, 1, "%"), n("snareThresh", 35, 0, 100, 1, "%"), n("rhythmThresh", 30, 0, 100, 1, "%"), n("beatDecay", 0.22, 0.02, 1.5, 0.01, "с")],
+  },
+  {
     type: "MIDI CC",
     label: "MIDI CC",
     family: "streams",
@@ -615,4 +626,13 @@ export function adjacentConnectionProperty(graph: Graph, connection: Connection,
   if (index < 0) return available.length ? available[direction === 1 ? 0 : available.length - 1].name : null;
   if (available.length < 2) return null;
   return available[(index + direction + available.length) % available.length].name;
+}
+
+/** Cycle source channels independently of target properties. */
+export function adjacentOutputChannel(graph: Graph, connection: Connection, direction: -1 | 1): string | null {
+  const from = graph.nodes.find((node) => node.id === connection.from);
+  const channels = from ? NODE_MAP[from.type]?.outputChannels : undefined;
+  if (!channels?.length) return null;
+  const index = Math.max(0, channels.findIndex((channel) => channel.id === (connection.channel ?? channels[0].id)));
+  return channels[(index + direction + channels.length) % channels.length].id;
 }

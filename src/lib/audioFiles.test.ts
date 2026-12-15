@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { disposeFileAudio, fileAudioLevel, fileAudioStatus, syncFileAudio } from "./audioFiles";
+import { disposeFileAudio, fileAudioSnapshot, fileAudioLevel, fileAudioStatus, syncFileAudio } from "./audioFiles";
 import type { Graph } from "./types";
 
 const start = vi.fn(), stop = vi.fn(), disconnect = vi.fn(), decode = vi.fn();
@@ -11,7 +11,7 @@ class FakeAudioContext {
   sampleRate = 44100;
   destination = {};
   constructor() { latestContext = this; }
-  createAnalyser() { return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: (values: Uint8Array) => values.fill(180) }; }
+  createAnalyser() { return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: (values: Uint8Array) => values.fill(180), getByteTimeDomainData: (values: Uint8Array) => values.fill(192) }; }
   createBufferSource() { return { buffer: null, loop: false, connect: vi.fn(), disconnect, start, stop }; }
   decodeAudioData(bytes: ArrayBuffer) { return decode(bytes); }
   close() { this.state = "closed"; return Promise.resolve(); }
@@ -37,6 +37,8 @@ describe("decoded audio files", () => {
     expect(start).toHaveBeenCalledTimes(1);
     expect(fileAudioStatus("audio2")).toBe("звук воспроизводится");
     expect(fileAudioLevel("audio", 100, 1000)).toBeGreaterThan(0);
+    expect(fileAudioSnapshot("audio")?.rms).toBeCloseTo(0.5);
+    expect(fileAudioSnapshot("audio")?.frequencyData).toBe(fileAudioSnapshot("audio")?.frequencyData);
     latestContext.currentTime = 3;
     syncFileAudio(graph("blob:music", true), false);
     expect(stop).toHaveBeenCalledTimes(1);

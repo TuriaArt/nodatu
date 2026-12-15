@@ -71,6 +71,11 @@ function connectionError(
     return "ссылка на отсутствующий узел";
   }
   if (!nonEmptyString(connection.property)) return "не указано свойство";
+  if (connection.channel !== undefined) {
+    const source = nodes.get(connection.from as string)!;
+    const channels = NODE_MAP[source.type]?.outputChannels;
+    if (!nonEmptyString(connection.channel) || !channels?.some((channel) => channel.id === connection.channel)) return "некорректный выходной канал";
+  }
   if (connection.accent !== undefined && (typeof connection.accent !== "string" || !accents.has(connection.accent))) return "некорректный тип линии";
   // Older exports (including the bundled starter graph) may contain properties
   // absent from today's node catalogue. Keep them when endpoints exist.

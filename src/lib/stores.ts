@@ -1,3 +1,4 @@
+import { AudioSnapshotReader, type AudioSnapshot } from "./audioSnapshot";
 import { frequencyLevel } from "./audioAnalysis";
 
 /* Shared live-input state read by the render engine (Audio and MIDI CC nodes). */
@@ -13,6 +14,7 @@ export const audioStore = {
   error: "",
 };
 
+const snapshotReader = new AudioSnapshotReader();
 let audioContext: AudioContext | null = null;
 let audioStream: MediaStream | null = null;
 let analyserNode: AnalyserNode | null = null;
@@ -127,6 +129,10 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
     if (request === audioRequest) { audioStore.error = message; publishAudio(); }
     throw new Error(message);
   }
+}
+
+export function liveAudioSnapshot(): AudioSnapshot | null {
+  return audioStore.enabled && analyserNode && audioContext?.state === "running" ? snapshotReader.read(analyserNode, audioContext.sampleRate) : null;
 }
 
 export function liveAudioLevel(minHz: number, maxHz: number): number {
