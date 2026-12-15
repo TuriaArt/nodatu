@@ -97,8 +97,7 @@ export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: Fra
   for (const meter of audioMeters) {
     const node = graph.nodes.find((item) => item.id === meter.nodeId);
     if (!node) continue;
-    const p = evaluator.inspectProps(meter.nodeId);
-    const min = Number(p.minFrequency ?? 20), max = Number(p.maxFrequency ?? 2000);
+    const { minHz: min, maxHz: max } = evaluator.inspectAudioBand(meter.nodeId);
     const level = node.props._localAudio ? fileAudioLevel(node.id, min, max) : liveAudioLevel(min, max);
     meter.label.textContent = `${Math.round(level * 100)}%`;
     meter.bar.style.width = `${level * 100}%`;

@@ -72,6 +72,17 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "grey",
   },
   {
+    type: "Remap",
+    label: "Диапазон",
+    family: "streams",
+    icon: "sliders",
+    shape: "circle",
+    outputs: "number",
+    description: "Переводит входное число из одного диапазона в другой с кривой, инверсией и сглаживанием.",
+    props: [n("input", 0, -10000, 10000, 1), n("inMin", 0, -10000, 10000, 1), n("inMax", 100, -10000, 10000, 1), n("outMin", 0, -10000, 10000, 1), n("outMax", 100, -10000, 10000, 1), n("curve", 1, 0.1, 5, 0.05), bool("invert", false), bool("clamp", true), n("smoothing", 0, 0, 2, 0.01, "с")],
+    accent: "grey",
+  },
+  {
     type: "Color",
     label: "Цвет",
     family: "streams",
@@ -143,7 +154,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "number",
     description: "Анализирует заданный диапазон частот живого входа или локального аудиофайла.",
-    props: [n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("gate", 0, 0, 100, 1, "%"), n("floor", 0, -100, 100)],
+    props: [select("bandPreset", "custom", ["custom", "subbass", "bass", "mid", "high", "full"]), n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("gate", 0, 0, 100, 1, "%"), n("attack", 0.03, 0, 2, 0.01, "с"), n("release", 0.18, 0, 3, 0.01, "с"), n("outMin", 0, -4000, 4000, 1), n("outMax", 100, -4000, 4000, 1)],
     accent: "grey",
   },
   {

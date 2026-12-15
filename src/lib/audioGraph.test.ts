@@ -23,7 +23,7 @@ describe("Audio graph evaluation", () => {
     vi.mocked(liveAudioLevel).mockReturnValue(0.4);
     expect(radius(graph({ minFrequency: 100, maxFrequency: 300, gain: 2, gate: 30 }))).toBe(80);
     expect(liveAudioLevel).toHaveBeenCalledWith(100, 300);
-    expect(radius(graph({ gate: 50, floor: 5 }))).toBe(0);
+    expect(radius(graph({ gate: 50, outMin: 0 }))).toBe(0);
   });
   it("honours connected frequency controls", () => {
     vi.mocked(liveAudioLevel).mockReturnValue(0.25);
@@ -32,6 +32,40 @@ describe("Audio graph evaluation", () => {
     g.connections.push({ id: "frequency", from: "number", to: "audio", property: "minFrequency" });
     expect(radius(g)).toBe(25);
     expect(liveAudioLevel).toHaveBeenCalledWith(420, 2000);
+  });
+  it("uses presets unless each corresponding frequency is connected", () => {
+    vi.mocked(liveAudioLevel).mockReturnValue(0.25);
+    const g = graph({ bandPreset: "bass", minFrequency: 10, maxFrequency: 10 });
+    radius(g); expect(liveAudioLevel).toHaveBeenLastCalledWith(60, 250);
+    g.nodes.push(node("number", "Number", { value: 420 }));
+    g.connections.push({ id: "frequency", from: "number", to: "audio", property: "minFrequency" });
+    radius(g); expect(liveAudioLevel).toHaveBeenLastCalledWith(420, 250);
+    g.nodes.push(node("max", "Number", { value: 800 }));
+    g.connections.push({ id: "max-frequency", from: "max", to: "audio", property: "maxFrequency" });
+    radius(g); expect(liveAudioLevel).toHaveBeenLastCalledWith(420, 800);
+  });
+  it("smooths successive frames, freezes at equal time and resets on time reversal", () => {
+    const evaluator = new GraphEvaluator(), g = graph({ attack: 0.02, release: 0.35, outMin: 80, outMax: 260 });
+    const at = (time: number, level: number) => { vi.mocked(liveAudioLevel).mockReturnValue(level); const f = evaluator.evaluate(g, { ...frame, time })[0]; if (f.kind !== "shape") throw Error("shape"); return f.size; };
+    expect(at(0, 0)).toBe(80);
+    const up = at(0.1, 1); expect(up).toBeCloseTo(80 + 180 * (1 - Math.exp(-5)));
+    const down = at(0.2, 0); expect(down).toBeCloseTo(80 + (up - 80) * Math.exp(-0.1 / 0.35));
+    expect(at(0.2, 1)).toBe(down);
+    expect(at(0.05, 1)).toBe(260);
+    g.nodes[0].props.attack = 0; g.nodes[0].props.release = 0;
+    expect(at(0.1, 0)).toBe(80);
+  });
+  it("feeds Audio through Remap into a figure's rotation", () => {
+    vi.mocked(liveAudioLevel).mockReturnValue(0.5);
+    const g: Graph = { nodes: [node("audio", "Audio", { outMin: 80, outMax: 260 }), node("remap", "Remap", { inMin: 80, inMax: 260, outMin: -30, outMax: 30, curve: 2 }), node("circle", "Circle")], connections: [
+      { id: "one", from: "audio", to: "remap", property: "input" }, { id: "two", from: "remap", to: "circle", property: "rot" },
+    ] };
+    const evaluator = new GraphEvaluator();
+    evaluator.evaluate(g, frame);
+    expect(evaluator.inspectProps("circle").rot).toBeCloseTo(-15);
+    g.nodes[1].props.invert = true;
+    evaluator.evaluate(g, { ...frame, time: 0.1 });
+    expect(evaluator.inspectProps("circle").rot).toBeCloseTo(15);
   });
   it("does not fall back to live input for an unavailable local file", () => {
     vi.mocked(liveAudioLevel).mockReturnValue(0.8);

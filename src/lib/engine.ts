@@ -5,7 +5,8 @@ import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
 import { liveAudioLevel, midiStore } from "./stores";
 import { fileAudioLevel } from "./audioFiles";
-import { audioOutput } from "./audioAnalysis";
+import { audioOutput, audioTarget, resolveAudioBand, smoothEnvelope, type EnvelopeState } from "./audioAnalysis";
+import { remapValue } from "./remap";
 import { waveSample } from "./wave";
 import { noiseField } from "./noise";
 import type { NoiseOptions } from "./noise";
@@ -478,6 +479,8 @@ export class GraphEvaluator {
   private incoming = new Map<string, Connection[]>();
   private order = new Map<string, number>();
   private mouse = new Map<string, PointValue>();
+  private audioEnvelope = new Map<string, EnvelopeState>();
+  private remapEnvelope = new Map<string, EnvelopeState>();
   sampler: ((figure: Figure, x: number, y: number) => number) | null = null;
 
   evaluate(graph: Graph, frame: FrameContext): Figure[] {
@@ -485,6 +488,8 @@ export class GraphEvaluator {
     this.visiting.clear();
     this.frame = frame;
     this.byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    for (const id of this.audioEnvelope.keys()) if (this.byId.get(id)?.type !== "Audio") this.audioEnvelope.delete(id);
+    for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
     this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
     this.incoming.clear();
     for (const c of graph.connections) {
@@ -509,6 +514,11 @@ export class GraphEvaluator {
   }
 
   inspectValue(id: string): StreamValue { return this.evalNode(id); }
+
+  inspectAudioBand(id: string): { minHz: number; maxHz: number } {
+    const p = this.inspectProps(id);
+    return resolveAudioBand(str(p.bandPreset, "custom"), num(p.minFrequency, 20), num(p.maxFrequency, 2000), Boolean(this.connectionTo(id, "minFrequency")), Boolean(this.connectionTo(id, "maxFrequency")));
+  }
 
   private evalNode(id: string): StreamValue {
     const cached = this.memo.get(id);
@@ -554,6 +564,13 @@ export class GraphEvaluator {
     switch (node.type) {
       case "Number":
         return { type: "number", value: num(p.value) };
+      case "Remap": {
+        const target = remapValue(num(p.input), num(p.inMin), num(p.inMax, 100), num(p.outMin), num(p.outMax, 100), num(p.curve, 1), bool(p.invert), bool(p.clamp, true));
+        const tau = Math.max(0, num(p.smoothing));
+        const state = tau <= 0 ? { value: target, time: t } : smoothEnvelope(target, t, this.remapEnvelope.get(node.id), tau, tau);
+        this.remapEnvelope.set(node.id, state);
+        return { type: "number", value: state.value };
+      }
       case "Counter": {
         let v = num(p.offset) + num(p.increment) * num(p.speed) * t;
         if (bool(p.wrap, true)) v = ((v % 360) + 360) % 360;
@@ -597,12 +614,14 @@ export class GraphEvaluator {
         return { type: "point", value: { x: num(p.x) + Math.cos(a) * 140, y: num(p.y) + Math.sin(a) * 140, rot: num(p.angle) } };
       }
       case "Audio": {
-        const minHz = num(p.minFrequency, 20);
-        const maxHz = num(p.maxFrequency, 2000);
+        const { minHz, maxHz } = resolveAudioBand(str(p.bandPreset, "custom"), num(p.minFrequency, 20), num(p.maxFrequency, 2000), Boolean(this.connectionTo(node.id, "minFrequency")), Boolean(this.connectionTo(node.id, "maxFrequency")));
         const level = node.props._localAudio === true
           ? fileAudioLevel(node.id, minHz, maxHz)
           : liveAudioLevel(minHz, maxHz);
-        return { type: "number", value: audioOutput(level, num(p.gain, 1), num(p.gate), num(p.floor)) };
+        const target = audioTarget(level, num(p.gain, 1), num(p.gate));
+        const state = smoothEnvelope(target, t, this.audioEnvelope.get(node.id), num(p.attack, 0.03), num(p.release, 0.18));
+        this.audioEnvelope.set(node.id, state);
+        return { type: "number", value: audioOutput(state.value, num(p.outMin), num(p.outMax, 100)) };
       }
       case "MIDI CC": {
         const live = midiStore.values.get(`${Math.round(num(p.channel, 1))}:${Math.round(num(p.cc, 1))}`);

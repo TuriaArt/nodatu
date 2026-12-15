@@ -45,6 +45,21 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("updates Audio preset boundaries atomically and switches to custom on manual frequency edits", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Audio", graph: { nodes: [{ id: "audio", type: "Audio", shape: "circle", x: 500, y: 250, props: {} }], connections: [] } }));
+    const { container } = render(<App />);
+    fireEvent.contextMenu(container.querySelector('[data-node-id="audio"]')!, { clientX: 500, clientY: 250 });
+    const preset = container.querySelector<HTMLSelectElement>('[data-property="bandPreset"] select')!;
+    expect(preset.options[2].textContent).toBe("Бас (60–250 Гц)");
+    fireEvent.change(preset, { target: { value: "bass" } });
+    await waitFor(() => expect(stored().graph.nodes[0].props).toMatchObject({ bandPreset: "bass", minFrequency: 60, maxFrequency: 250 }));
+    const min = container.querySelector<HTMLInputElement>('[data-property="minFrequency"] input[type=number]')!;
+    expect(min.value).toBe("60");
+    fireEvent.change(min, { target: { value: "90" } });
+    await waitFor(() => expect(stored().graph.nodes[0].props).toMatchObject({ bandPreset: "custom", minFrequency: 90, maxFrequency: 250 }));
+    expect(preset.value).toBe("custom");
+  });
+
   it("opens a new project at the configured base zoom instead of the previous view", async () => {
     localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ baseGraphZoom: 0.75 }));
     const { container } = render(<App />);
