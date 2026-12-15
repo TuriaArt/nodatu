@@ -79,10 +79,10 @@ const PROP_RU: Record<string, string> = {
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",
-  segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "сглаживание", strength: "сила", angle: "угол",
+  segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "Плавность", strength: "сила", angle: "угол",
   falloff: "спад", mode: "режим", blendMode: "смешивание", front: "спереди", useScene: "вся сцена", sample: "выборка",
   backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
-  lowThresh: "порог низких", midThresh: "порог середины", highThresh: "порог верхов", kickThresh: "порог бочки", snareThresh: "порог снэйра", rhythmThresh: "порог ритма", beatDecay: "затухание ударов",
+  beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   inMin: "вход мин.", inMax: "вход макс.", outMin: "выход мин.", outMax: "выход макс.", curve: "кривая", attack: "атака", release: "затухание",
   channel: "канал", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };

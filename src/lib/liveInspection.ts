@@ -125,14 +125,11 @@ export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: Fra
     const w = meter.canvas.width, h = meter.canvas.height;
     const xOf = (hz: number) => Math.max(0, Math.min(w, w * Math.log(hz / 20) / Math.log(12000 / 20)));
     ctx.clearRect(0, 0, w, h);
-    const zones = [[20, 250, "rgba(122,222,153,.12)", "Низкие", "lowThresh"], [250, 2000, "rgba(162,181,246,.12)", "Середина", "midThresh"], [2000, 12000, "rgba(245,189,111,.12)", "Верха", "highThresh"]] as const;
-    const props = evaluator.inspectProps(meter.nodeId);
-    for (const [lo, hi, color, label, threshold] of zones) {
+    const zones = [[20, 250, "rgba(122,222,153,.12)", "Низкие"], [250, 2000, "rgba(162,181,246,.12)", "Середина"], [2000, 12000, "rgba(245,189,111,.12)", "Верха"]] as const;
+    for (const [lo, hi, color, label] of zones) {
       const x = xOf(lo), width = xOf(hi) - x;
       ctx.fillStyle = color; ctx.fillRect(x, 0, width, h);
       ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.font = "9px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(label, x + 3, 2);
-      const y = h * (1 - Math.max(0, Math.min(100, Number(props[threshold]) || 0)) / 100);
-      ctx.strokeStyle = "rgba(255,255,255,.45)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + width, y); ctx.stroke();
     }
     if (snapshot) {
       ctx.strokeStyle = "#a3f0b0"; ctx.lineWidth = 1.5; ctx.beginPath();

@@ -166,7 +166,7 @@ export const NODE_DEFS: NodeDef[] = [
       { id: "high", label: "Верха", type: "number" }, { id: "rhythm", label: "Ритм", type: "number" },
       { id: "volume", label: "Громкость", type: "number" },
     ],
-    props: [n("gain", 1, 0, 5, 0.05), n("smooth", 0.16, 0, 1.5, 0.01, "с"), n("lowThresh", 35, 0, 95, 1, "%"), n("midThresh", 25, 0, 95, 1, "%"), n("highThresh", 15, 0, 95, 1, "%"), n("kickThresh", 35, 0, 100, 1, "%"), n("snareThresh", 35, 0, 100, 1, "%"), n("rhythmThresh", 30, 0, 100, 1, "%"), n("beatDecay", 0.22, 0.02, 1.5, 0.01, "с")],
+    props: [n("gain", 1, 0, 3, 0.05), n("smooth", 0.15, 0, 1, 0.01, "с"), n("beatSensitivity", 65, 0, 100, 1, "%"), n("beatDecay", 0.22, 0.05, 1.5, 0.01, "с")],
   },
   {
     type: "MIDI CC",

@@ -18,6 +18,7 @@ const snapshotReader = new AudioSnapshotReader();
 let audioContext: AudioContext | null = null;
 let audioStream: MediaStream | null = null;
 let analyserNode: AnalyserNode | null = null;
+let analysisAnalyserNode: AnalyserNode | null = null;
 let audioRaf = 0;
 let audioRequest = 0;
 const audioListeners = new Set<() => void>();
@@ -44,6 +45,8 @@ function releaseAudio() {
   oldStream?.getTracks().forEach((track) => track.stop());
   analyserNode?.disconnect();
   analyserNode = null;
+  analysisAnalyserNode?.disconnect();
+  analysisAnalyserNode = null;
   if (oldContext && oldContext.state !== "closed") void oldContext.close().catch(() => undefined);
 }
 
@@ -83,12 +86,18 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.72;
-    context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);
+    const analysisAnalyser = context.createAnalyser();
+    analysisAnalyser.fftSize = 2048;
+    analysisAnalyser.smoothingTimeConstant = 0.35;
+    const source = context.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+    source.connect(analyser);
+    source.connect(analysisAnalyser);
     // Keep the old input until its replacement was granted and has a usable audio track.
     releaseAudio();
     audioStream = stream;
     audioContext = context;
     analyserNode = analyser;
+    analysisAnalyserNode = analysisAnalyser;
     audioStore.enabled = true;
     audioStore.source = input;
     audioStore.label = stream.getAudioTracks()[0].label || (input === "system" ? "Системный звук" : "Микрофон");
@@ -132,7 +141,7 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
 }
 
 export function liveAudioSnapshot(): AudioSnapshot | null {
-  return audioStore.enabled && analyserNode && audioContext?.state === "running" ? snapshotReader.read(analyserNode, audioContext.sampleRate) : null;
+  return audioStore.enabled && analysisAnalyserNode && audioContext?.state === "running" ? snapshotReader.read(analysisAnalyserNode, audioContext.sampleRate) : null;
 }
 
 export function liveAudioLevel(minHz: number, maxHz: number): number {

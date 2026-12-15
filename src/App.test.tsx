@@ -45,6 +45,18 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it("shows only the four adaptive audio analyzer controls", () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Analyzer", graph: { nodes: [
+      { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 200, y: 300, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    fireEvent.contextMenu(container.querySelector('[data-node-id="analyzer"]')!, { clientX: 200, clientY: 300 });
+    const controls = [...container.querySelectorAll<HTMLElement>('[data-property]')];
+    expect(controls.map((item) => item.dataset.property)).toEqual(["gain", "smooth", "beatSensitivity", "beatDecay"]);
+    expect(controls.map((item) => item.querySelector("label")?.textContent)).toEqual(["Усиление", "Плавность", "Чувствительность ударов", "Затухание ударов"]);
+    expect(controls.map((item) => item.querySelector<HTMLInputElement>('input[type=number]')?.value)).toEqual(["1", "0.15", "65", "0.22"]);
+  });
+
   it("creates and switches analyzer channels on the wire and in the target inspector", async () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Analyzer", graph: { nodes: [
       { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 200, y: 300, props: {} },

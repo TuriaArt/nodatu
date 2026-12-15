@@ -80,7 +80,12 @@ describe("strict project import", () => {
       { id: "a", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: defaultProps("Audio Analysis") },
       { id: "c", type: "Circle", shape: "circle", x: 100, y: 0, props: defaultProps("Circle") },
     ], connections: [{ id: "wire", from: "a", to: "c", property: "radius", channel: "snare" }] };
+    expect(file.graph.nodes[0].props).toEqual({ gain: 1, smooth: 0.15, beatSensitivity: 65, beatDecay: 0.22 });
+    file.graph.nodes[0].props.beatSensitivity = 80;
     expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[0].props.beatSensitivity = "bad";
+    expect(validateProjectImport(file).ok).toBe(false);
+    file.graph.nodes[0].props.beatSensitivity = 80;
     file.graph.connections[0].channel = "missing"; expect(validateProjectImport(file).ok).toBe(false);
     file.graph.nodes[0].type = "Number"; file.graph.nodes[0].props = defaultProps("Number"); file.graph.connections[0].channel = "kick";
     expect(validateProjectImport(file).ok).toBe(false);

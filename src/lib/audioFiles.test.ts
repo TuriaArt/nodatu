@@ -10,8 +10,10 @@ class FakeAudioContext {
   currentTime = 0;
   sampleRate = 44100;
   destination = {};
+  analysers: ReturnType<FakeAudioContext["makeAnalyser"]>[] = [];
   constructor() { latestContext = this; }
-  createAnalyser() { return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: (values: Uint8Array) => values.fill(180), getByteTimeDomainData: (values: Uint8Array) => values.fill(192) }; }
+  makeAnalyser() { return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: (values: Uint8Array) => values.fill(180), getByteTimeDomainData: (values: Uint8Array) => values.fill(192) }; }
+  createAnalyser() { const analyser = this.makeAnalyser(); this.analysers.push(analyser); return analyser; }
   createBufferSource() { return { buffer: null, loop: false, connect: vi.fn(), disconnect, start, stop }; }
   decodeAudioData(bytes: ArrayBuffer) { return decode(bytes); }
   close() { this.state = "closed"; return Promise.resolve(); }
@@ -34,6 +36,7 @@ describe("decoded audio files", () => {
     syncFileAudio(graph("blob:music", true), true);
     await vi.waitFor(() => expect(fileAudioStatus("audio")).toBe("звук воспроизводится"));
     expect(decode).toHaveBeenCalledTimes(1);
+    expect(latestContext.analysers.map((item) => item.smoothingTimeConstant)).toEqual([0.72, 0.35]);
     expect(start).toHaveBeenCalledTimes(1);
     expect(fileAudioStatus("audio2")).toBe("звук воспроизводится");
     expect(fileAudioLevel("audio", 100, 1000)).toBeGreaterThan(0);

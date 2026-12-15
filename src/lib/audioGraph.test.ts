@@ -70,7 +70,7 @@ describe("Audio graph evaluation", () => {
   it("evaluates a multichannel analyzer once per frame for all connected properties", () => {
     const bins = new Uint8Array(1024); bins.fill(30);
     vi.mocked(liveAudioSnapshot).mockReturnValue({ frequencyData: bins, fftSize: 2048, sampleRate: 48000, rms: 0.2 });
-    const g: Graph = { nodes: [node("analyzer", "Audio Analysis", { smooth: 0 }), node("circle", "Circle")], connections: [
+    const g: Graph = { nodes: [node("analyzer", "Audio Analysis", { smooth: 0, beatSensitivity: 65 }), node("circle", "Circle")], connections: [
       { id: "kick", from: "analyzer", to: "circle", property: "radius", channel: "kick" },
       { id: "high", from: "analyzer", to: "circle", property: "x", channel: "high" },
       { id: "volume", from: "analyzer", to: "circle", property: "y", channel: "volume" },

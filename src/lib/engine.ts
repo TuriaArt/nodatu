@@ -637,7 +637,7 @@ export class GraphEvaluator {
       }
       case "Audio Analysis": {
         const snapshot = node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
-        const result = analyzeAudio(snapshot, { gain: num(p.gain, 1), smooth: num(p.smooth, 0.16), lowThresh: num(p.lowThresh, 35), midThresh: num(p.midThresh, 25), highThresh: num(p.highThresh, 15), kickThresh: num(p.kickThresh, 35), snareThresh: num(p.snareThresh, 35), rhythmThresh: num(p.rhythmThresh, 30), beatDecay: num(p.beatDecay, 0.22) }, t, this.analyzerStates.get(node.id));
+        const result = analyzeAudio(snapshot, { gain: num(p.gain, 1), smooth: num(p.smooth, 0.15), beatSensitivity: num(p.beatSensitivity, 65), beatDecay: num(p.beatDecay, 0.22) }, t, this.analyzerStates.get(node.id));
         this.analyzerStates.set(node.id, result.state);
         this.analyzerValues.set(node.id, result.values);
         this.analyzerSnapshots.set(node.id, snapshot);
