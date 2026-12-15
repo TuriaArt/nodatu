@@ -638,7 +638,12 @@ export class GraphEvaluator {
         return { type: "point", value: { x: num(p.x) + Math.cos(a) * 140, y: num(p.y) + Math.sin(a) * 140, rot: num(p.angle) } };
       }
       case "Audio Analysis": {
-        const snapshot = node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
+        const selected = typeof node.props._audioSource === "string" ? node.props._audioSource : "";
+        const source = selected && selected !== "__live__" && selected !== "__legacy__" ? this.byId.get(selected) : undefined;
+        const snapshot = source?.type === "Audio" && !source.bypassed
+          ? (source.props._localAudio === true ? fileAudioSnapshot(source.id) : liveAudioSnapshot())
+          : selected && selected !== "__live__" && selected !== "__legacy__" ? null
+          : selected !== "__live__" && node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
         const result = analyzeAudio(snapshot, { gain: num(p.gain, 1), smooth: num(p.smooth, 0.15), beatSensitivity: num(p.beatSensitivity, 65), beatDecay: num(p.beatDecay, 0.22) }, t, this.analyzerStates.get(node.id));
         this.analyzerStates.set(node.id, result.state);
         this.analyzerValues.set(node.id, result.values);

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GraphEvaluator } from "./engine";
 import { defaultProps } from "./nodes";
 import { liveAudioLevel, liveAudioSnapshot } from "./stores";
-import { fileAudioLevel } from "./audioFiles";
+import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import type { Graph, GraphNode } from "./types";
 
 vi.mock("./stores", () => ({ liveAudioLevel: vi.fn(), liveAudioSnapshot: vi.fn(), midiStore: { values: new Map() } }));
@@ -90,6 +90,21 @@ describe("Audio graph evaluation", () => {
     expect(liveAudioSnapshot).toHaveBeenCalledTimes(2);
     evaluator.evaluate(g, { ...frame, time: 0.1, playing: false });
     expect(evaluator.inspectProps("circle")).toEqual(values);
+  });
+  it("analyzes the selected Audio node's file and never substitutes another source", () => {
+    const bins = new Uint8Array(1024); bins.fill(160);
+    vi.mocked(fileAudioSnapshot).mockReturnValue({ frequencyData: bins, fftSize: 2048, sampleRate: 48000, rms: .4 });
+    const g: Graph = { nodes: [node("audio1", "Audio", { _localAudio: true, src: "blob:one" }), node("audio2", "Audio", { _localAudio: true, src: "blob:two", _audioMuted: true }), node("analyzer", "Audio Analysis", { _audioSource: "audio2", smooth: 0 }), node("circle", "Circle")], connections: [{ id: "w", from: "analyzer", to: "circle", property: "radius", channel: "volume" }] };
+    const evaluator = new GraphEvaluator(); evaluator.evaluate(g, frame);
+    expect(fileAudioSnapshot).toHaveBeenCalledWith("audio2");
+    expect(evaluator.inspectProps("circle").radius).toBe(100);
+    expect(liveAudioSnapshot).not.toHaveBeenCalled();
+    g.nodes[1].bypassed = true; vi.clearAllMocks(); evaluator.evaluate(g, { ...frame, time: 1 });
+    expect(fileAudioSnapshot).not.toHaveBeenCalled(); expect(liveAudioSnapshot).not.toHaveBeenCalled();
+    g.nodes.splice(1, 1); evaluator.evaluate(g, { ...frame, time: 2 });
+    expect(fileAudioSnapshot).not.toHaveBeenCalled(); expect(liveAudioSnapshot).not.toHaveBeenCalled();
+    g.nodes.find((item) => item.id === "analyzer")!.props._audioSource = "__live__";
+    evaluator.evaluate(g, { ...frame, time: 3 }); expect(liveAudioSnapshot).toHaveBeenCalled();
   });
   it("does not fall back to live input for an unavailable local file", () => {
     vi.mocked(liveAudioLevel).mockReturnValue(0.8);

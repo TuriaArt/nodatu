@@ -82,6 +82,12 @@ describe("decoded audio files", () => {
     expect(fileAudioStatus("audio")).toBe("анализ без звука");
     expect(fileAudioStatus("audio2")).toBe("звук воспроизводится");
   });
+  it("stops an old analyzer-owned file after selecting a different source", async () => {
+    const g: Graph = { nodes: [{ id: "analyzer", type: "Audio Analysis", x: 0, y: 0, shape: "circle", props: { _localAudio: true, src: "blob:old" } }], connections: [] };
+    syncFileAudio(g, true); await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    g.nodes[0].props._audioSource = "__live__"; syncFileAudio(g, true);
+    expect(stop).toHaveBeenCalledTimes(1); expect(fileAudioStatus("analyzer")).toBe("");
+  });
   it("reports a decode error and ignores a late response after removal", async () => {
     decode.mockRejectedValueOnce(new Error("unsupported"));
     syncFileAudio(graph(), true);

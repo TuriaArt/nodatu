@@ -27,6 +27,7 @@ interface ConnectedInput {
 
 interface PropertiesPanelProps {
   node: GraphNode;
+  audioSources: GraphNode[];
   position: Vec2;
   connectedInputs: ConnectedInput[];
   onClose: () => void;
@@ -136,7 +137,6 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }:
       }}>{node.props._audioMuted !== true && audioStatus === "звук воспроизводится" ? "Выключить звук" : "Включить звук"}</button>}
     </div>}
     {node.type === "Audio" && <AudioBandMeter node={node} />}
-    {node.type === "Audio Analysis" && <AudioAnalyzerMeter node={node} />}
     </>
   );
 }
@@ -360,12 +360,12 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onPanelRect }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"))) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
-  const isMedia = node.type === "Image" || node.type === "Video" || isAudioNodeType(node.type);
+  const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
   const isColor = node.type === "Color";
   const availableWidth = viewport.width - 24;
   const columns = 1;
@@ -463,6 +463,17 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
       </div>
 
       <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
+      {node.type === "Audio Analysis" && <>
+        <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
+          <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => onUpdate(node.id, "_audioSource", event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+            <option value="__live__">Живой вход</option>
+            {node.props.src && (node.props._audioSource === undefined || node.props._audioSource === "__legacy__") && <option value="__legacy__">Ранее выбранный файл</option>}
+            {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
+            {audioSources.map((source, index) => <option key={source.id} value={source.id}>{source.label || `Аудио ${index + 1}`}{source.bypassed ? " · выключен" : ""}</option>)}
+          </select>
+        </label>
+        <AudioAnalyzerMeter node={node} />
+      </>}
       {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (
