@@ -1,4 +1,5 @@
 import { compatibleProps, NODE_MAP } from "./nodes";
+import { randomInRange, randomRange } from "./paramRegistry";
 import type { Connection, Graph, GraphNode } from "./types";
 
 export const RANDOM_SOURCES = ["Circle", "Square", "Triangle", "Polygon", "Grid", "Sphere", "Signal", "Noise", "Line", "Cube"] as const;
@@ -7,34 +8,37 @@ export const RANDOM_EFFECTS = ["Bloom", "Trail", "Chromatic", "Blur", "Kaleido",
 type MakeNode = (type: string, x: number, y: number) => GraphNode;
 
 /** Modulation affects only visible dimensions or pattern, never position or rotation. */
-const ANIMATION: Record<typeof RANDOM_SOURCES[number], { property: string; center: number; amplitude: number }> = {
-  Circle: { property: "radius", center: 125, amplitude: 35 },
-  Square: { property: "side", center: 220, amplitude: 45 },
-  Triangle: { property: "side", center: 220, amplitude: 45 },
-  Polygon: { property: "radius", center: 130, amplitude: 35 },
-  Grid: { property: "spacing", center: 60, amplitude: 15 },
-  Sphere: { property: "size", center: 160, amplitude: 30 },
-  Signal: { property: "frequency", center: 2.5, amplitude: 0.7 },
-  Noise: { property: "width", center: 300, amplitude: 60 },
-  Line: { property: "length", center: 260, amplitude: 60 },
-  Cube: { property: "size", center: 160, amplitude: 30 },
+const ANIMATION: Record<typeof RANDOM_SOURCES[number], string> = {
+  Circle: "radius", Square: "side", Triangle: "side", Polygon: "radius", Grid: "spacing",
+  Sphere: "size", Signal: "amplitude", Noise: "width", Line: "length", Cube: "size",
 };
 
 export function randomGraph(makeNode: MakeNode, random: () => number = Math.random): Graph {
   const pick = <T,>(items: readonly T[]): T => items[Math.min(items.length - 1, Math.floor(random() * items.length))];
   const sourceType = pick(RANDOM_SOURCES);
   const effectType = pick(RANDOM_EFFECTS);
-  const animation = ANIMATION[sourceType];
+  const property = ANIMATION[sourceType];
+  const sourceProp = NODE_MAP[sourceType].props.find((item) => item.name === property)!;
+  const zone = randomRange(sourceType, sourceProp)!;
+  const span = zone.max - zone.min;
+  const center = Math.round((zone.min + zone.max) / 2 + (random() - .5) * span * .25);
+  const waveAmplitude = randomRange("Wave", NODE_MAP.Wave.props.find((item) => item.name === "amplitude")!)!;
+  const amplitude = Math.max(waveAmplitude.min, Math.min(waveAmplitude.max, Math.floor(Math.min(center - zone.min, zone.max - center) * (.35 + random() * .25))));
+  const sample = (type: string, name: string) => {
+    const prop = NODE_MAP[type].props.find((item) => item.name === name)!;
+    const range = randomRange(type, prop);
+    return range ? randomInRange(range, random) : Number(prop.default);
+  };
 
   const wave = makeNode("Wave", 90, 300);
-  wave.props.frequency = 0.2 + random() * 1.2;
-  wave.props.offset = animation.center * (0.9 + random() * 0.2);
-  wave.props.amplitude = animation.amplitude * (0.7 + random() * 0.3);
+  wave.props.frequency = sample("Wave", "frequency");
+  wave.props.offset = center;
+  wave.props.amplitude = amplitude;
 
   const color = makeNode("Color", 90, 470);
   color.fill = "orange";
   color.icon = "dot";
-  color.props.hue = Math.floor(random() * 360);
+  color.props.hue = sample("Color", "hue");
 
   const source = makeNode(sourceType, 260, 250);
   source.fill = "green";
@@ -42,22 +46,12 @@ export function randomGraph(makeNode: MakeNode, random: () => number = Math.rand
   for (const name of ["x", "y", "z", "rot", "rotX", "rotY", "rotZ", "rotation"]) {
     if (NODE_MAP[sourceType].props.some((prop) => prop.name === name)) source.props[name] = 0;
   }
-  source.props[animation.property] = animation.center;
-  if (sourceType === "Circle") source.props.sides = 24 + Math.floor(random() * 73);
-  if (sourceType === "Polygon") source.props.sides = 3 + Math.floor(random() * 7);
-  if (sourceType === "Square") source.props.corner = Math.floor(random() * 60);
-  if (sourceType === "Grid") {
-    source.props.columns = 4 + Math.floor(random() * 5);
-    source.props.rows = 4 + Math.floor(random() * 5);
-  }
-  if (sourceType === "Sphere") source.props.detail = 4 + Math.floor(random() * 7);
-  if (sourceType === "Noise") {
-    source.props.height = 180 + Math.floor(random() * 81);
-    source.props.period = 60 + Math.floor(random() * 81);
-    source.props.seed = Math.floor(random() * 10000);
-    source.props.speed = -0.8 + random() * 1.6;
-  }
-  if (sourceType === "Signal") source.props.speed = 0.5 + random() * 2.5;
+  source.props[property] = center;
+  const variation: Partial<Record<typeof RANDOM_SOURCES[number], string[]>> = {
+    Circle: ["sides"], Polygon: ["sides"], Square: ["corner"], Grid: ["columns", "rows"], Sphere: ["detail"],
+    Noise: ["height", "period", "seed", "speed"], Signal: ["speed"],
+  };
+  for (const name of variation[sourceType] ?? []) source.props[name] = sample(sourceType, name);
 
   const effect = makeNode(effectType, 470, 320);
   // Downsampling a two-pixel line can erase it completely.
@@ -69,7 +63,7 @@ export function randomGraph(makeNode: MakeNode, random: () => number = Math.rand
     const prop = compatibleProps(from.type, to.type).find((item) => !occupied.has(item.name) && (!property || item.name === property));
     if (prop) connections.push({ id: `c-${from.id}-${to.id}-${prop.name}`, from: from.id, to: to.id, property: prop.name, accent });
   };
-  addWire(wave, source, animation.property);
+  addWire(wave, source, property);
   addWire(color, source);
   addWire(source, effect, "input", "scene");
   addWire(effect, post, "input", "scene");

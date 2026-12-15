@@ -1,8 +1,8 @@
 import { NODE_DEFS, NODE_MAP } from "./nodes";
-import type { Graph, GraphNode, PropDef } from "./types";
+import { randomInRange, randomRange } from "./paramRegistry";
+import type { Graph, GraphNode } from "./types";
 
-const protectedPosition = new Set(["x", "y", "z", "rot", "rotX", "rotY", "rotZ", "rotation", "angle", "origin"]);
-const numericParameters = new Set(["radius", "side", "size", "width", "height", "length", "spacing", "columns", "rows", "sides", "corner", "detail", "count", "segments", "speed", "frequency", "period", "harmonics", "roughness", "seed", "hue", "saturation", "luminosity", "strokeWidth", "pixels", "blur", "intensity", "sensitivity", "strength", "amount", "decay", "fade", "gain", "scale", "value", "colors", "opacity", "amplitude", "increment"]);
+const protectedPosition = new Set(["x", "y", "z", "rot", "rotX", "rotY", "rotZ", "rotation", "angle", "origin", "fov"]);
 const figure2d = ["Circle", "Square", "Triangle", "Polygon", "Line", "Grid"];
 const figure3d = ["Cube", "Pyramid", "Sphere", "Plane"];
 const media = ["Image", "Video"];
@@ -23,19 +23,6 @@ function spatialDrivers(graph: Graph): Set<string> {
   return blocked;
 }
 
-function randomNumber(def: PropDef, old: unknown, random: () => number): number {
-  const step = def.step ?? 1;
-  const base = typeof def.default === "number" ? def.default : 1;
-  const extent = Math.max(Math.abs(base) * 0.7, step * 4);
-  const min = Math.max(def.min ?? -Infinity, base - extent, ["radius", "side", "size", "width", "height", "length", "spacing"].includes(def.name) ? step : -Infinity);
-  const max = Math.min(def.max ?? Infinity, base + extent);
-  const count = Math.max(0, Math.floor((max - min) / step));
-  let index = Math.min(count, Math.floor(random() * (count + 1)));
-  let value = Number((min + index * step).toFixed(8));
-  if (value === old && count > 0) { index = (index + 1) % (count + 1); value = Number((min + index * step).toFixed(8)); }
-  return value;
-}
-
 export function randomizeParameters(graph: Graph, ids: string[], random: () => number = Math.random): { graph: Graph; skipped: number } {
   const selected = scope(graph, ids), blocked = spatialDrivers(graph);
   let skipped = 0;
@@ -45,7 +32,8 @@ export function randomizeParameters(graph: Graph, ids: string[], random: () => n
     const props = { ...node.props };
     for (const def of NODE_MAP[node.type]?.props ?? []) {
       if (def.hidden || protectedPosition.has(def.name)) continue;
-      if (def.type === "number" && numericParameters.has(def.name)) props[def.name] = randomNumber(def, props[def.name], random);
+      const range = randomRange(node.type, def);
+      if (range) props[def.name] = randomInRange(range, random, props[def.name]);
       if (def.type === "color") {
         let color = `#${Math.floor(random() * 0x1000000).toString(16).padStart(6, "0")}`;
         if (color.toLowerCase() === String(props[def.name] ?? def.default).toLowerCase()) color = color === "#ffffff" ? "#000000" : `#${(parseInt(color.slice(1), 16) + 1).toString(16).padStart(6, "0")}`;
@@ -78,18 +66,26 @@ export function randomizeNodes(graph: Graph, ids: string[], makeNode: (type: str
     const fresh = makeNode(type, node.x, node.y);
     for (const def of NODE_MAP[type].props) {
       const oldDef = NODE_MAP[node.type]?.props.find((p) => p.name === def.name && p.type === def.type);
-      if (oldDef && node.props[def.name] !== undefined) fresh.props[def.name] = node.props[def.name];
+      if (oldDef && node.props[def.name] !== undefined) {
+        const value = node.props[def.name];
+        fresh.props[def.name] = def.type === "number" && typeof value === "number" ? Math.max(def.min ?? -Infinity, Math.min(def.max ?? Infinity, value)) : value;
+      }
     }
     replaced++;
     return { ...fresh, id: node.id, x: node.x, y: node.y, expanded: node.expanded, bypassed: node.bypassed };
   });
   const after = new Map(nodes.map((node) => [node.id, node]));
-  const connections = graph.connections.filter((wire) => {
+  const connections = graph.connections.flatMap((wire) => {
     const oldSource = before.get(wire.from), source = after.get(wire.from), oldTarget = before.get(wire.to), target = after.get(wire.to);
     const output = source && NODE_MAP[source.type]?.outputs;
     const previous = oldTarget && NODE_MAP[oldTarget.type]?.props.find((p) => p.name === wire.property);
     const input = target && NODE_MAP[target.type]?.props.find((p) => p.name === wire.property);
-    return Boolean(oldSource && output === NODE_MAP[oldSource.type]?.outputs && previous && input && previous.type === input.type && input.type === output);
+    if (!(oldSource && source && output === NODE_MAP[oldSource.type]?.outputs && previous && input && previous.type === input.type && input.type === output)) return [];
+    if (oldSource.type === source.type) return [wire];
+    const { channel: oldChannel, ...rest } = wire;
+    const channels = NODE_MAP[source.type]?.outputChannels;
+    const channel = channels?.find((item) => item.id === oldChannel)?.id ?? channels?.[0]?.id;
+    return [{ ...rest, ...(channel ? { channel } : {}) }];
   });
   return { graph: { ...graph, nodes, connections }, replaced, detached: graph.connections.length - connections.length };
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { defaultProps, NODE_MAP } from "./nodes";
+import { defaultProps, NODE_MAP, NODE_DEFS } from "./nodes";
+import { randomRange } from "./paramRegistry";
+import { validateProjectImport } from "./projectImport";
+import { DEFAULT_RENDER } from "./initialGraph";
 import { randomizeNodes, randomizeParameters } from "./randomizeSelection";
 import type { Graph, GraphNode } from "./types";
 
@@ -30,6 +33,37 @@ describe('selection randomization', () => {
   it('randomizes the value of an unconnected Number', () => {
     const n = node('number', 'Number');
     expect(randomizeParameters({ nodes: [n], connections: [] }, ['number'], () => 0).graph.nodes[0].props.value).not.toBe(n.props.value);
+  });
+  it('keeps every randomized numeric value in its audited range over 100 iterations', () => {
+    for (const def of Object.values(NODE_MAP)) for (let i = 0; i < 100; i++) {
+      const original = node('n', def.type);
+      const result = randomizeParameters({ nodes: [original], connections: [] }, ['n']).graph.nodes[0];
+      for (const prop of def.props) {
+        const zone = randomRange(def.type, prop), value = result.props[prop.name];
+        if (zone) { expect(Number.isFinite(value), `${def.type}.${prop.name}`).toBe(true); expect(Number(value)).toBeGreaterThanOrEqual(zone.min - 1e-8); expect(Number(value)).toBeLessThanOrEqual(zone.max + 1e-8); }
+      }
+    }
+  });
+  it('normalizes channels and numeric values when sources are replaced', () => {
+    const analyzer = node('source', 'Audio Analysis'), circle = node('target', 'Circle');
+    const graph: Graph = { nodes: [analyzer, circle], connections: [{ id: 'w', from: 'source', to: 'target', property: 'radius', channel: 'snare' }] };
+    const result = randomizeNodes(graph, ['source'], make, () => 0).graph;
+    expect(result.nodes[0].type).not.toBe('Audio Analysis');
+    expect(result.connections[0].channel).toBeUndefined();
+    expect(validateProjectImport({ app: 'NodaTU', version: 2, title: 'test', settings: DEFAULT_RENDER, graph: result }).ok).toBe(true);
+    const back = randomizeNodes(result, ['source'], make, () => .999999).graph;
+    if (back.nodes[0].type === 'Audio Analysis') expect(back.connections[0].channel).toBe('kick');
+  });
+  it('clamps transferred numbers to the replacement bounds and assigns first analyzer channel', () => {
+    const audio = node('source', 'Audio'); audio.props.gain = 20;
+    const circle = node('target', 'Circle');
+    const graph: Graph = { nodes: [audio, circle], connections: [{ id: 'w', from: 'source', to: 'target', property: 'radius' }] };
+    const choices = NODE_DEFS.filter((item) => item.type !== 'Audio' && item.family === 'streams' && item.outputs === 'number');
+    const index = choices.findIndex((item) => item.type === 'Audio Analysis');
+    const result = randomizeNodes(graph, ['source'], make, () => (index + .5) / choices.length).graph;
+    expect(result.nodes[0].type).toBe('Audio Analysis'); expect(result.nodes[0].props.gain).toBe(3);
+    expect(result.connections[0].channel).toBe('kick');
+    expect(validateProjectImport({ app: 'NodaTU', version: 2, title: 'test', settings: DEFAULT_RENDER, graph: result }).ok).toBe(true);
   });
   it('changes selected node types within their categories and retains compatible edges and frame membership', () => {
     const original = graph(); original.nodes[0].props.x = 74; original.nodes[0].props.rot = 40;

@@ -13,6 +13,11 @@ export interface PropDef {
   min?: number;
   max?: number;
   step?: number;
+  sliderMin?: number;
+  sliderMax?: number;
+  randomMin?: number;
+  randomMax?: number;
+  randomizable?: boolean;
   unit?: string;
   options?: string[];
   hidden?: boolean;

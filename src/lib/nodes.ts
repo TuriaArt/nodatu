@@ -1,3 +1,4 @@
+import { applyParamMetadata } from "./paramMetadata";
 import type { Connection, Graph, NodeDef, PropDef } from "./types";
 
 const n = (name: string, def: number, min = -1000, max = 1000, step = 1, unit?: string): PropDef => ({
@@ -570,6 +571,7 @@ export const NODE_DEFS: NodeDef[] = [
 // Every effect and tool can receive an incoming figure. The property is hidden
 // from the Properties menu but is available to automatic connection routing.
 for (const def of NODE_DEFS) {
+  def.props = def.props.map((prop) => applyParamMetadata(def.type, prop));
   if ((def.family === "effects" || def.family === "tools") && !def.props.some((prop) => prop.name === "input" && prop.type === "figure")) {
     def.props = [{ name: "input", type: "figure", default: "", hidden: true }, ...def.props];
   }
