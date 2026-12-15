@@ -71,7 +71,7 @@ export function nodeBox(node: GraphNode): { w: number; h: number } {
 
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
-  color: "цвет", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "непрозрачность",
+  color: "цвет", fillOpacity: "заливка", strokeColor: "цвет обводки", strokeOpacity: "обводка", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "непрозрачность",
   scale: "масштаб", gain: "усиление", decay: "затухание", blur: "размытие", intensity: "интенсивность",
   sensitivity: "чувствительность", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
   phase: "фаза", increment: "шаг", speed: "скорость", count: "количество", columns: "столбцы", rows: "строки",

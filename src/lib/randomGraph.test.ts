@@ -37,7 +37,10 @@ describe("random scenes", () => {
         expect(Number(actual[animated.property])).toBeGreaterThan(0);
       }
       if ("opacity" in node.props) expect(node.props.opacity).toBeGreaterThan(0);
-      if ("strokeWidth" in node.props) expect(node.props.strokeWidth).toBeGreaterThan(0);
+      if ("strokeWidth" in node.props) {
+        if (["Circle", "Square", "Triangle", "Polygon"].includes(node.type)) expect(node.props.fillOpacity).toBeGreaterThan(0);
+        else expect(node.props.strokeWidth).toBeGreaterThan(0);
+      }
     }
   });
   it("retains variation in safe scene properties", () => {

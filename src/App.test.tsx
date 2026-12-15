@@ -614,7 +614,11 @@ describe("the actual editor", () => {
     expect(wireProperty("c-wave-radius")).toBe("стороны");
     fireEvent.click(arrows.getByRole("button", { name: "Следующее свойство связи" }));
     expect(wireProperty("c-wave-radius")).toBe("радиус");
-    expect(container.querySelectorAll('[data-wire-label="c-color-fill"] button')).toHaveLength(0);
+    const colorArrows = within(container.querySelector<HTMLElement>('[data-wire-label="c-color-fill"]')!);
+    fireEvent.click(colorArrows.getByRole("button", { name: "Следующее свойство связи" }));
+    expect(wireProperty("c-color-fill")).toBe("цвет обводки");
+    fireEvent.click(colorArrows.getByRole("button", { name: "Предыдущее свойство связи" }));
+    expect(wireProperty("c-color-fill")).toBe("цвет");
     await waitFor(() => {
       const connections = stored().graph.connections;
       expect(connections.find((item) => item.id === "c-wave-radius")?.property).toBe("radius");
