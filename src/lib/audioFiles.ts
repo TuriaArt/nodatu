@@ -90,7 +90,7 @@ async function load(src: string, player: FilePlayer, ctx: AudioContext) {
 
 export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
   playing = isPlaying;
-  const nodes = graph.nodes.filter((n) => isAudioNodeType(n.type) && n.props._localAudio === true && typeof n.props.src === "string" && n.props.src && !n.bypassed);
+  const nodes = graph.nodes.filter((n) => isAudioNodeType(n.type) && (n.type === "Audio" || !n.props._audioSource || n.props._audioSource === "__legacy__") && n.props._localAudio === true && typeof n.props.src === "string" && n.props.src && !n.bypassed);
   nodeSources = new Map(nodes.map((n) => [n.id, n.props.src as string]));
   const sources = new Set(nodeSources.values());
   for (const src of players.keys()) if (!sources.has(src)) remove(src);

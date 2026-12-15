@@ -503,7 +503,7 @@ export default function App() {
     });
   };
 
-  const connectionFor = (from: GraphNode, to: GraphNode, property?: string): Connection | null => {
+  const connectionFor = (from: GraphNode, to: GraphNode, property?: string, channel?: string): Connection | null => {
     const options = compatibleProps(from.type, to.type);
     const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
     const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
@@ -513,16 +513,16 @@ export default function App() {
       from: from.id,
       to: to.id,
       property: prop.name,
-      ...(NODE_MAP[from.type]?.outputChannels?.length ? { channel: NODE_MAP[from.type].outputChannels![0].id } : {}),
+      ...(NODE_MAP[from.type]?.outputChannels?.length ? { channel: NODE_MAP[from.type].outputChannels!.some((item) => item.id === channel) ? channel : NODE_MAP[from.type].outputChannels![0].id } : {}),
       accent: NODE_MAP[from.type]?.outputs === "figure" ? "scene" : undefined,
     };
   };
 
-  const addConnection = (fromId: string, toId: string, property?: string) => {
+  const addConnection = (fromId: string, toId: string, property?: string, channel?: string) => {
     const from = graph.nodes.find((node) => node.id === fromId);
     const to = graph.nodes.find((node) => node.id === toId);
     if (!from || !to) return;
-    const connection = connectionFor(from, to, property);
+    const connection = connectionFor(from, to, property, channel);
     if (!connection) {
       toast(`Нет свободного совместимого входа у ${NODE_MAP[to.type]?.label ?? to.type}`);
       return;
@@ -566,8 +566,8 @@ export default function App() {
       const elements = new Map([...document.querySelectorAll<HTMLElement>("[data-node-id]")].map((element) => [element.dataset.nodeId, element]));
       const sceneNodes: PlacementRect[] = [];
       const nodes: PlacementRect[] = graph.nodes.map((existing) => {
-        const w = (existing.expanded ? 128 : 56) * view.scale;
-        const h = 56 * view.scale;
+        const w = nodeBox(existing).w * view.scale;
+        const h = nodeBox(existing).h * view.scale;
         const x = existing.x * view.scale + view.x, y = existing.y * view.scale + view.y;
         const body = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
         sceneNodes.push(body);
@@ -588,8 +588,9 @@ export default function App() {
       });
       const requested = pendingLink && (target && suggestion?.flow === "into" ? { x: target.x - 180, y: target.y + 110 } : pendingLink.point);
       const preferred = requested ? { x: requested.x * view.scale + view.x, y: requested.y * view.scale + view.y } : undefined;
-      const nodeWidth = Math.max(56 * view.scale, def.label.length * 8 + 16);
-      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, labelHeight: 26, preferred });
+      const newBox = nodeBox({ type, expanded: false });
+      const nodeWidth = Math.max(newBox.w * view.scale, def.label.length * 8 + 16);
+      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, nodeHeight: newBox.h * view.scale, labelHeight: 26, preferred });
       if (!position) { toast("Нет свободного места в видимой области — переместите панели или уменьшите масштаб"); return; }
       anchor = { x: (position.x - view.x) / view.scale, y: (position.y - view.y) / view.scale };
     }
@@ -600,7 +601,7 @@ export default function App() {
       if (target && suggestion) {
         const connection = suggestion.flow === "into"
           ? connectionFor(node, target, suggestion.property)
-          : connectionFor(target, node, suggestion.property);
+          : connectionFor(target, node, suggestion.property, pendingLink.channel);
         if (connection) {
           next = { ...next, connections: [...next.connections, connection] };
           connected = true;
@@ -738,6 +739,9 @@ export default function App() {
       map.set(node.id, id);
       return { ...node, id, y: node.y + dy, props: { ...node.props } };
     });
+    for (const copy of copies) {
+      if (copy.type === "Audio Analysis" && typeof copy.props._audioSource === "string" && map.has(copy.props._audioSource)) copy.props._audioSource = map.get(copy.props._audioSource)!;
+    }
     const wires = graph.connections.filter((wire) => map.has(wire.from) && map.has(wire.to)).map((wire) => ({
       ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
     }));
@@ -769,6 +773,9 @@ export default function App() {
       idMap.set(node.id, copy.id);
       return copy;
     });
+    for (const node of nodes) {
+      if (node.type === "Audio Analysis" && typeof node.props._audioSource === "string" && idMap.has(node.props._audioSource)) node.props._audioSource = idMap.get(node.props._audioSource)!;
+    }
     const connections = clipboard.current.connections.map((connection) => ({
       ...connection,
       id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1289,6 +1296,7 @@ export default function App() {
       {inspected && inspectorVisible && (
         <PropertiesPanel
           node={inspected}
+          audioSources={graph.nodes.filter((item) => item.type === "Audio")}
           position={inspectedPosition}
           connectedInputs={connectedInputs}
           onClose={() => { if (inspectorPinned) setInspectorVisible(false); else setInspectId(null); }}

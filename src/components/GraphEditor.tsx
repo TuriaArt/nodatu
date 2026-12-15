@@ -15,6 +15,7 @@ export interface PendingLink {
   from: string;
   point: Vec2;
   direction?: "modify" | "output";
+  channel?: string;
 }
 
 interface GraphEditorProps {
@@ -34,7 +35,7 @@ interface GraphEditorProps {
   onDeleteFrame: (id: string) => void;
   onToggleGroup: (ids: string[], frameId?: string) => void;
   onDeleteGroup: (ids: string[]) => void;
-  onAddConnection: (from: string, to: string, property?: string) => void;
+  onAddConnection: (from: string, to: string, property?: string, channel?: string) => void;
   onSetConnectionProperty: (id: string, property: string) => void;
   onSetConnectionChannel: (id: string, channel: string) => void;
   onDisconnect: (id: string) => void;
@@ -61,11 +62,12 @@ interface WireGeometry {
   labelAnchor?: Vec2;
 }
 
-/** Every compact node is the same size; expanded cards show icon + label. */
+/** Most nodes share a compact size; the multichannel analyzer has a dedicated card. */
 const NODE_COMPACT = 56;
 const NODE_EXPANDED = { w: 128, h: 56 };
 
-export function nodeBox(node: GraphNode): { w: number; h: number } {
+export function nodeBox(node: Pick<GraphNode, "type" | "expanded">): { w: number; h: number } {
+  if (node.type === "Audio Analysis") return { w: 176, h: 216 };
   return node.expanded ? { ...NODE_EXPANDED } : { w: NODE_COMPACT, h: NODE_COMPACT };
 }
 
@@ -91,7 +93,7 @@ export function nodeSize(_node: GraphNode) {
   return NODE_COMPACT;
 }
 
-export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }, targetAnchor?: Vec2, viewScale = 1): WireGeometry {
+export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<string, Vec2>, lane?: { index: number; count: number; reverse: boolean }, targetAnchor?: Vec2, viewScale = 1, sourceAnchor?: Vec2): WireGeometry {
   const fromOffset = offset?.get(from.id) ?? { x: 0, y: 0 };
   const toOffset = offset?.get(to.id) ?? { x: 0, y: 0 };
   const ax = from.x + fromOffset.x;
@@ -154,6 +156,11 @@ export function getWireGeometry(from: GraphNode, to: GraphNode, offset?: Map<str
     else { c2 = { x: c2.x + targetAnchor.x - end.x, y: c2.y + targetAnchor.y - end.y }; end = targetAnchor; }
   }
 
+  if (sourceAnchor) {
+    if (lane?.reverse) { c2 = { x: c2.x + sourceAnchor.x - end.x, y: c2.y + sourceAnchor.y - end.y }; end = sourceAnchor; }
+    else { c1 = { x: c1.x + sourceAnchor.x - start.x, y: c1.y + sourceAnchor.y - start.y }; start = sourceAnchor; }
+  }
+
   const pointAt = (t: number): Vec2 => {
     const u = 1 - t;
     return { x: u ** 3 * start.x + 3 * u ** 2 * t * c1.x + 3 * u * t ** 2 * c2.x + t ** 3 * end.x,
@@ -200,9 +207,12 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
       const portIndex = shownPorts?.get(to.id)?.indexOf(connection.property) ?? -1;
       const delta = offset?.get(to.id) ?? { x: 0, y: 0 };
       const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + (10 + portIndex * 20) / viewScale };
-      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor, viewScale)); return; }
+      const channelIndex = from.type === "Audio Analysis" ? (NODE_MAP[from.type].outputChannels ?? []).findIndex((channel) => channel.id === (connection.channel ?? "kick")) : -1;
+      const sourceDelta = offset?.get(from.id) ?? { x: 0, y: 0 };
+      const sourceAnchor = channelIndex < 0 ? undefined : { x: from.x + sourceDelta.x + nodeBox(from).w / 2, y: from.y + sourceDelta.y - nodeBox(from).h / 2 + 47 + channelIndex * 24 };
+      if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor, viewScale, sourceAnchor)); return; }
       const reverse = from.id > to.id;
-      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor, viewScale));
+      result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor, viewScale, sourceAnchor));
     });
     const lanes = group.map((connection) => result.get(connection.id)).filter((geometry): geometry is WireGeometry => Boolean(geometry));
     if (lanes.length > 1) {
@@ -339,7 +349,7 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
   } as const;
 
   const family = nodeVisualFamily(node.type);
-  if (node.expanded || family === "effect") {
+  if (node.type === "Audio Analysis" || node.expanded || family === "effect") {
     return <div data-node-body className={`${base} rounded-[12px] border`} style={commonStyle} />;
   }
   if (family === "source2d") {
@@ -375,7 +385,8 @@ interface CardProps {
   onToggleBypass: (id: string) => void;
   onToggleExpand: (id: string) => void;
   onNodeContext: (node: GraphNode, event: ReactMouseEvent) => void;
-  onStartLink: (event: ReactPointerEvent, node: GraphNode) => void;
+  onStartLink: (event: ReactPointerEvent, node: GraphNode, channel?: string) => void;
+  onPendingChannel?: (node: GraphNode, channel: string) => void;
   onRequestLibrary: (node: GraphNode, point: Vec2) => void;
   onHoverNode: (id: string | null) => void;
 }
@@ -395,6 +406,7 @@ export function GraphNodeCard({
   onToggleExpand,
   onNodeContext,
   onStartLink,
+  onPendingChannel,
   onRequestLibrary,
   onHoverNode,
 }: CardProps) {
@@ -402,6 +414,7 @@ export function GraphNodeCard({
   const box = nodeBox(node);
   const def = NODE_MAP[node.type];
   const dimmed = Boolean(linkFrom && linkFrom.id !== node.id && !compatibleProps(linkFrom.type, node.type).length);
+  const analyzer = node.type === "Audio Analysis";
   const canLink = def?.outputs !== undefined;
   const showTools = hot || selected;
   const expanded = Boolean(node.expanded);
@@ -436,7 +449,7 @@ export function GraphNodeCard({
       onContextMenu={(event) => onNodeContext(node, event)}
       onDoubleClick={(event) => {
         event.stopPropagation();
-        onToggleExpand(node.id);
+        if (node.type !== "Audio Analysis") onToggleExpand(node.id);
       }}
     >
       {isTarget && (
@@ -444,12 +457,19 @@ export function GraphNodeCard({
       )}
       <div className="absolute inset-0" style={{ opacity: node.bypassed ? 0.45 : 1 }}>
         <NodeBody node={node} selected={selected} hovered={hot} />
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
+        {!analyzer && <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
           {expanded ? <NodePreview node={node} /> : <NodeGlyph node={node} />}
-        </div>
+        </div>}
       </div>
+      {analyzer && <div className="absolute inset-0" data-analyzer-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
+        <div className="flex h-[35px] items-center gap-2 border-b border-white/10 px-3 text-[11px] font-semibold text-white/90"><Icon name="activity" size={14} />Аудио-анализатор</div>
+        {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center px-3 text-[11px] text-white/75" style={{ top: 35 + index * 24 }}>
+          <span>{channel.label}</span>
+          <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
+        </div>)}
+      </div>}
 
-      {canLink && (
+      {canLink && !analyzer && (
         <>
           {/* зелёные «ушки» на выходной грани */}
           <span
@@ -591,7 +611,7 @@ export function GraphEditor({
   const spaceDown = useRef(false);
 
   const [dragOffset, setDragOffset] = useState<{ ids: string[]; dx: number; dy: number } | null>(null);
-  const [link, setLink] = useState<{ from: string; cursor: Vec2; hovered: string | null } | null>(null);
+  const [link, setLink] = useState<{ from: string; cursor: Vec2; hovered: string | null; channel?: string } | null>(null);
   const [wireMenu, setWireMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [hoverWire, setHoverWire] = useState<string | null>(null);
   const [insertionMenu, setInsertionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -618,7 +638,7 @@ export function GraphEditor({
     document.addEventListener("pointerdown", dismiss, true);
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [insertionMenu]);
-  const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number } | null>(null);
+  const [targetMenu, setTargetMenu] = useState<{ from: string; to: string; x: number; y: number; channel?: string } | null>(null);
   const [marqueeFrame, setMarqueeFrame] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<{ start: Vec2; current: Vec2 } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -753,20 +773,20 @@ export function GraphEditor({
     window.addEventListener("pointerup", onUp);
   };
 
-  const finishTarget = (fromId: string, toId: string, clientX: number, clientY: number, target: Element | null) => {
+  const finishTarget = (fromId: string, toId: string, clientX: number, clientY: number, target: Element | null, channel?: string) => {
     const from = nodeById.get(fromId), to = nodeById.get(toId), root = rootRef.current;
     if (!from || !to || !root) return;
     const options = compatibleProps(from.type, to.type);
     const port = target?.closest<HTMLElement>("[data-param-port]")?.dataset.paramPort;
     if (port && options.some((prop) => prop.name === port)) {
-      onAddConnection(fromId, toId, port);
+      onAddConnection(fromId, toId, port, channel);
       onPendingLinkChange(null);
     } else if (options.length === 1) {
-      onAddConnection(fromId, toId, options[0].name);
+      onAddConnection(fromId, toId, options[0].name, channel);
       onPendingLinkChange(null);
     } else {
       const rect = root.getBoundingClientRect();
-      setTargetMenu({ from: fromId, to: toId, x: clientX - rect.left, y: clientY - rect.top });
+      setTargetMenu({ from: fromId, to: toId, x: clientX - rect.left, y: clientY - rect.top, channel });
     }
   };
 
@@ -782,7 +802,7 @@ export function GraphEditor({
     if (pendingLink?.direction === "modify") onPendingLinkChange(null);
     if (pendingLink && pendingLink.direction !== "modify") {
       if (compatibleTarget(pendingLink.from, node.id)) {
-        finishTarget(pendingLink.from, node.id, event.clientX, event.clientY, event.target as Element);
+        finishTarget(pendingLink.from, node.id, event.clientX, event.clientY, event.target as Element, pendingLink.channel);
       } else {
         onPendingLinkChange(null);
         onToast("Этот узел не принимает данный тип данных");
@@ -832,7 +852,7 @@ export function GraphEditor({
     window.addEventListener("pointerup", onUp, { once: true });
   };
 
-  const beginLink = (event: ReactPointerEvent, node: GraphNode) => {
+  const beginLink = (event: ReactPointerEvent, node: GraphNode, channel?: string) => {
     if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
@@ -841,7 +861,7 @@ export function GraphEditor({
     setTargetMenu(null);
     cancelLink.current();
     const origin = toWorld(event.clientX, event.clientY);
-    setLink({ from: node.id, cursor: origin, hovered: null });
+    setLink({ from: node.id, cursor: origin, hovered: null, channel });
 
     const findTarget = (clientX: number, clientY: number): string | null => {
       const el = document.elementFromPoint(clientX, clientY);
@@ -850,7 +870,7 @@ export function GraphEditor({
     };
     const onMove = (moveEvent: PointerEvent) => {
       const cursor = toWorld(moveEvent.clientX, moveEvent.clientY);
-      setLink({ from: node.id, cursor, hovered: findTarget(moveEvent.clientX, moveEvent.clientY) });
+      setLink({ from: node.id, cursor, hovered: findTarget(moveEvent.clientX, moveEvent.clientY), channel });
     };
     const onContext = (e: MouseEvent) => {
       e.preventDefault();
@@ -861,9 +881,9 @@ export function GraphEditor({
       const point = toWorld(upEvent.clientX, upEvent.clientY);
       cleanup();
       if (hovered) {
-        finishTarget(node.id, hovered, upEvent.clientX, upEvent.clientY, document.elementFromPoint(upEvent.clientX, upEvent.clientY));
+        finishTarget(node.id, hovered, upEvent.clientX, upEvent.clientY, document.elementFromPoint(upEvent.clientX, upEvent.clientY), channel);
       } else {
-        onPendingLinkChange({ from: node.id, point });
+        onPendingLinkChange({ from: node.id, point, channel });
         onToast("Связь ожидает: выберите совместимый узел или Esc");
       }
     };
@@ -962,7 +982,7 @@ export function GraphEditor({
     const fromId = link?.from ?? (pendingLink?.direction !== "modify" ? pendingLink?.from : undefined);
     if (fromId && fromId !== node.id && compatibleTarget(fromId, node.id)) {
       cancelLink.current();
-      setTargetMenu({ from: fromId, to: node.id, x: event.clientX - rect.left, y: event.clientY - rect.top });
+      setTargetMenu({ from: fromId, to: node.id, x: event.clientX - rect.left, y: event.clientY - rect.top, channel: link?.channel ?? pendingLink?.channel });
       return;
     }
     setWireMenu(null);
@@ -1040,10 +1060,13 @@ export function GraphEditor({
     headerOffsets.set(item.frame.id, offset);
   }
 
-  const tempWirePath = (from: GraphNode, to: Vec2) =>
-    getWireGeometry(from, { ...from, id: "__pending__", x: to.x, y: to.y, size: 0 }).path;
-  const dragWire = linkingNode && link ? tempWirePath(linkingNode, link.cursor) : null;
-  const pendingWire = pendingNode && pendingLink ? tempWirePath(pendingNode, pendingLink.point) : null;
+  const tempWirePath = (from: GraphNode, to: Vec2, channel?: string) => {
+    const index = from.type === "Audio Analysis" ? (NODE_MAP[from.type].outputChannels ?? []).findIndex((item) => item.id === (channel ?? "kick")) : -1;
+    const anchor = index < 0 ? undefined : { x: from.x + nodeBox(from).w / 2, y: from.y - nodeBox(from).h / 2 + 47 + index * 24 };
+    return getWireGeometry(from, { ...from, type: "Number", expanded: false, id: "__pending__", x: to.x, y: to.y, size: 0 }, undefined, undefined, undefined, 1, anchor).path;
+  };
+  const dragWire = linkingNode && link ? tempWirePath(linkingNode, link.cursor, link.channel) : null;
+  const pendingWire = pendingNode && pendingLink ? tempWirePath(pendingNode, pendingLink.point, pendingLink.channel) : null;
 
   return (
     <div
@@ -1250,6 +1273,7 @@ export function GraphEditor({
               onToggleExpand={onToggleExpand}
               onNodeContext={onNodeContext}
               onStartLink={beginLink}
+              onPendingChannel={(node, channel) => onPendingLinkChange({ from: node.id, point: { x: node.x + nodeBox(node).w / 2 + 40, y: node.y }, channel })}
               onRequestLibrary={(_, point) => onRequestLibrary(node.id, point)}
               onHoverNode={setHoverId}
             />
@@ -1404,7 +1428,7 @@ export function GraphEditor({
               {targetMenuProps.map((prop) => {
                 const occupied = graph.connections.some((c) => c.to === targetMenu.to && c.property === prop.name);
                 return <button key={prop.name} type="button" data-target-property={prop.name} disabled={occupied}
-                  onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name); onPendingLinkChange(null); setTargetMenu(null); }}
+                  onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name, targetMenu.channel); onPendingLinkChange(null); setTargetMenu(null); }}
                   className={`flex min-w-0 items-center justify-between gap-1 rounded-md px-1 text-left hover:bg-white/[0.07] ${occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:text-white"}`}
                   style={{ fontSize: compact ? 9 : 12 }} title={occupied ? `${prop.name} · занято` : prop.name}>
                   <span className="min-w-0 truncate">{rotationLabel(prop.name, nodeById.get(targetMenu.to)?.type ?? "") ?? PROP_RU[prop.name] ?? prop.name}</span>

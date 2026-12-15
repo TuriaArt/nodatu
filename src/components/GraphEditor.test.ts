@@ -14,6 +14,15 @@ const at = (p: { x: number; y: number }[], t: number) => {
 };
 
 describe("wire routing", () => {
+  it("anchors each analyzer cable to its actual output, including reverse order and dragging", () => {
+    const analyzer = { ...node("z", 100, 100), type: "Audio Analysis" }, target = node("a", 500, 100);
+    const connections: Connection[] = ["snare", "volume"].map((channel) => ({ id: channel, from: "z", to: "a", property: channel, channel }));
+    const geometry = getWireGeometries(connections, new Map([["z", analyzer], ["a", target]]), new Map([["z", { x: 10, y: 20 }]]));
+    for (const [index, channel] of ["snare", "volume"].entries()) {
+      const start = curve(geometry.get(channel)!.path)[0];
+      expect(start.x).toBe(198); expect(start.y).toBe(100 + 20 - 108 + 47 + [1, 6][index] * 24);
+    }
+  });
   it("leaves a single wire identical to the original route, including reverse flow", () => {
     const a = node("a", 100, 100), b = node("b", 400, 150, true), nodes = new Map([["a", a], ["b", b]]);
     for (const reverse of [false, true]) {

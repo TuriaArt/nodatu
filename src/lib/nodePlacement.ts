@@ -9,6 +9,7 @@ interface PlacementInput {
   panels: PlacementRect[];
   sceneNodes?: PlacementRect[];
   nodeWidth?: number;
+  nodeHeight?: number;
   labelHeight?: number;
   preferred?: Vec2;
 }
@@ -18,9 +19,9 @@ const overlaps = (a: PlacementRect, b: PlacementRect, gap: number) =>
   a.left < b.right + gap && a.right > b.left - gap && a.top < b.bottom + gap && a.bottom > b.top - gap;
 
 /** Screen-space search: outside the scene to the right, left, above, below, then nearest free space. */
-export function findNodePlacement({ width, height, scale, nodes, panels, sceneNodes, nodeWidth, labelHeight = 22, preferred }: PlacementInput): Vec2 | null {
+export function findNodePlacement({ width, height, scale, nodes, panels, sceneNodes, nodeWidth, nodeHeight, labelHeight = 22, preferred }: PlacementInput): Vec2 | null {
   const halfX = Math.max(56 * scale, nodeWidth ?? 0) / 2;
-  const halfY = 28 * scale;
+  const halfY = Math.max(56 * scale, nodeHeight ?? 0) / 2;
   const label = labelHeight;
   const gap = Math.max(8, 16 * scale);
   const margin = 8;

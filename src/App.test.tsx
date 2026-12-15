@@ -31,7 +31,7 @@ function wireProperty(id: string): string | null {
 
 /** Start a wire, release it on empty space, and choose the first free input. */
 function connect(fromId: string, toId: string) {
-  const edge = document.querySelector(`[data-node-id="${fromId}"] [data-node-edge="right"]`);
+  const edge = document.querySelector(`[data-node-id="${fromId}"] [data-node-edge="right"], [data-node-id="${fromId}"] [data-output-channel="kick"]`);
   const target = document.querySelector(`[data-node-id="${toId}"]`);
   if (!edge || !target) throw new Error("Connection nodes are missing");
   fireEvent.pointerDown(edge, { button: 0, clientX: 100, clientY: 300 });
@@ -58,7 +58,8 @@ describe("the actual editor", () => {
     expect(input.value).toBe("1500"); expect(slider.value).toBe("640");
   });
 
-  it.each(["Audio", "Audio Analysis"])("toggles output mute for %s", async (type) => {
+  it("toggles output mute for Audio", async () => {
+    const type = "Audio";
     const status = vi.spyOn(audioFiles, "fileAudioStatus").mockReturnValue("звук воспроизводится");
     const unlock = vi.spyOn(audioFiles, "unlockFileAudio").mockImplementation(() => {});
     try {
@@ -74,6 +75,29 @@ describe("the actual editor", () => {
       await waitFor(() => expect(stored().graph.nodes[0].props._audioMuted).toBe(false));
       expect(unlock).toHaveBeenCalled();
     } finally { status.mockRestore(); unlock.mockRestore(); }
+  });
+
+  it("connects each visible analyzer output and selects an Audio source without another upload", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Analyzer", graph: { nodes: [
+      { id: "audio", type: "Audio", shape: "circle", x: 100, y: 300, props: {} },
+      { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 350, y: 300, props: {} },
+      { id: "circle", type: "Circle", shape: "circle", x: 700, y: 300, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    const card = container.querySelector<HTMLElement>('[data-analyzer-card]')!;
+    expect([...card.querySelectorAll<HTMLElement>('[data-output-channel]')].map((item) => item.dataset.outputChannel)).toEqual(["kick", "snare", "low", "mid", "high", "rhythm", "volume"]);
+    fireEvent.pointerDown(card.querySelector('[data-output-channel="snare"]')!, { button: 0 });
+    fireEvent.pointerUp(window, { button: 0, clientX: 700, clientY: 300 });
+    fireEvent.pointerDown(container.querySelector('[data-node-id="circle"]')!, { button: 0, clientX: 700, clientY: 300 });
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-target-property="radius"]')!);
+    await waitFor(() => expect(stored().graph.connections[0].channel).toBe("snare"));
+    expect(container.querySelector('[data-wire-channel]')?.textContent).toBe("Снэйр");
+    fireEvent.contextMenu(container.querySelector('[data-node-id="analyzer"]')!, { clientX: 350, clientY: 300 });
+    expect(screen.queryByLabelText("Выбрать аудиофайл")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Источник звука анализатора"), { target: { value: "audio" } });
+    await waitFor(() => expect(stored().graph.nodes.find((item) => item.id === "analyzer")?.props._audioSource).toBe("audio"));
+    fireEvent.contextMenu(container.querySelector('[data-node-id="audio"]')!, { clientX: 100, clientY: 300 });
+    expect(screen.getByLabelText("Выбрать аудиофайл")).toBeTruthy();
   });
 
   it("updates Remap labels when the source channel changes or disconnects", async () => {
