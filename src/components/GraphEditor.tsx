@@ -5,7 +5,7 @@ import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { NODE_MAP, adjacentConnectionProperty, compatibleProps } from "../lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps } from "../lib/nodes";
 import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
@@ -36,6 +36,7 @@ interface GraphEditorProps {
   onDeleteGroup: (ids: string[]) => void;
   onAddConnection: (from: string, to: string, property?: string) => void;
   onSetConnectionProperty: (id: string, property: string) => void;
+  onSetConnectionChannel: (id: string, channel: string) => void;
   onDisconnect: (id: string) => void;
   onInsertWireNode: (id: string, type: string) => void;
   onOpenProperties: (id: string) => void;
@@ -78,9 +79,10 @@ const PROP_RU: Record<string, string> = {
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",
-  segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "сглаживание", strength: "сила", angle: "угол",
+  segments: "сегменты", pixels: "пиксели", fov: "обзор", smooth: "Плавность", strength: "сила", angle: "угол",
   falloff: "спад", mode: "режим", blendMode: "смешивание", front: "спереди", useScene: "вся сцена", sample: "выборка",
   backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
+  beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   inMin: "вход мин.", inMax: "вход макс.", outMin: "выход мин.", outMax: "выход макс.", curve: "кривая", attack: "атака", release: "затухание",
   channel: "канал", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
@@ -366,6 +368,7 @@ interface CardProps {
   linkFrom: GraphNode | null;
   isTarget: boolean;
   connections: Connection[];
+  autoLabel?: string;
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
   onDuplicate: (id: string) => void;
   onReplace: (id: string) => void;
@@ -384,6 +387,7 @@ export function GraphNodeCard({
   linkFrom,
   isTarget,
   connections,
+  autoLabel,
   onPointerDown,
   onDuplicate,
   onReplace,
@@ -538,7 +542,7 @@ export function GraphNodeCard({
         </div>
       )}
       <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / viewScale) + 3 / viewScale, transform: `scale(${1 / viewScale}) translateX(-50%)`, transformOrigin: "top left" }}>
-        {def?.label ?? node.type}
+        {autoLabel ?? def?.label ?? node.type}
       </span>
     </div>
   );
@@ -559,6 +563,7 @@ export function GraphEditor({
   onDeleteGroup,
   onAddConnection,
   onSetConnectionProperty,
+  onSetConnectionChannel,
   onDisconnect,
   onInsertWireNode,
   onOpenProperties,
@@ -1156,6 +1161,9 @@ export function GraphEditor({
           const color = scene ? "text-[#d5f9dc]" : post ? "text-[#e5d2fa]" : "text-white/80";
           const previous = adjacentConnectionProperty(graph, connection, -1);
           const next = adjacentConnectionProperty(graph, connection, 1);
+          const channels = NODE_MAP[from.type]?.outputChannels;
+          const channel = channels?.find((item) => item.id === (connection.channel ?? channels[0].id));
+          const prevChannel = adjacentOutputChannel(graph, connection, -1), nextChannel = adjacentOutputChannel(graph, connection, 1);
           const arrowClass = "inline-flex items-center px-0.5 opacity-0 transition hover:!opacity-100 focus:!opacity-100 group-hover/label:opacity-60 group-focus-within/label:opacity-60 [@media(hover:none)]:opacity-60";
           return (
             <div
@@ -1179,6 +1187,12 @@ export function GraphEditor({
               style={{ left: geometry.midpoint.x, top: geometry.midpoint.y, transform: `scale(${1 / view.scale}) translate(-50%, -50%)`, transformOrigin: "top left" }}
               title="ПКМ — меню связи"
             >
+              {channel && <>
+                <button type="button" aria-label="Предыдущий канал связи" title="Предыдущий канал" className={arrowClass} onClick={() => prevChannel && onSetConnectionChannel(connection.id, prevChannel)}>←</button>
+                <span data-wire-channel>{channel.label}</span>
+                <button type="button" aria-label="Следующий канал связи" title="Следующий канал" className={arrowClass} onClick={() => nextChannel && onSetConnectionChannel(connection.id, nextChannel)}>→</button>
+                <span aria-hidden="true"> → </span>
+              </>}
               {previous !== null && (
                 <button type="button" aria-label="Предыдущее свойство связи" title="Предыдущее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, previous)}>←</button>
               )}
@@ -1214,6 +1228,11 @@ export function GraphEditor({
         {graph.nodes.map((node) => {
           const offset = offsetMap.get(node.id);
           const display = offset ? { ...node, x: node.x + offset.x, y: node.y + offset.y } : node;
+          const input = node.type === "Remap" && !node.label ? graph.connections.find((connection) => connection.to === node.id && connection.property === "input") : undefined;
+          const source = input && nodeById.get(input.from);
+          const channels = source && NODE_MAP[source.type]?.outputChannels;
+          const channel = channels?.find((item) => item.id === (input?.channel ?? channels[0].id));
+          const autoLabel = channel ? `${NODE_MAP[node.type]?.label ?? node.type} · ${channel.label}` : undefined;
           return (
             <GraphNodeCard
               viewScale={view.scale}
@@ -1223,6 +1242,7 @@ export function GraphEditor({
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
               connections={graph.connections}
+              autoLabel={autoLabel}
               onPointerDown={beginNodeDrag}
               onDuplicate={onDuplicate}
               onReplace={onReplace}

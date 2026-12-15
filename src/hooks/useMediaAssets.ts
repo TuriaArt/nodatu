@@ -1,3 +1,4 @@
+import { isAudioNodeType } from "../lib/audioSnapshot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLocalMedia, loadMedia } from "../lib/mediaAssets";
 import type { Graph } from "../lib/types";
@@ -10,7 +11,7 @@ export function useMediaAssets(graph: Graph): { graph: Graph; statuses: Record<s
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const resolved = useRef(new Map<string, Asset>());
   const ids = JSON.stringify([...new Set(graph.nodes
-    .filter((node) => node.type === "Image" || node.type === "Video" || node.type === "Audio")
+    .filter((node) => node.type === "Image" || node.type === "Video" || isAudioNodeType(node.type))
     .map((node) => node.props.src)
     .filter(isLocalMedia))].sort());
 
@@ -51,7 +52,7 @@ export function useMediaAssets(graph: Graph): { graph: Graph; statuses: Record<s
     graph: {
       ...graph,
       nodes: graph.nodes.map((node) => isLocalMedia(node.props.src)
-        ? { ...node, props: { ...node.props, src: assets[node.props.src]?.url ?? "", ...(node.type === "Audio" ? { _localAudio: true } : {}) } }
+        ? { ...node, props: { ...node.props, src: assets[node.props.src]?.url ?? "", ...(isAudioNodeType(node.type) ? { _localAudio: true } : {}) } }
         : node),
     },
     statuses: Object.fromEntries(Object.entries(assets).map(([key, value]) => [key, value.status])),

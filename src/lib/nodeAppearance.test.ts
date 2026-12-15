@@ -7,7 +7,7 @@ describe("node visual families", () => {
     ["source2d", ["Circle", "Square", "Triangle", "Polygon", "Line", "Image", "Video", "Text", "Type", "Grid", "Bouncing"]],
     ["source3d", ["Sphere", "Cube", "Plane", "Pyramid"]],
     ["effect", ["Blur", "Chromatic", "Bloom", "Trail", "Mask", "Blend", "Displace", "Retro", "Post", "Geometry Transform", "Instancing"]],
-    ["data", ["Noise", "Signal", "Wave", "Counter", "Number", "Remap", "MIDI CC", "Audio", "Mouse", "Color", "Color Adjust", "ISF Parser", "Field"]],
+    ["data", ["Noise", "Signal", "Wave", "Counter", "Number", "Remap", "MIDI CC", "Audio", "Audio Analysis", "Mouse", "Color", "Color Adjust", "ISF Parser", "Field"]],
   ])("classifies %s nodes", (family, types) => {
     for (const type of types as string[]) expect(nodeVisualFamily(type), type).toBe(family);
   });

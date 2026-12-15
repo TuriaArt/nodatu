@@ -74,6 +74,33 @@ describe("strict project import", () => {
     expect(validateProjectImport(file).ok).toBe(false);
   });
 
+  it("accepts only boolean audio output mute flags", () => {
+    const file = fixture();
+    file.graph.nodes[0] = { id: "audio", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Audio Analysis"), _audioMuted: true } };
+    file.graph.connections = [];
+    expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[0].props._audioMuted = false; expect(validateProjectImport(file).ok).toBe(true);
+    file.graph.nodes[0].props._audioMuted = "yes"; expect(validateProjectImport(file).ok).toBe(false);
+  });
+
+  it("round-trips analyzer channels and rejects unknown or single-output channels", () => {
+    const file = fixture();
+    file.graph = { nodes: [
+      { id: "a", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: defaultProps("Audio Analysis") },
+      { id: "c", type: "Circle", shape: "circle", x: 100, y: 0, props: defaultProps("Circle") },
+    ], connections: [{ id: "wire", from: "a", to: "c", property: "radius", channel: "snare" }] };
+    expect(file.graph.nodes[0].props).toEqual({ gain: 1, smooth: 0.15, beatSensitivity: 65, beatDecay: 0.22 });
+    file.graph.nodes[0].props.beatSensitivity = 80;
+    expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[0].props.beatSensitivity = "bad";
+    expect(validateProjectImport(file).ok).toBe(false);
+    file.graph.nodes[0].props.beatSensitivity = 80;
+    file.graph.connections[0].channel = "missing"; expect(validateProjectImport(file).ok).toBe(false);
+    file.graph.nodes[0].type = "Number"; file.graph.nodes[0].props = defaultProps("Number"); file.graph.connections[0].channel = "kick";
+    expect(validateProjectImport(file).ok).toBe(false);
+    delete file.graph.connections[0].channel; expect(validateProjectImport(file).ok).toBe(true);
+  });
+
   it("rejects invalid types in otherwise valid nodes and connections", () => {
     const file = modified((x) => { x.graph.nodes[0].props.speed = "wrong"; });
     const result = parseProjectImport(file);

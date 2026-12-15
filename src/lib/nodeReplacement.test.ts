@@ -36,6 +36,13 @@ describe("node replacement", () => {
     expect(result.detached).toBe(4);
     expect(result.graph.connections).toHaveLength(0);
   });
+  it("keeps compatible channels and normalizes them when the source is replaced", () => {
+    const g: Graph = { nodes: [node("a", "Audio Analysis"), node("c", "Circle")], connections: [{ id: "w", from: "a", to: "c", property: "radius", channel: "volume" }] };
+    expect(replaceGraphNode(g, "a", node("b", "Audio Analysis"))!.graph.connections[0].channel).toBe("volume");
+    const single = replaceGraphNode(g, "a", node("b", "Number"))!.graph;
+    expect(single.connections[0].channel).toBeUndefined();
+    expect(replaceGraphNode(single, "b", node("d", "Audio Analysis"))!.graph.connections[0].channel).toBe("kick");
+  });
   it("rejects missing nodes, unknown definitions and duplicate IDs", () => {
     expect(replaceGraphNode(graph, "missing", node("new", "Circle"))).toBeNull();
     expect(replaceGraphNode(graph, "circle", node("new", "Unknown"))).toBeNull();

@@ -29,7 +29,11 @@ export function replaceGraphNode(graph: Graph, oldId: string, replacement: Graph
     const outputMatches = connection.from !== oldId || before.outputs === after.outputs;
     const inputMatches = connection.to !== oldId || Boolean(oldInput && newInput && oldInput.type === newInput.type);
     if (!outputMatches || !inputMatches || !sourceType || !targetProp || sourceType !== targetProp.type) { detached++; return []; }
-    return [{ ...connection, from, to }];
+    if (connection.from !== oldId) return [{ ...connection, from, to }];
+    const { channel: oldChannel, ...rest } = connection;
+    const channels = after.outputChannels;
+    const channel = channels?.find((item) => item.id === oldChannel)?.id ?? channels?.[0]?.id;
+    return [{ ...rest, from, to, ...(channel ? { channel } : {}) }];
   });
   return { graph: { ...graph, nodes, connections, ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.map((id) => id === oldId ? replacement.id : id) })) } : {}) }, detached };
 }

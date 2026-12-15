@@ -11,6 +11,7 @@ const wireColors = new Set<{ nodeId: string; path: SVGPathElement }>();
 const nodeColors = new Set<{ nodeId: string; element: HTMLElement }>();
 const previews = new Map<string, HTMLCanvasElement>();
 const histories = new Map<string, number[]>();
+const analyzerMeters = new Set<{ nodeId: string; canvas: HTMLCanvasElement; root: HTMLElement }>();
 const audioMeters = new Set<{ nodeId: string; label: HTMLElement; bar: HTMLElement }>();
 let lastEvaluator: GraphEvaluator | null = null;
 
@@ -60,6 +61,12 @@ export function bindAudioMeter(nodeId: string, label: HTMLElement, bar: HTMLElem
   return () => { audioMeters.delete(binding); };
 }
 
+export function bindAudioAnalyzer(nodeId: string, canvas: HTMLCanvasElement, root: HTMLElement): () => void {
+  const binding = { nodeId, canvas, root };
+  analyzerMeters.add(binding);
+  return () => { analyzerMeters.delete(binding); };
+}
+
 export function bindNodePreview(id: string, canvas: HTMLCanvasElement): () => void {
   previews.set(id, canvas);
   return () => { if (previews.get(id) === canvas) { previews.delete(id); histories.delete(id); } };
@@ -101,6 +108,39 @@ export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: Fra
     const level = node.props._localAudio ? fileAudioLevel(node.id, min, max) : liveAudioLevel(min, max);
     meter.label.textContent = `${Math.round(level * 100)}%`;
     meter.bar.style.width = `${level * 100}%`;
+  }
+  for (const meter of analyzerMeters) {
+    const { values, snapshot } = evaluator.inspectAudioAnalysis(meter.nodeId);
+    if (!values) continue;
+    for (const channel of NODE_MAP["Audio Analysis"].outputChannels ?? []) {
+      const row = meter.root.querySelector<HTMLElement>(`[data-analyzer-channel="${channel.id}"]`);
+      if (!row) continue;
+      const value = Math.max(0, Math.min(100, values[channel.id as keyof typeof values]));
+      const bar = row.querySelector<HTMLElement>("[data-channel-bar]"), text = row.querySelector<HTMLElement>("[data-channel-value]");
+      if (bar) bar.style.width = `${value}%`;
+      if (text) text.textContent = `${Math.round(value)}%`;
+    }
+    const ctx = meter.canvas.getContext("2d");
+    if (!ctx) continue;
+    const w = meter.canvas.width, h = meter.canvas.height;
+    const xOf = (hz: number) => Math.max(0, Math.min(w, w * Math.log(hz / 20) / Math.log(12000 / 20)));
+    ctx.clearRect(0, 0, w, h);
+    const zones = [[20, 250, "rgba(122,222,153,.12)", "Низкие"], [250, 2000, "rgba(162,181,246,.12)", "Середина"], [2000, 12000, "rgba(245,189,111,.12)", "Верха"]] as const;
+    for (const [lo, hi, color, label] of zones) {
+      const x = xOf(lo), width = xOf(hi) - x;
+      ctx.fillStyle = color; ctx.fillRect(x, 0, width, h);
+      ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.font = "9px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(label, x + 3, 2);
+    }
+    if (snapshot) {
+      ctx.strokeStyle = "#a3f0b0"; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (let x = 0; x < w; x++) {
+        const hz = 20 * Math.pow(12000 / 20, x / w);
+        const index = Math.min(snapshot.frequencyData.length - 1, Math.max(0, Math.round(hz * snapshot.fftSize / snapshot.sampleRate)));
+        const y = h * (1 - (snapshot.frequencyData[index] ?? 0) / 255);
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   }
   const active = new Map<string, HTMLCanvasElement>();
   for (const [id, canvas] of previews) {

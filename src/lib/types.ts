@@ -18,6 +18,8 @@ export interface PropDef {
   hidden?: boolean;
 }
 
+export interface OutputChannelDef { id: string; label: string; type: DataType }
+
 export interface NodeDef {
   type: string;
   label: string;
@@ -26,6 +28,7 @@ export interface NodeDef {
   shape: NodeShape;
   description: string;
   outputs: DataType;
+  outputChannels?: OutputChannelDef[];
   props: PropDef[];
   accent?: "green" | "purple" | "orange" | "grey" | "white";
   size?: number;
@@ -56,6 +59,7 @@ export interface Connection {
   from: string;
   to: string;
   property: string;
+  channel?: string;
   accent?: "scene" | "post" | "data";
 }
 

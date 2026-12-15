@@ -1,3 +1,4 @@
+import { isAudioNodeType } from "./lib/audioSnapshot";
 import { adoptSelectionBypass, forgetGroupBypass, frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
 import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
 import { randomGraph } from "./lib/randomGraph";
@@ -29,7 +30,7 @@ import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, adjacentConnectionProperty, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
 import { replaceGraphNode } from "./lib/nodeReplacement";
@@ -271,7 +272,7 @@ export default function App() {
   const commit = (next: Graph) => historyDispatch({ type: "commit", next });
 
   const attachMedia = async (nodeId: string, file: File) => {
-    if (graphRef.current.nodes.find((node) => node.id === nodeId)?.type === "Audio") unlockFileAudio();
+    if (isAudioNodeType(graphRef.current.nodes.find((node) => node.id === nodeId)?.type ?? "")) unlockFileAudio();
     const request = Symbol();
     mediaRequests.current.set(nodeId, request);
     const initialGraph = graphRef.current;
@@ -512,6 +513,7 @@ export default function App() {
       from: from.id,
       to: to.id,
       property: prop.name,
+      ...(NODE_MAP[from.type]?.outputChannels?.length ? { channel: NODE_MAP[from.type].outputChannels![0].id } : {}),
       accent: NODE_MAP[from.type]?.outputs === "figure" ? "scene" : undefined,
     };
   };
@@ -636,6 +638,16 @@ export default function App() {
     if (property === connection.property || !availableConnectionProps(graph, connection).some((prop) => prop.name === property)) return;
     commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property } : item)) });
     toast(`Связь управляет: ${property}`);
+  };
+
+  const setConnectionChannel = (id: string, channel: string) => {
+    const connection = graph.connections.find((item) => item.id === id);
+    const from = connection && graph.nodes.find((node) => node.id === connection.from);
+    const target = connection && graph.nodes.find((node) => node.id === connection.to);
+    const output = from && NODE_MAP[from.type]?.outputChannels?.find((item) => item.id === channel);
+    const input = target && NODE_MAP[target.type]?.props.find((item) => item.name === connection?.property);
+    if (!connection || !output || !input || output.type !== input.type || connection.channel === channel) return;
+    commit({ ...graph, connections: graph.connections.map((item) => item.id === id ? { ...item, channel } : item) });
   };
 
   const disconnect = (id: string) => {
@@ -1060,6 +1072,9 @@ export default function App() {
           property: connection.property,
           connectionId: connection.id,
           fromLabel: from ? NODE_MAP[from.type]?.label ?? from.type : "node",
+          channelLabel: from && NODE_MAP[from.type]?.outputChannels?.find((channel) => channel.id === (connection.channel ?? NODE_MAP[from.type].outputChannels?.[0]?.id))?.label,
+          previousChannel: adjacentOutputChannel(graph, connection, -1),
+          nextChannel: adjacentOutputChannel(graph, connection, 1),
           previous: adjacentConnectionProperty(graph, connection, -1),
           next: adjacentConnectionProperty(graph, connection, 1),
         };
@@ -1104,6 +1119,7 @@ export default function App() {
         }}
         onAddConnection={addConnection}
         onSetConnectionProperty={setConnectionProperty}
+        onSetConnectionChannel={setConnectionChannel}
         onDisconnect={disconnect}
         onInsertWireNode={insertWireNode}
         onOpenProperties={openProperties}
@@ -1139,7 +1155,7 @@ export default function App() {
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}
-        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => node.type === "Audio" && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => isAudioNodeType(node.type) && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         title={title}
         renderRef={renderRef}
         onSnapshot={saveStill}
@@ -1162,7 +1178,7 @@ export default function App() {
         title={title}
         onTitleChange={setTitle}
         playing={playing}
-        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => node.type === "Audio" && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => isAudioNodeType(node.type) && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         layerCount={layerChains.length}
         onLayers={() => setLayersOpen((value) => !value)}
         layersOpen={layersOpen}
@@ -1286,6 +1302,7 @@ export default function App() {
           pinned={inspectorPinned}
           onTogglePin={() => setInspectorPinned((value) => !value)}
           onSwitchConnection={setConnectionProperty}
+          onSwitchChannel={setConnectionChannel}
           onPanelRect={updatePropertiesRect}
         />
       )}

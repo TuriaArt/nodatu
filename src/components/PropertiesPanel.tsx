@@ -2,11 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { isAudioNodeType } from "../lib/audioSnapshot";
 import { AUDIO_BANDS } from "../lib/audioAnalysis";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
-import { bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
+import { bindAudioAnalyzer, bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
 import type { MediaStatus } from "../hooks/useMediaAssets";
 import type { GraphNode, PropDef, PropValue, Vec2 } from "../lib/types";
@@ -18,6 +19,9 @@ interface ConnectedInput {
   connectionId: string;
   previous: string | null;
   next: string | null;
+  channelLabel?: string;
+  previousChannel: string | null;
+  nextChannel: string | null;
 }
 
 interface PropertiesPanelProps {
@@ -35,6 +39,7 @@ interface PropertiesPanelProps {
   pinned: boolean;
   onTogglePin: () => void;
   onSwitchConnection: (id: string, property: string) => void;
+  onSwitchChannel: (id: string, channel: string) => void;
   onPanelRect: (rect: { left: number; top: number; width: number; height: number } | null) => void;
 }
 
@@ -56,6 +61,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
+  smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };
@@ -75,9 +81,9 @@ function labelFor(name: string) {
   return PROP_LABEL_RU[name] ?? name.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
 }
 
-function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "mediaStatus">) {
+function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "onUpdate" | "mediaStatus">) {
   const isVideo = node.type === "Video";
-  const isAudio = node.type === "Audio";
+  const isAudio = isAudioNodeType(node.type);
   const [audioStatus, setAudioStatus] = useState(() => fileAudioStatus(node.id));
   useEffect(() => {
     if (!isAudio) return;
@@ -122,11 +128,27 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<Prop
     </div>
     {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
       <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
-      {src && <button type="button" className="compact-action" onClick={unlockFileAudio}>Включить звук</button>}
+      {src && <button type="button" className="compact-action" onClick={() => {
+        if (node.props._audioMuted === true) { onUpdate(node.id, "_audioMuted", false); unlockFileAudio(); }
+        else if (audioStatus === "звук воспроизводится") onUpdate(node.id, "_audioMuted", true);
+        else unlockFileAudio();
+      }}>{node.props._audioMuted !== true && audioStatus === "звук воспроизводится" ? "Выключить звук" : "Включить звук"}</button>}
     </div>}
-    {isAudio && <AudioBandMeter node={node} />}
+    {node.type === "Audio" && <AudioBandMeter node={node} />}
+    {node.type === "Audio Analysis" && <AudioAnalyzerMeter node={node} />}
     </>
   );
+}
+
+function AudioAnalyzerMeter({ node }: { node: GraphNode }) {
+  const canvas = useRef<HTMLCanvasElement>(null), root = useRef<HTMLDivElement>(null);
+  useEffect(() => canvas.current && root.current ? bindAudioAnalyzer(node.id, canvas.current, root.current) : undefined, [node.id]);
+  return <div ref={root} data-audio-analyzer className="border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">
+    <canvas ref={canvas} data-audio-spectrum width={280} height={64} aria-label="Спектр частот: низкие, середина, верха" className="mb-2 w-full rounded bg-black/30" />
+    {(NODE_MAP["Audio Analysis"].outputChannels ?? []).map((channel) => <div key={channel.id} data-analyzer-channel={channel.id} className="flex items-center gap-2 py-0.5">
+      <span className="w-16 shrink-0">{channel.label}</span><span className="h-1.5 flex-1 bg-white/10"><span data-channel-bar className="block h-full bg-[var(--accent)]" style={{ width: 0 }} /></span><span data-channel-value className="w-9 text-right">0%</span>
+    </div>)}
+  </div>;
 }
 
 function AudioBandMeter({ node }: { node: GraphNode }) {
@@ -224,7 +246,7 @@ function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Rec
   );
 }
 
-function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDisconnect, onSwitchConnection }: {
+function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDisconnect, onSwitchConnection, onSwitchChannel }: {
   nodeId: string;
   nodeType: string;
   prop: PropDef;
@@ -233,6 +255,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   onChange: (value: PropValue) => void;
   onDisconnect: (connectionId: string) => void;
   onSwitchConnection: (id: string, property: string) => void;
+  onSwitchChannel: (id: string, channel: string) => void;
 }) {
   const id = useId();
   const liveText = useRef<HTMLSpanElement>(null);
@@ -276,12 +299,17 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   };
 
   return (
-    <div className={`compact-property-field${connected ? " is-connected" : ""}`} data-property={prop.name}>
+    <div className={`compact-property-field${connected ? " is-connected" : ""}${connected?.channelLabel ? " is-multichannel" : ""}`} data-property={prop.name}>
       <div className="compact-field-main">
         <label htmlFor={id} className="compact-field-label" title={`${label} (${prop.name})`}>{label}</label>
         {connected ? (
           <div className="compact-connected-input" title={`Управляется узлом «${connected.fromLabel}»`}>
             <span className="min-w-0 truncate">{connected.fromLabel}</span>
+            {connected.channelLabel && <span className="flex shrink-0 items-center gap-0.5" data-input-channel>
+              <button type="button" aria-label={`Предыдущий канал ${label}`} onClick={() => connected.previousChannel && onSwitchChannel(connected.connectionId, connected.previousChannel)}>‹</button>
+              <span>{connected.channelLabel}</span>
+              <button type="button" aria-label={`Следующий канал ${label}`} onClick={() => connected.nextChannel && onSwitchChannel(connected.connectionId, connected.nextChannel)}>›</button>
+            </span>}
             <span ref={liveText} data-live-value={prop.name} onDoubleClick={resetNumber} title={prop.type === "number" ? "Двойной клик — сбросить базовое значение" : undefined} className="font-mono text-white/90">—</span>
             {connected.previous && <button type="button" aria-label={`Предыдущее свойство связи ${label}`} title="Предыдущее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.previous!)}>‹</button>}
             {connected.next && <button type="button" aria-label={`Следующее свойство связи ${label}`} title="Следующее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.next!)}>›</button>}
@@ -330,12 +358,12 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onPanelRect }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
   const props = def?.props.filter((prop) => (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"))) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
-  const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
+  const isMedia = node.type === "Image" || node.type === "Video" || isAudioNodeType(node.type);
   const isColor = node.type === "Color";
   const availableWidth = viewport.width - 24;
   const columns = 1;
@@ -433,7 +461,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
       </div>
 
       <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
-      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} mediaStatus={mediaStatus} />}
+      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (
           <ColorWheel node={node} onChange={(patch) => {
@@ -441,7 +469,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
             else Object.entries(patch).forEach(([name, value]) => onUpdate(node.id, name, value));
           }} />
         )}
-        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
+        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: connectedInputs.some((input) => input.channelLabel) ? 64 : rowHeight }}>
           {props.map((prop) => (
             <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => {
               if (node.type === "Audio" && prop.name === "bandPreset" && typeof value === "string" && Object.prototype.hasOwnProperty.call(AUDIO_BANDS, value)) {
@@ -452,7 +480,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
                 const patch = { [prop.name]: value, bandPreset: "custom" };
                 if (onUpdateMany) onUpdateMany(node.id, patch); else Object.entries(patch).forEach(([name, item]) => onUpdate(node.id, name, item));
               } else onUpdate(node.id, prop.name, value);
-            }} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} />
+            }} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} onSwitchChannel={onSwitchChannel} />
           ))}
         </div>
       </div>

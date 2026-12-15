@@ -2,12 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GraphEvaluator } from "./engine";
 import { defaultProps } from "./nodes";
-import { liveAudioLevel } from "./stores";
+import { liveAudioLevel, liveAudioSnapshot } from "./stores";
 import { fileAudioLevel } from "./audioFiles";
 import type { Graph, GraphNode } from "./types";
 
-vi.mock("./stores", () => ({ liveAudioLevel: vi.fn(), midiStore: { values: new Map() } }));
-vi.mock("./audioFiles", () => ({ fileAudioLevel: vi.fn() }));
+vi.mock("./stores", () => ({ liveAudioLevel: vi.fn(), liveAudioSnapshot: vi.fn(), midiStore: { values: new Map() } }));
+vi.mock("./audioFiles", () => ({ fileAudioLevel: vi.fn(), fileAudioSnapshot: vi.fn() }));
 const node = (id: string, type: string, props = {}): GraphNode => ({ id, type, x: 0, y: 0, shape: "circle", props: { ...defaultProps(type), ...props } });
 const frame = { time: 0, width: 800, height: 600, pointer: { x: 0, y: 0 }, playing: true };
 function radius(graph: Graph) {
@@ -66,6 +66,30 @@ describe("Audio graph evaluation", () => {
     g.nodes[1].props.invert = true;
     evaluator.evaluate(g, { ...frame, time: 0.1 });
     expect(evaluator.inspectProps("circle").rot).toBeCloseTo(15);
+  });
+  it("evaluates a multichannel analyzer once per frame for all connected properties", () => {
+    const bins = new Uint8Array(1024); bins.fill(30);
+    vi.mocked(liveAudioSnapshot).mockReturnValue({ frequencyData: bins, fftSize: 2048, sampleRate: 48000, rms: 0.2 });
+    const g: Graph = { nodes: [node("analyzer", "Audio Analysis", { smooth: 0, beatSensitivity: 65 }), node("circle", "Circle")], connections: [
+      { id: "kick", from: "analyzer", to: "circle", property: "radius", channel: "kick" },
+      { id: "high", from: "analyzer", to: "circle", property: "x", channel: "high" },
+      { id: "volume", from: "analyzer", to: "circle", property: "y", channel: "volume" },
+      { id: "default", from: "analyzer", to: "circle", property: "rot" },
+    ] };
+    const evaluator = new GraphEvaluator(); evaluator.evaluate(g, frame);
+    expect(liveAudioSnapshot).toHaveBeenCalledTimes(1);
+    bins.fill(250);
+    evaluator.evaluate(g, { ...frame, time: 0.1 });
+    const values = evaluator.inspectProps("circle");
+    expect(liveAudioSnapshot).toHaveBeenCalledTimes(2);
+    expect(values.radius).toBeGreaterThan(50);
+    expect(values.rot).toBe(values.radius);
+    expect(values.x).toBeGreaterThan(90);
+    expect(values.y).toBe(50);
+    expect(evaluator.inspectAudioAnalysis("analyzer").values?.kick).toBe(values.radius);
+    expect(liveAudioSnapshot).toHaveBeenCalledTimes(2);
+    evaluator.evaluate(g, { ...frame, time: 0.1, playing: false });
+    expect(evaluator.inspectProps("circle")).toEqual(values);
   });
   it("does not fall back to live input for an unavailable local file", () => {
     vi.mocked(liveAudioLevel).mockReturnValue(0.8);
