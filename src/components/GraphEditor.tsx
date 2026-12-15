@@ -67,7 +67,7 @@ const NODE_COMPACT = 56;
 const NODE_EXPANDED = { w: 128, h: 56 };
 
 export function nodeBox(node: Pick<GraphNode, "type" | "expanded">): { w: number; h: number } {
-  if (node.type === "Audio Analysis") return { w: 176, h: 216 };
+  if (node.type === "Audio Analysis") return { w: 160, h: 216 };
   return node.expanded ? { ...NODE_EXPANDED } : { w: NODE_COMPACT, h: NODE_COMPACT };
 }
 
@@ -462,8 +462,8 @@ export function GraphNodeCard({
         </div>}
       </div>
       {analyzer && <div className="absolute inset-0" data-analyzer-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
-        <div className="flex h-[35px] items-center gap-2 border-b border-white/10 px-3 text-[11px] font-semibold text-white/90"><Icon name="activity" size={14} />Аудио-анализатор</div>
-        {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center px-3 text-[11px] text-white/75" style={{ top: 35 + index * 24 }}>
+        <div data-analyzer-heading className="flex h-[35px] items-center gap-1 whitespace-nowrap border-b border-white/10 px-1.5 text-[11px] font-semibold text-white/90"><Icon name="activity" size={14} className="shrink-0" /><span>Аудио-анализатор</span></div>
+        {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pr-3 text-[11px] text-white/75" style={{ top: 35 + index * 24 }}>
           <span>{channel.label}</span>
           <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
         </div>)}

@@ -20,7 +20,7 @@ describe("wire routing", () => {
     const geometry = getWireGeometries(connections, new Map([["z", analyzer], ["a", target]]), new Map([["z", { x: 10, y: 20 }]]));
     for (const [index, channel] of ["snare", "volume"].entries()) {
       const start = curve(geometry.get(channel)!.path)[0];
-      expect(start.x).toBe(198); expect(start.y).toBe(100 + 20 - 108 + 47 + [1, 6][index] * 24);
+      expect(start.x).toBe(190); expect(start.y).toBe(100 + 20 - 108 + 47 + [1, 6][index] * 24);
     }
   });
   it("leaves a single wire identical to the original route, including reverse flow", () => {
