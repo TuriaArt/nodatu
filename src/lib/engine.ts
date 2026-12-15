@@ -62,8 +62,10 @@ export interface ShapeFigure extends FigureBase {
   rot: number;
   size: number;
   color: string;
+  fillOpacity: number;
+  strokeColor: string;
+  strokeOpacity: number;
   strokeWidth: number;
-  outline: boolean;
   corner: number;
   sides: number;
   origin: PointValue;
@@ -722,8 +724,10 @@ export class GraphEvaluator {
           rot,
           size: Math.max(0, num(node.type === "Circle" ? p.radius : p.radius, 60)),
           color: colorCss(p.color),
-          strokeWidth: num(p.strokeWidth, 2),
-          outline: false,
+          fillOpacity: clamp(num(p.fillOpacity, 100), 0, 100) / 100,
+          strokeColor: colorCss(p.strokeColor),
+          strokeOpacity: clamp(num(p.strokeOpacity, 100), 0, 100) / 100,
+          strokeWidth: Math.max(0, num(p.strokeWidth, 0)),
           corner: 0,
           sides: Math.max(3, Math.round(num(p.sides, 6))),
           origin: pointOf(p.origin),
@@ -739,8 +743,10 @@ export class GraphEvaluator {
           rot,
           size: Math.max(0, num(p.side, 100) / 2),
           color: colorCss(p.color),
-          strokeWidth: num(p.strokeWidth, 2),
-          outline: false,
+          fillOpacity: clamp(num(p.fillOpacity, 100), 0, 100) / 100,
+          strokeColor: colorCss(p.strokeColor),
+          strokeOpacity: clamp(num(p.strokeOpacity, 100), 0, 100) / 100,
+          strokeWidth: Math.max(0, num(p.strokeWidth, 0)),
           corner: num(p.corner),
           sides: 4,
           origin: pointOf(p.origin),
@@ -756,8 +762,10 @@ export class GraphEvaluator {
           rot,
           size: Math.max(0, num(p.side, 120) / Math.sqrt(3)),
           color: colorCss(p.color),
-          strokeWidth: num(p.strokeWidth, 2),
-          outline: bool(p.outline),
+          fillOpacity: clamp(num(p.fillOpacity, 100), 0, 100) / 100,
+          strokeColor: colorCss(p.strokeColor),
+          strokeOpacity: clamp(num(p.strokeOpacity, 100), 0, 100) / 100,
+          strokeWidth: Math.max(0, num(p.strokeWidth, 0)),
           corner: 0,
           sides: 3,
           origin: pointOf(p.origin),
@@ -1443,13 +1451,18 @@ export class SceneRenderer {
         ctx.rotate(-f.rot * DEG);
         ctx.scale(s, s);
         this.shapePath(ctx, f);
-        if (f.outline) {
-          ctx.strokeStyle = f.color;
-          ctx.lineWidth = f.strokeWidth / s;
-          ctx.stroke();
-        } else {
+        const baseAlpha = ctx.globalAlpha;
+        if (f.fillOpacity > 0) {
+          ctx.globalAlpha = baseAlpha * f.fillOpacity;
           ctx.fillStyle = f.color;
           ctx.fill();
+        }
+        if (f.strokeWidth > 0 && f.strokeOpacity > 0) {
+          ctx.globalAlpha = baseAlpha * f.strokeOpacity;
+          ctx.strokeStyle = f.strokeColor;
+          ctx.lineWidth = f.strokeWidth / s;
+          ctx.lineJoin = "round";
+          ctx.stroke();
         }
         ctx.restore();
         return;

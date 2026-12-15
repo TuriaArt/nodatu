@@ -52,7 +52,7 @@ const OUTPUT_RU: Record<string, string> = {
 const PROP_LABEL_RU: Record<string, string> = {
   inputColor: "Входящий цвет", hueShift: "Сдвиг оттенка", saturationShift: "Сдвиг насыщенности", lightnessShift: "Сдвиг яркости",
   radius: "Радиус", side: "Сторона", x: "X", y: "Y", z: "Z", rot: "Поворот", rotX: "Поворот X", rotY: "Поворот Y", rotZ: "Поворот Z",
-  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Непрозрачность", strokeWidth: "Толщина обводки",
+  color: "Цвет", fillOpacity: "Заливка, %", strokeColor: "Цвет обводки", strokeOpacity: "Обводка, %", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Непрозрачность", strokeWidth: "Толщина обводки",
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
   value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", sensitivity: "Чувствительность", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",

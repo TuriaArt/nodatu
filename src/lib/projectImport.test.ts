@@ -74,6 +74,14 @@ describe("strict project import", () => {
     expect(validateProjectImport(file).ok).toBe(false);
   });
 
+  it("round-trips independent fill and stroke properties", () => {
+    const file = fixture();
+    file.graph = { nodes: [{ id: "shape", type: "Triangle", shape: "triangle", x: 0, y: 0, props: { ...defaultProps("Triangle"), color: "#ff0000", fillOpacity: 20, strokeColor: "#0000ff", strokeOpacity: 80, strokeWidth: 5.5 } }], connections: [] };
+    expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[0].props.strokeColor = false;
+    expect(validateProjectImport(file).ok).toBe(false);
+  });
+
   it("accepts only boolean audio output mute flags", () => {
     const file = fixture();
     file.graph.nodes[0] = { id: "audio", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Audio Analysis"), _audioMuted: true } };
