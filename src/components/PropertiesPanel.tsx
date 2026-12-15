@@ -81,7 +81,7 @@ function labelFor(name: string) {
   return PROP_LABEL_RU[name] ?? name.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
 }
 
-function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "mediaStatus">) {
+function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "onUpdate" | "mediaStatus">) {
   const isVideo = node.type === "Video";
   const isAudio = isAudioNodeType(node.type);
   const [audioStatus, setAudioStatus] = useState(() => fileAudioStatus(node.id));
@@ -128,7 +128,11 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, mediaStatus }: Pick<Prop
     </div>
     {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
       <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
-      {src && <button type="button" className="compact-action" onClick={unlockFileAudio}>Включить звук</button>}
+      {src && <button type="button" className="compact-action" onClick={() => {
+        if (node.props._audioMuted === true) { onUpdate(node.id, "_audioMuted", false); unlockFileAudio(); }
+        else if (audioStatus === "звук воспроизводится") onUpdate(node.id, "_audioMuted", true);
+        else unlockFileAudio();
+      }}>{node.props._audioMuted !== true && audioStatus === "звук воспроизводится" ? "Выключить звук" : "Включить звук"}</button>}
     </div>}
     {node.type === "Audio" && <AudioBandMeter node={node} />}
     {node.type === "Audio Analysis" && <AudioAnalyzerMeter node={node} />}
@@ -457,7 +461,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
       </div>
 
       <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
-      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} mediaStatus={mediaStatus} />}
+      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (
           <ColorWheel node={node} onChange={(patch) => {

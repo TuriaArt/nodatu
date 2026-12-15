@@ -2,7 +2,7 @@ import { AudioSnapshotReader, isAudioNodeType, type AudioSnapshot } from "./audi
 import { frequencyLevel } from "./audioAnalysis";
 import type { Graph } from "./types";
 
-type FilePlayer = { reader: AudioSnapshotReader; analyser: AnalyserNode; analysisAnalyser: AnalyserNode; buffer: AudioBuffer | null; source: AudioBufferSourceNode | null; offset: number; startedAt: number; status: string; abort: AbortController };
+type FilePlayer = { reader: AudioSnapshotReader; analyser: AnalyserNode; analysisAnalyser: AnalyserNode; outputGain: GainNode; buffer: AudioBuffer | null; source: AudioBufferSourceNode | null; offset: number; startedAt: number; status: string; abort: AbortController };
 // One player per asset URL: multiple Audio nodes analyse different bands without doubling playback.
 const players = new Map<string, FilePlayer>();
 const failures = new Map<string, string>();
@@ -45,7 +45,7 @@ function start(src: string, player: FilePlayer) {
     player.source = source;
     player.startedAt = ctx.currentTime;
     source.start(0, player.offset % player.buffer.duration);
-    setStatus(player, "звук воспроизводится");
+    setStatus(player, player.outputGain.gain.value === 0 ? "анализ без звука" : "звук воспроизводится");
   } catch {
     player.source?.disconnect();
     player.source = null;
@@ -70,6 +70,7 @@ function remove(src: string) {
   pause(player);
   player.analyser.disconnect();
   player.analysisAnalyser.disconnect();
+  player.outputGain.disconnect();
 }
 
 async function load(src: string, player: FilePlayer, ctx: AudioContext) {
@@ -102,12 +103,14 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 2048;
         analyser.smoothingTimeConstant = 0.72;
-        analyser.connect(ctx.destination);
+        const outputGain = ctx.createGain();
+        analyser.connect(outputGain);
+        outputGain.connect(ctx.destination);
         // Keep legacy Audio's FFT unchanged; the parallel analyser captures fast transients.
         const analysisAnalyser = ctx.createAnalyser();
         analysisAnalyser.fftSize = 2048;
         analysisAnalyser.smoothingTimeConstant = 0.35;
-        player = { reader: new AudioSnapshotReader(), buffer: null, source: null, analyser, analysisAnalyser, offset: 0, startedAt: 0, status: "загрузка аудио…", abort: new AbortController() };
+        player = { reader: new AudioSnapshotReader(), buffer: null, source: null, analyser, analysisAnalyser, outputGain, offset: 0, startedAt: 0, status: "загрузка аудио…", abort: new AbortController() };
         players.set(src, player);
         failures.delete(src);
         void load(src, player, ctx);
@@ -116,8 +119,11 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
         continue;
       }
     }
-    if (isPlaying) start(src, player);
-    else { pause(player); setStatus(player, "пауза"); }
+    player.outputGain.gain.value = nodes.some((node) => node.props.src === src && node.props._audioMuted !== true) ? 1 : 0;
+    if (isPlaying) {
+      start(src, player);
+      if (player.source) setStatus(player, player.outputGain.gain.value === 0 ? "анализ без звука" : "звук воспроизводится");
+    } else { pause(player); setStatus(player, "пауза"); }
   }
   publish();
 }

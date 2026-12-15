@@ -368,6 +368,7 @@ interface CardProps {
   linkFrom: GraphNode | null;
   isTarget: boolean;
   connections: Connection[];
+  autoLabel?: string;
   onPointerDown: (event: ReactPointerEvent, node: GraphNode) => void;
   onDuplicate: (id: string) => void;
   onReplace: (id: string) => void;
@@ -386,6 +387,7 @@ export function GraphNodeCard({
   linkFrom,
   isTarget,
   connections,
+  autoLabel,
   onPointerDown,
   onDuplicate,
   onReplace,
@@ -540,7 +542,7 @@ export function GraphNodeCard({
         </div>
       )}
       <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / viewScale) + 3 / viewScale, transform: `scale(${1 / viewScale}) translateX(-50%)`, transformOrigin: "top left" }}>
-        {def?.label ?? node.type}
+        {autoLabel ?? def?.label ?? node.type}
       </span>
     </div>
   );
@@ -1226,6 +1228,11 @@ export function GraphEditor({
         {graph.nodes.map((node) => {
           const offset = offsetMap.get(node.id);
           const display = offset ? { ...node, x: node.x + offset.x, y: node.y + offset.y } : node;
+          const input = node.type === "Remap" && !node.label ? graph.connections.find((connection) => connection.to === node.id && connection.property === "input") : undefined;
+          const source = input && nodeById.get(input.from);
+          const channels = source && NODE_MAP[source.type]?.outputChannels;
+          const channel = channels?.find((item) => item.id === (input?.channel ?? channels[0].id));
+          const autoLabel = channel ? `${NODE_MAP[node.type]?.label ?? node.type} · ${channel.label}` : undefined;
           return (
             <GraphNodeCard
               viewScale={view.scale}
@@ -1235,6 +1242,7 @@ export function GraphEditor({
               linkFrom={activeFrom}
               isTarget={hoveredTarget === node.id}
               connections={graph.connections}
+              autoLabel={autoLabel}
               onPointerDown={beginNodeDrag}
               onDuplicate={onDuplicate}
               onReplace={onReplace}

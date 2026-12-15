@@ -11,9 +11,12 @@ class FakeAudioContext {
   sampleRate = 44100;
   destination = {};
   analysers: ReturnType<FakeAudioContext["makeAnalyser"]>[] = [];
+  gains: ReturnType<FakeAudioContext["makeGain"]>[] = [];
   constructor() { latestContext = this; }
   makeAnalyser() { return { fftSize: 2048, frequencyBinCount: 1024, smoothingTimeConstant: 0, connect: vi.fn(), disconnect: vi.fn(), getByteFrequencyData: (values: Uint8Array) => values.fill(180), getByteTimeDomainData: (values: Uint8Array) => values.fill(192) }; }
   createAnalyser() { const analyser = this.makeAnalyser(); this.analysers.push(analyser); return analyser; }
+  makeGain() { return { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }; }
+  createGain() { const gain = this.makeGain(); this.gains.push(gain); return gain; }
   createBufferSource() { return { buffer: null, loop: false, connect: vi.fn(), disconnect, start, stop }; }
   decodeAudioData(bytes: ArrayBuffer) { return decode(bytes); }
   close() { this.state = "closed"; return Promise.resolve(); }
@@ -48,6 +51,36 @@ describe("decoded audio files", () => {
     expect(fileAudioLevel("audio", 100, 1000)).toBe(0);
     syncFileAudio(graph("blob:music", true), true);
     expect(start).toHaveBeenLastCalledWith(0, 3);
+  });
+  it("mutes only the output gain while preserving analysis, including shared sources and bypass", async () => {
+    const g = graph("blob:music", true);
+    g.nodes[0].props._audioMuted = true; g.nodes[1].props._audioMuted = true;
+    syncFileAudio(g, true);
+    await vi.waitFor(() => expect(fileAudioStatus("audio")).toBe("анализ без звука"));
+    const gain = latestContext.gains[0];
+    expect(gain.gain.value).toBe(0);
+    expect(latestContext.analysers[0].connect).toHaveBeenCalledWith(gain);
+    expect(gain.connect).toHaveBeenCalledWith(latestContext.destination);
+    expect(fileAudioLevel("audio", 100, 1000)).toBeGreaterThan(0);
+    expect(fileAudioSnapshot("audio")?.rms).toBeCloseTo(0.5);
+    g.nodes[1].props._audioMuted = false; syncFileAudio(g, true);
+    expect(gain.gain.value).toBe(1); expect(fileAudioStatus("audio")).toBe("звук воспроизводится");
+    g.nodes[1].bypassed = true; syncFileAudio(g, true);
+    expect(gain.gain.value).toBe(0); expect(fileAudioStatus("audio")).toBe("анализ без звука");
+    g.nodes[0].props._audioMuted = false; syncFileAudio(g, true);
+    expect(gain.gain.value).toBe(1); expect(fileAudioStatus("audio")).toBe("звук воспроизводится");
+    expect(start).toHaveBeenCalledTimes(1); expect(stop).not.toHaveBeenCalled();
+    syncFileAudio({ nodes: [], connections: [] }, true);
+    expect(gain.disconnect).toHaveBeenCalledTimes(1);
+  });
+  it("mutes separate tracks independently", async () => {
+    const g = graph("blob:one", true); g.nodes[1].props.src = "blob:two";
+    syncFileAudio(g, true);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    g.nodes[0].props._audioMuted = true; syncFileAudio(g, true);
+    expect(latestContext.gains.map((gain) => gain.gain.value)).toEqual([0, 1]);
+    expect(fileAudioStatus("audio")).toBe("анализ без звука");
+    expect(fileAudioStatus("audio2")).toBe("звук воспроизводится");
   });
   it("reports a decode error and ignores a late response after removal", async () => {
     decode.mockRejectedValueOnce(new Error("unsupported"));

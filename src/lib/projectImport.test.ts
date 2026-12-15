@@ -74,6 +74,15 @@ describe("strict project import", () => {
     expect(validateProjectImport(file).ok).toBe(false);
   });
 
+  it("accepts only boolean audio output mute flags", () => {
+    const file = fixture();
+    file.graph.nodes[0] = { id: "audio", type: "Audio Analysis", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Audio Analysis"), _audioMuted: true } };
+    file.graph.connections = [];
+    expect(parseProjectImport(JSON.stringify(file))).toMatchObject({ ok: true, project: { graph: file.graph } });
+    file.graph.nodes[0].props._audioMuted = false; expect(validateProjectImport(file).ok).toBe(true);
+    file.graph.nodes[0].props._audioMuted = "yes"; expect(validateProjectImport(file).ok).toBe(false);
+  });
+
   it("round-trips analyzer channels and rejects unknown or single-output channels", () => {
     const file = fixture();
     file.graph = { nodes: [

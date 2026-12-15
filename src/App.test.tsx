@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import * as audioFiles from "./lib/audioFiles";
 import { DEFAULT_RENDER } from "./lib/initialGraph";
 import type { Graph } from "./lib/types";
 
@@ -45,6 +46,46 @@ beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("the actual editor", () => {
+  it.each(["Audio", "Audio Analysis"])("toggles output mute for %s", async (type) => {
+    const status = vi.spyOn(audioFiles, "fileAudioStatus").mockReturnValue("звук воспроизводится");
+    const unlock = vi.spyOn(audioFiles, "unlockFileAudio").mockImplementation(() => {});
+    try {
+      localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Audio", graph: { nodes: [
+        { id: "audio", type, shape: "circle", x: 200, y: 300, props: { src: "music.wav" } },
+      ], connections: [] } }));
+      const { container } = render(<App />);
+      fireEvent.contextMenu(container.querySelector('[data-node-id="audio"]')!, { clientX: 200, clientY: 300 });
+      fireEvent.click(screen.getByRole("button", { name: "Выключить звук" }));
+      await waitFor(() => expect(stored().graph.nodes[0].props._audioMuted).toBe(true));
+      expect(container.querySelector('[data-property="_audioMuted"]')).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Включить звук" }));
+      await waitFor(() => expect(stored().graph.nodes[0].props._audioMuted).toBe(false));
+      expect(unlock).toHaveBeenCalled();
+    } finally { status.mockRestore(); unlock.mockRestore(); }
+  });
+
+  it("updates Remap labels when the source channel changes or disconnects", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Labels", graph: { nodes: [
+      { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 200, y: 300, props: {} },
+      { id: "remap", type: "Remap", shape: "circle", x: 600, y: 300, props: {} },
+      { id: "custom", type: "Remap", shape: "circle", x: 600, y: 500, label: "своя подпись", props: {} },
+    ], connections: [
+      { id: "wire", from: "analyzer", to: "remap", property: "input" },
+      { id: "custom-wire", from: "analyzer", to: "custom", property: "input", channel: "snare" },
+    ] } }));
+    const { container } = render(<App />);
+    const text = (id: string) => container.querySelector(`[data-node-id="${id}"] [data-node-label]`)?.textContent;
+    expect(text("remap")).toBe("Диапазон · Бочка");
+    expect(text("custom")).not.toContain("Снэйр");
+    const wire = container.querySelector<HTMLElement>('[data-wire-label="wire"]')!;
+    fireEvent.click(within(wire).getByLabelText("Следующий канал связи"));
+    expect(text("remap")).toBe("Диапазон · Снэйр");
+    fireEvent.click(within(wire).getByLabelText("Следующий канал связи"));
+    expect(text("remap")).toBe("Диапазон · Низкие");
+    fireEvent.doubleClick(wire);
+    await waitFor(() => expect(text("remap")).toBe("Диапазон"));
+  });
+
   it("shows only the four adaptive audio analyzer controls", () => {
     localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Analyzer", graph: { nodes: [
       { id: "analyzer", type: "Audio Analysis", shape: "circle", x: 200, y: 300, props: {} },

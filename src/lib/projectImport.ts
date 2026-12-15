@@ -53,7 +53,7 @@ function nodeError(node: unknown, nodes: Map<string, GraphNode>): string | null 
     const def = defs.find((item) => item.name === name);
     if (def && typeof prop !== typeof def.default) return `неверный тип свойства ${name}`;
     if ((name === "_layerOpacity" || name === "_layerOrder") && !finiteNumber(prop)) return `неверный тип свойства ${name}`;
-    if (name === "_layerVisible" && typeof prop !== "boolean") return `неверный тип свойства ${name}`;
+    if ((name === "_layerVisible" || name === "_audioMuted") && typeof prop !== "boolean") return `неверный тип свойства ${name}`;
     if ((name === "_layerBlend" || name === "src") && typeof prop !== "string") return `неверный тип свойства ${name}`;
   }
   return null;
