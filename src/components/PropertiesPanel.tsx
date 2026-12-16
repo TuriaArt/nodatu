@@ -63,6 +63,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
+  rate: "Частиц в секунду", lifetime: "Время жизни", spread: "Разброс направлений", gravity: "Гравитация Y",
   smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
@@ -266,7 +267,8 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
-  const label = rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
+  const particleLabels: Record<string, string> = { radius: "Радиус частицы", speed: "Начальная скорость", angle: "Направление" };
+  const label = (nodeType === "Particles" ? particleLabels[prop.name] : undefined) ?? rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
   const bounds = sliderBounds(nodeType, prop);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
   const [numberDraft, setNumberDraft] = useState(String(numberValue));
