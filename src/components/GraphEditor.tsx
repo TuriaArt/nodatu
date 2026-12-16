@@ -89,7 +89,7 @@ const PROP_RU: Record<string, string> = {
   backfaceCulling: "скрытие граней", outline: "контур", squash: "сплющивание", wrap: "замыкание", cc: "CC",
   beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   inMin: "вход мин.", inMax: "вход макс.", outMin: "выход мин.", outMax: "выход макс.", curve: "кривая", attack: "атака", release: "затухание",
-  rate: "частиц/с", lifetime: "время жизни", spread: "разброс", gravity: "гравитация",
+  rate: "частиц/с", lifetime: "время жизни", spread: "разброс", gravity: "гравитация", drag: "замедление", turbulence: "турбулентность", fadeOut: "затухание",
   channel: "канал", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
 

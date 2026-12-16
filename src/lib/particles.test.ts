@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { advanceParticles, MAX_PARTICLES, type ParticleOptions, type ParticleState } from "./particles";
+import { advanceParticles, particleAlpha, MAX_PARTICLES, type ParticleOptions, type ParticleState } from "./particles";
 
-const opts: ParticleOptions = { x: 10, y: 20, rate: 10, lifetime: 3, speed: 100, angle: 90, spread: 0, gravity: -10, seed: 1 };
+const opts: ParticleOptions = { x: 10, y: 20, rate: 10, lifetime: 3, speed: 100, angle: 90, spread: 0, gravity: -10, drag: 0, turbulence: 0, seed: 1 };
 const start = () => advanceParticles(undefined, 0, true, opts);
 function simulate(fps: number, seconds: number): ParticleState {
   let state = start();
@@ -39,6 +39,34 @@ describe("2D particle emitter", () => {
     const stopped = advanceParticles(a, 1.1, true, { ...opts, x: 500, speed: 0, lifetime: .2, rate: 10, spread: 0, gravity: 0 });
     expect(stopped.particles[0].x).not.toBe(500);
     expect(stopped.particles.at(-1)).toMatchObject({ x: 500, vx: 0, vy: 0, lifetime: .2 });
+  });
+  it("slows velocity exponentially without changing the zero-drag trajectory", () => {
+    const config = { ...opts, x: 0, y: 0, rate: 1, speed: 100, angle: 0, spread: 0, gravity: 0, drag: 40 };
+    const born = advanceParticles(advanceParticles(undefined, 0, true, config), 1, true, config);
+    const result = advanceParticles(born, 2, true, { ...config, rate: 0 });
+    expect(result.particles[0].vx).toBeCloseTo(100 * Math.exp(-2), 7);
+    expect(result.particles[0].x).toBeCloseTo(50 * (1 - Math.exp(-2)), 7);
+    const none = advanceParticles(born, 2, true, { ...config, rate: 0, drag: 0 });
+    expect(none.particles[0].x).toBeCloseTo(100);
+  });
+  it.each([0, 1, 20, 100])("keeps turbulent motion reproducible at different frame rates with drag %s", (drag) => {
+    const config = { ...opts, rate: 5, lifetime: 5, spread: 90, drag, turbulence: 150 };
+    const run = (fps: number) => { let state = advanceParticles(undefined, 0, true, config); for (let i = 1; i <= fps * 2; i++) state = advanceParticles(state, i / fps, true, config); return state; };
+    const slow = run(10), fast = run(120);
+    expect(slow.particles).toHaveLength(10); expect(fast.particles).toHaveLength(10);
+    slow.particles.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(fast.particles[i].x, 5); expect(p.y).toBeCloseTo(fast.particles[i].y, 5);
+      expect(p.vx).toBeCloseTo(fast.particles[i].vx, 5); expect(p.vy).toBeCloseTo(fast.particles[i].vy, 5);
+    });
+    const still = advanceParticles(advanceParticles(undefined, 0, true, config), 2, true, { ...config, turbulence: 0 });
+    expect(slow.particles[0].x).not.toBeCloseTo(still.particles[0].x, 3);
+  });
+  it("fades only over the chosen final fraction of lifetime", () => {
+    expect(particleAlpha(9, 10, 0)).toBe(1);
+    expect(particleAlpha(5, 10, 25)).toBe(1);
+    expect(particleAlpha(8.75, 10, 25)).toBeCloseTo(.5);
+    expect(particleAlpha(10, 10, 25)).toBe(0);
+    expect(particleAlpha(5, 10, 100)).toBeCloseTo(.5);
   });
   it("clamps unsafe input, bounds work and count, and handles long discontinuities", () => {
     const extreme = { ...opts, rate: 1e10, lifetime: 1e10, speed: 1e10, gravity: -1e10 };

@@ -24,6 +24,17 @@ describe("particle graph and rendering", () => {
     new SceneRenderer().draw(ctx as unknown as CanvasRenderingContext2D, figure, 800, 600, frame);
     expect(ctx.arc).toHaveBeenCalledTimes(5); expect(ctx.fill).toHaveBeenCalledTimes(1);
   });
+  it("applies lifetime fade to each particle without changing layer opacity", () => {
+    const graph: Graph = { nodes: [node("p", "Particles", { rate: 4, speed: 0, lifetime: 1, fadeOut: 100, opacity: 50 })], connections: [] };
+    const evaluator = new GraphEvaluator(); evaluator.evaluate(graph, frame);
+    const fig = evaluator.evaluate(graph, { ...frame, time: 1 })[0];
+    if (fig.kind !== "particles") throw Error("missing particle figure");
+    expect(fig.opacity).toBe(.5); expect(fig.alphas).toEqual([.25, .5, .75, 1]);
+    const filled: number[] = [];
+    const ctx = { canvas: document.createElement("canvas"), globalAlpha: 1, globalCompositeOperation: "source-over", save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), arc: vi.fn(), fill: () => filled.push(ctx.globalAlpha), fillStyle: "" };
+    new SceneRenderer().draw(ctx as unknown as CanvasRenderingContext2D, fig, 800, 600, frame);
+    expect(filled).toEqual([.125, .25, .375, .5]);
+  });
   it("takes numeric and color inputs, routes to effects and exposes positions for instancing", () => {
     const p = node("p", "Particles"), number = node("n", "Number", { value: 20 }), color = node("c", "Color", { hue: 0, saturation: 100, luminosity: 50 });
     const graph: Graph = { nodes: [p, number, color, node("blur", "Blur")], connections: [
@@ -39,9 +50,9 @@ describe("particle graph and rendering", () => {
     expect(validateProjectImport({ app: "NodaTU", version: 2, title: "test", settings: DEFAULT_RENDER, graph }).ok).toBe(true);
   });
   it("transforms particle positions and radius with Geometry Transform", () => {
-    const graph: Graph = { nodes: [node("p", "Particles", { rate: 1, speed: 0, x: 20 }), node("t", "Geometry Transform", { x: 30, scale: 200 })], connections: [{ id: "w", from: "p", to: "t", property: "input" }] };
+    const graph: Graph = { nodes: [node("p", "Particles", { rate: 2, speed: 0, gravity: 0, x: 20, lifetime: 2, fadeOut: 100 }), node("t", "Geometry Transform", { x: 30, scale: 200 })], connections: [{ id: "w", from: "p", to: "t", property: "input" }] };
     const evaluator = new GraphEvaluator(); evaluator.evaluate(graph, frame);
-    expect(evaluator.evaluate(graph, { ...frame, time: 1 })[0]).toMatchObject({ kind: "particles", radius: 8, points: [{ x: 70, y: 0 }] });
+    expect(evaluator.evaluate(graph, { ...frame, time: 1 })[0]).toMatchObject({ kind: "particles", radius: 8, points: [{ x: 70, y: 0 }, { x: 70, y: 0 }], alphas: [.75, 1] });
   });
   it("lets analyzer output control the rate of newly born particles", () => {
     const mock = vi.spyOn(stores, "liveAudioSnapshot").mockReturnValue({ frequencyData: new Uint8Array(1024), fftSize: 2048, sampleRate: 48000, rms: .2 });
@@ -51,6 +62,19 @@ describe("particle graph and rendering", () => {
       const fig = evaluator.evaluate(graph, { ...frame, time: 1 })[0];
       expect(evaluator.inspectProps("p").rate).toBe(50);
       expect(fig).toMatchObject({ kind: "particles", points: { length: 50 } });
+    } finally { mock.mockRestore(); }
+  });
+  it.each(["drag", "turbulence", "fadeOut"])("connects analyzer output to %s", (property) => {
+    const mock = vi.spyOn(stores, "liveAudioSnapshot").mockReturnValue({ frequencyData: new Uint8Array(1024), fftSize: 2048, sampleRate: 48000, rms: .2 });
+    try {
+      expect(compatibleProps("Audio Analysis", "Particles").map((prop) => prop.name)).toContain(property);
+      const graph: Graph = { nodes: [node("audio", "Audio Analysis", { smooth: 0 }), node("p", "Particles", { rate: 4, speed: 0, lifetime: 1 })], connections: [{ id: "w", from: "audio", to: "p", property, channel: "volume" }] };
+      const evaluator = new GraphEvaluator(); evaluator.evaluate(graph, frame);
+      const fig = evaluator.evaluate(graph, { ...frame, time: 1 })[0];
+      expect(evaluator.inspectProps("p")[property]).toBe(50);
+      if (fig.kind !== "particles") throw Error("missing particle figure");
+      if (property === "fadeOut") expect(fig.alphas[0]).toBeLessThan(1);
+      if (property === "turbulence") expect(fig.points[0].x).not.toBe(0);
     } finally { mock.mockRestore(); }
   });
   it("clears particle state when bypassed, deleted or the timeline reverses", () => {
