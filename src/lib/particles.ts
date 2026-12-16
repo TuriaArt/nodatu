@@ -10,9 +10,11 @@ export interface ParticleOptions {
   angle: number;
   spread: number;
   gravity: number;
+  drag: number;
+  turbulence: number;
   seed: number;
 }
-interface Particle { x: number; y: number; vx: number; vy: number; age: number; lifetime: number }
+interface Particle { x: number; y: number; vx: number; vy: number; age: number; lifetime: number; phaseX: number; phaseY: number; freqX: number; freqY: number }
 export interface ParticleState { time: number; carry: number; nextId: number; particles: Particle[] }
 
 const finite = (value: number, fallback: number) => Number.isFinite(value) ? value : fallback;
@@ -21,10 +23,36 @@ const hash = (id: number, seed: number) => {
   const value = Math.sin(id * 127.1 + seed * 311.7) * 43758.5453;
   return value - Math.floor(value);
 };
-const advanceParticle = (p: Particle, dt: number, gravity: number): Particle => ({
-  ...p, x: p.x + p.vx * dt, y: p.y + p.vy * dt + gravity * dt * dt / 2,
-  vy: p.vy + gravity * dt, age: p.age + dt,
-});
+/** Integrate a smooth, per-particle oscillating force plus exponential drag. */
+function advanceParticle(p: Particle, dt: number, gravity: number, drag: number, turbulence: number): Particle {
+  const k = drag < .0001 ? 0 : drag;
+  const decay = k ? Math.exp(-k * dt) : 1;
+  const i1 = k ? -Math.expm1(-k * dt) / k : dt;
+  const i2 = k ? (dt - i1) / k : dt * dt / 2;
+  const oscillation = (phase: number, frequency: number) => {
+    if (!turbulence) return { velocity: 0, position: 0 };
+    const start = frequency * p.age + phase, end = start + frequency * dt;
+    const impulse = (Math.cos(start) - Math.cos(end)) / frequency;
+    if (!k) return { velocity: impulse, position: dt * Math.cos(start) / frequency - (Math.sin(end) - Math.sin(start)) / (frequency * frequency) };
+    const real = Math.cos(end) - decay * Math.cos(start), imag = Math.sin(end) - decay * Math.sin(start);
+    const velocity = (k * imag - frequency * real) / (k * k + frequency * frequency);
+    return { velocity, position: (impulse - velocity) / k };
+  };
+  const tx = oscillation(p.phaseX, p.freqX), ty = oscillation(p.phaseY, p.freqY);
+  return { ...p,
+    x: p.x + p.vx * i1 + turbulence * tx.position,
+    y: p.y + p.vy * i1 + gravity * i2 + turbulence * ty.position,
+    vx: p.vx * decay + turbulence * tx.velocity,
+    vy: p.vy * decay + gravity * i1 + turbulence * ty.velocity,
+    age: p.age + dt,
+  };
+}
+
+/** 0% disables fading; 100% fades over the whole lifetime. */
+export function particleAlpha(age: number, lifetime: number, fadeOut: number): number {
+  const fraction = clamp(finite(fadeOut, 0), 0, 100) / 100;
+  return fraction === 0 ? 1 : clamp((1 - age / lifetime) / fraction, 0, 1);
+}
 
 /** Birth attributes are sampled at birth; gravity acts on all existing particles. */
 export function advanceParticles(previous: ParticleState | undefined, time: number, playing: boolean, input: ParticleOptions): ParticleState {
@@ -36,8 +64,9 @@ export function advanceParticles(previous: ParticleState | undefined, time: numb
   const rate = clamp(finite(input.rate, 0), 0, 1000), lifetime = clamp(finite(input.lifetime, 3), .1, 20);
   const speed = clamp(finite(input.speed, 0), 0, 2000), angle = clamp(finite(input.angle, 90), -360, 360);
   const spread = clamp(finite(input.spread, 0), 0, 360), gravity = clamp(finite(input.gravity, 0), -2000, 2000);
+  const drag = clamp(finite(input.drag, 0), 0, 100) * .05, turbulence = clamp(finite(input.turbulence, 0), 0, 1000);
   const seed = Math.round(clamp(finite(input.seed, 0), 0, 9999));
-  const particles = previous.particles.map((p) => advanceParticle(p, dt, gravity)).filter((p) => p.age < p.lifetime);
+  const particles = previous.particles.map((p) => advanceParticle(p, dt, gravity, drag, turbulence)).filter((p) => p.age < p.lifetime);
   const total = previous.carry + rate * dt;
   const births = Math.floor(total + 1e-9), carry = Math.max(0, total - births);
   // Keep only the newest potentially living births: work remains bounded even after a long frame.
@@ -47,7 +76,10 @@ export function advanceParticles(previous: ParticleState | undefined, time: numb
     if (age >= lifetime) continue;
     const id = previous.nextId + i;
     const direction = (angle + (hash(id, seed) - .5) * spread) * Math.PI / 180;
-    particles.push(advanceParticle({ x, y, vx: Math.cos(direction) * speed, vy: Math.sin(direction) * speed, age: 0, lifetime }, age, gravity));
+    const particle: Particle = { x, y, vx: Math.cos(direction) * speed, vy: Math.sin(direction) * speed, age: 0, lifetime,
+      phaseX: hash(id, seed + 11) * Math.PI * 2, phaseY: hash(id, seed + 23) * Math.PI * 2,
+      freqX: 1.2 + hash(id, seed + 37) * 1.8, freqY: 1.2 + hash(id, seed + 53) * 1.8 };
+    particles.push(advanceParticle(particle, age, gravity, drag, turbulence));
   }
   return { time: t, carry, nextId: previous.nextId + births, particles: particles.slice(-MAX_PARTICLES) };
 }

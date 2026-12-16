@@ -63,7 +63,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
-  rate: "Частиц в секунду", lifetime: "Время жизни", spread: "Разброс направлений", gravity: "Гравитация Y",
+  rate: "Частиц в секунду", lifetime: "Время жизни", spread: "Разброс направлений", gravity: "Гравитация Y", drag: "Замедление", turbulence: "Турбулентность", fadeOut: "Затухание прозрачности",
   smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
@@ -269,6 +269,8 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   }, [nodeId, prop.name, connected?.connectionId]);
   const particleLabels: Record<string, string> = { radius: "Радиус частицы", speed: "Начальная скорость", angle: "Направление" };
   const label = (nodeType === "Particles" ? particleLabels[prop.name] : undefined) ?? rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
+  const labelTitle = nodeType === "Particles" && prop.name === "fadeOut" ? "На протяжении какой части жизни частица исчезает: 0% — без затухания, 100% — всю жизнь"
+    : nodeType === "Particles" && prop.name === "drag" ? "0% — без сопротивления, 100% — сильное замедление" : `${label} (${prop.name})`;
   const bounds = sliderBounds(nodeType, prop);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
   const [numberDraft, setNumberDraft] = useState(String(numberValue));
@@ -305,7 +307,7 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   return (
     <div className={`compact-property-field${connected ? " is-connected" : ""}${connected?.channelLabel ? " is-multichannel" : ""}`} data-property={prop.name}>
       <div className="compact-field-main">
-        <label htmlFor={id} className="compact-field-label" title={`${label} (${prop.name})`}>{label}</label>
+        <label htmlFor={id} className="compact-field-label" title={labelTitle}>{label}</label>
         {connected ? (
           <div className="compact-connected-input" title={`Управляется узлом «${connected.fromLabel}»`}>
             <span className="min-w-0 truncate">{connected.fromLabel}</span>

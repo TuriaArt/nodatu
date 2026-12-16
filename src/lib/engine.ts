@@ -10,7 +10,7 @@ import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAn
 import type { AudioSnapshot } from "./audioSnapshot";
 import { remapValue } from "./remap";
 import { waveSample } from "./wave";
-import { advanceParticles, type ParticleState } from "./particles";
+import { advanceParticles, particleAlpha, type ParticleState } from "./particles";
 import { noiseField } from "./noise";
 import type { NoiseOptions } from "./noise";
 
@@ -93,6 +93,7 @@ export interface GridFigure extends FigureBase {
 export interface ParticlesFigure extends FigureBase {
   kind: "particles";
   points: PointValue[];
+  alphas: number[];
   radius: number;
   color: string;
 }
@@ -806,10 +807,10 @@ export class GraphEvaluator {
       case "Particles": {
         const state = advanceParticles(this.particles.get(node.id), this.frame.time, this.frame.playing, {
           x, y, rate: num(p.rate, 60), lifetime: num(p.lifetime, 3), speed: num(p.speed, 100), angle: num(p.angle, 90),
-          spread: num(p.spread, 90), gravity: num(p.gravity, -30), seed: num(p.seed, 1),
+          spread: num(p.spread, 90), gravity: num(p.gravity, -30), drag: num(p.drag), turbulence: num(p.turbulence), seed: num(p.seed, 1),
         });
         this.particles.set(node.id, state);
-        fig = { ...base, kind: "particles", points: state.particles.map((point) => ({ x: point.x, y: point.y, rot: 0 })), radius: clamp(num(p.radius, 4), 0, 100), color: colorCss(p.color) };
+        fig = { ...base, kind: "particles", points: state.particles.map((point) => ({ x: point.x, y: point.y, rot: 0 })), alphas: state.particles.map((point) => particleAlpha(point.age, point.lifetime, num(p.fadeOut))), radius: clamp(num(p.radius, 4), 0, 100), color: colorCss(p.color) };
         break;
       }
       case "Type":
@@ -1532,12 +1533,24 @@ export class SceneRenderer {
         ctx.translate(W / 2 + ax, H / 2 - ay);
         ctx.scale(s, s);
         ctx.fillStyle = f.color;
-        ctx.beginPath();
-        for (const point of f.points) {
-          ctx.moveTo(point.x + f.radius, -point.y);
-          ctx.arc(point.x, -point.y, f.radius, 0, TAU);
+        if (f.alphas.every((alpha) => alpha === 1)) {
+          ctx.beginPath();
+          for (const point of f.points) {
+            ctx.moveTo(point.x + f.radius, -point.y);
+            ctx.arc(point.x, -point.y, f.radius, 0, TAU);
+          }
+          ctx.fill();
+        } else {
+          const opacity = ctx.globalAlpha;
+          f.points.forEach((point, index) => {
+            const alpha = f.alphas[index] ?? 1;
+            if (alpha <= 0) return;
+            ctx.globalAlpha = opacity * alpha;
+            ctx.beginPath();
+            ctx.arc(point.x, -point.y, f.radius, 0, TAU);
+            ctx.fill();
+          });
         }
-        ctx.fill();
         ctx.restore();
         return;
       }
