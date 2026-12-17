@@ -266,8 +266,8 @@ export const NODE_DEFS: NodeDef[] = [
   },
   {
     type: "Particles", label: "Частицы", family: "sources", icon: "particles", shape: "circle", outputs: "figure", accent: "green",
-    description: "2D-частицы рождаются в точке и движутся под действием скорости и гравитации. Не более 2000 одновременно; работает на CPU, не GPU-реализация POP.",
-    props: [n("rate", 60, 0, 1000, 1, "частиц/с"), n("lifetime", 3, .1, 20, .1, "с"), n("speed", 100, 0, 2000, 1, "px/с"), deg("angle", 90), n("spread", 90, 0, 360, 1, "°"), n("gravity", -30, -2000, 2000, 1, "px/с²"), n("drag", 0, 0, 100, 1, "%"), n("turbulence", 0, 0, 1000, 1, "px/с²"), n("fadeOut", 0, 0, 100, 1, "%"), n("radius", 4, 0, 100, .5, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), color(), n("opacity", 100, 0, 100, 1, "%"), n("seed", 1, 0, 9999)],
+    description: "Движущиеся частицы: из точки или из подключённого изображения. Цвет берётся из изображения; глубина и поворот создают объёмное облако. Не более 2000, CPU/Canvas.",
+    props: [n("rate", 60, 0, 1000, 1, "частиц/с"), n("lifetime", 3, .1, 20, .1, "с"), n("speed", 100, 0, 2000, 1, "px/с"), deg("angle", 90), n("spread", 90, 0, 360, 1, "°"), n("gravity", -30, -2000, 2000, 1, "px/с²"), n("drag", 0, 0, 100, 1, "%"), n("turbulence", 0, 0, 1000, 1, "px/с²"), n("fadeOut", 0, 0, 100, 1, "%"), n("radius", 4, 0, 100, .5, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), color(), n("opacity", 100, 0, 100, 1, "%"), n("seed", 1, 0, 9999), n("imageWidth", 600, 0, 4000, 1, "px"), n("imageDepth", 0, -2000, 2000, 1, "px"), n("imageThickness", 0, 0, 2000, 1, "px"), deg("cloudRotX", 0), deg("cloudRotY", 0), { name: "input", type: "figure", default: "", hidden: true }],
   },
   {
     type: "Image",
@@ -615,7 +615,7 @@ export function compatibleProps(fromType: string, toType: string): PropDef[] {
   const from = NODE_MAP[fromType];
   const to = NODE_MAP[toType];
   if (!from || !to) return [];
-  return to.props.filter((prop) => prop.type === from.outputs);
+  return to.props.filter((prop) => prop.type === from.outputs && !(toType === "Particles" && prop.name === "input" && fromType !== "Image"));
 }
 
 /** Compatible properties not occupied by a different connection to the same node. */

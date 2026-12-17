@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceParticles, particleAlpha, MAX_PARTICLES, type ParticleOptions, type ParticleState } from "./particles";
+import { advanceParticles, particleAlpha, particleImage, MAX_PARTICLES, type ParticleOptions, type ParticleState } from "./particles";
 
 const opts: ParticleOptions = { x: 10, y: 20, rate: 10, lifetime: 3, speed: 100, angle: 90, spread: 0, gravity: -10, drag: 0, turbulence: 0, seed: 1 };
 const start = () => advanceParticles(undefined, 0, true, opts);
@@ -67,6 +67,20 @@ describe("2D particle emitter", () => {
     expect(particleAlpha(8.75, 10, 25)).toBeCloseTo(.5);
     expect(particleAlpha(10, 10, 25)).toBe(0);
     expect(particleAlpha(5, 10, 100)).toBeCloseTo(.5);
+  });
+  it("samples image colors and positions deterministically, excluding transparent pixels", () => {
+    const image = particleImage(3, 1, new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255]));
+    const config = { ...opts, x: 0, y: 0, speed: 0, gravity: 0, rate: 100, lifetime: 5, image, imageWidth: 300 };
+    const run = (fps: number) => { let state = advanceParticles(undefined, 0, true, config); for (let i = 1; i <= fps; i++) state = advanceParticles(state, i / fps, true, config); return state; };
+    const a = run(10), b = run(100);
+    expect(a.particles).toHaveLength(100);
+    expect(a.particles.map(p => [p.x, p.y, p.image])).toEqual(b.particles.map(p => [p.x, p.y, p.image]));
+    expect(new Set(a.particles.map(p => p.image?.color))).toEqual(new Set(["rgb(255, 0, 0)", "rgb(0, 0, 255)"]));
+    expect(a.particles.every(p => p.x < -50 || p.x > 50)).toBe(true);
+    expect(a.particles.every(p => Math.abs(p.y) <= 50 && p.image?.alpha === 1)).toBe(true);
+    expect(advanceParticles(advanceParticles(undefined, 0, true, { ...config, image: null }), 1, true, { ...config, image: null }).particles).toHaveLength(0);
+    const transparent = particleImage(1, 1, new Uint8ClampedArray([255, 255, 255, 0]));
+    expect(advanceParticles(advanceParticles(undefined, 0, true, { ...config, image: transparent }), 1, true, { ...config, image: transparent }).particles).toHaveLength(0);
   });
   it("clamps unsafe input, bounds work and count, and handles long discontinuities", () => {
     const extreme = { ...opts, rate: 1e10, lifetime: 1e10, speed: 1e10, gravity: -1e10 };
