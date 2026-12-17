@@ -13,8 +13,13 @@ export interface ParticleOptions {
   drag: number;
   turbulence: number;
   seed: number;
+  /** null means an image is connected but not ready; undefined uses the point emitter. */
+  image?: ParticleImage | null;
+  imageWidth?: number;
 }
-interface Particle { x: number; y: number; vx: number; vy: number; age: number; lifetime: number; phaseX: number; phaseY: number; freqX: number; freqY: number }
+export interface ParticleImage { width: number; height: number; data: Uint8ClampedArray; cumulative: Float64Array; total: number }
+interface ParticleImageBirth { zBrightness: number; zRandom: number; color: string; alpha: number }
+interface Particle { image?: ParticleImageBirth; x: number; y: number; vx: number; vy: number; age: number; lifetime: number; phaseX: number; phaseY: number; freqX: number; freqY: number }
 export interface ParticleState { time: number; carry: number; nextId: number; particles: Particle[] }
 
 const finite = (value: number, fallback: number) => Number.isFinite(value) ? value : fallback;
@@ -23,6 +28,24 @@ const hash = (id: number, seed: number) => {
   const value = Math.sin(id * 127.1 + seed * 311.7) * 43758.5453;
   return value - Math.floor(value);
 };
+/** Build an alpha-weighted distribution once per image, not once per frame or particle. */
+export function particleImage(width: number, height: number, data: Uint8ClampedArray): ParticleImage {
+  const cumulative = new Float64Array(width * height);
+  let total = 0;
+  for (let i = 0; i < cumulative.length; i++) { total += data[i * 4 + 3] / 255; cumulative[i] = total; }
+  return { width, height, data, cumulative, total };
+}
+function imageBirth(image: ParticleImage, id: number, seed: number, width: number): { x: number; y: number; image: ParticleImageBirth } | null {
+  if (!image.total) return null;
+  const target = hash(id, seed + 67) * image.total;
+  let lo = 0, hi = image.cumulative.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (image.cumulative[mid] <= target) lo = mid + 1; else hi = mid; }
+  const x = ((lo % image.width + hash(id, seed + 71)) / image.width - .5) * width;
+  const y = (.5 - (Math.floor(lo / image.width) + hash(id, seed + 73)) / image.height) * width * image.height / image.width;
+  const o = lo * 4, r = image.data[o], g = image.data[o + 1], b = image.data[o + 2];
+  return { x, y, image: { zBrightness: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 - .5, zRandom: hash(id, seed + 79) - .5, color: `rgb(${r}, ${g}, ${b})`, alpha: image.data[o + 3] / 255 } };
+}
+
 /** Integrate a smooth, per-particle oscillating force plus exponential drag. */
 function advanceParticle(p: Particle, dt: number, gravity: number, drag: number, turbulence: number): Particle {
   const k = drag < .0001 ? 0 : drag;
@@ -76,7 +99,9 @@ export function advanceParticles(previous: ParticleState | undefined, time: numb
     if (age >= lifetime) continue;
     const id = previous.nextId + i;
     const direction = (angle + (hash(id, seed) - .5) * spread) * Math.PI / 180;
-    const particle: Particle = { x, y, vx: Math.cos(direction) * speed, vy: Math.sin(direction) * speed, age: 0, lifetime,
+    const birth = input.image ? imageBirth(input.image, id, seed, clamp(finite(input.imageWidth ?? 600, 600), 0, 4000)) : null;
+    if (input.image !== undefined && !birth) continue;
+    const particle: Particle = { x: x + (birth?.x ?? 0), y: y + (birth?.y ?? 0), image: birth?.image, vx: Math.cos(direction) * speed, vy: Math.sin(direction) * speed, age: 0, lifetime,
       phaseX: hash(id, seed + 11) * Math.PI * 2, phaseY: hash(id, seed + 23) * Math.PI * 2,
       freqX: 1.2 + hash(id, seed + 37) * 1.8, freqY: 1.2 + hash(id, seed + 53) * 1.8 };
     particles.push(advanceParticle(particle, age, gravity, drag, turbulence));

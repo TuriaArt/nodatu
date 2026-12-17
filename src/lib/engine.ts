@@ -10,7 +10,7 @@ import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAn
 import type { AudioSnapshot } from "./audioSnapshot";
 import { remapValue } from "./remap";
 import { waveSample } from "./wave";
-import { advanceParticles, particleAlpha, type ParticleState } from "./particles";
+import { advanceParticles, particleAlpha, particleImage, type ParticleImage, type ParticleState } from "./particles";
 import { noiseField } from "./noise";
 import type { NoiseOptions } from "./noise";
 
@@ -94,6 +94,7 @@ export interface ParticlesFigure extends FigureBase {
   kind: "particles";
   points: PointValue[];
   alphas: number[];
+  colors?: string[];
   radius: number;
   color: string;
 }
@@ -500,6 +501,7 @@ export class GraphEvaluator {
   private analyzerValues = new Map<string, AnalyzerValues>();
   private analyzerSnapshots = new Map<string, AudioSnapshot | null>();
   sampler: ((figure: Figure, x: number, y: number) => number) | null = null;
+  imageSampler: ((id: string, src: string) => ParticleImage | null) | null = null;
 
   evaluate(graph: Graph, frame: FrameContext): Figure[] {
     this.memo.clear();
@@ -805,12 +807,25 @@ export class GraphEvaluator {
         };
         break;
       case "Particles": {
+        const imageWire = this.connectionTo(node.id, "input");
+        const source = imageWire ? this.childOf(node) : null;
+        const image = imageWire ? (source?.kind === "media" && source.mediaType === "image" && this.imageSampler ? this.imageSampler(source.id, source.src) : null) : undefined;
         const state = advanceParticles(this.particles.get(node.id), this.frame.time, this.frame.playing, {
           x, y, rate: num(p.rate, 60), lifetime: num(p.lifetime, 3), speed: num(p.speed, 100), angle: num(p.angle, 90),
-          spread: num(p.spread, 90), gravity: num(p.gravity, -30), drag: num(p.drag), turbulence: num(p.turbulence), seed: num(p.seed, 1),
+          spread: num(p.spread, 90), gravity: num(p.gravity, -30), drag: num(p.drag), turbulence: num(p.turbulence), seed: num(p.seed, 1), image, imageWidth: num(p.imageWidth, 600),
         });
         this.particles.set(node.id, state);
-        fig = { ...base, kind: "particles", points: state.particles.map((point) => ({ x: point.x, y: point.y, rot: 0 })), alphas: state.particles.map((point) => particleAlpha(point.age, point.lifetime, num(p.fadeOut))), radius: clamp(num(p.radius, 4), 0, 100), color: colorCss(p.color) };
+        const rx = clamp(num(p.cloudRotX), -360, 360) * DEG, ry = clamp(num(p.cloudRotY), -360, 360) * DEG;
+        const depth = clamp(num(p.imageDepth), -2000, 2000), thickness = clamp(num(p.imageThickness), 0, 2000);
+        const projected = state.particles.map((point) => {
+          const z = point.image ? point.image.zBrightness * depth + point.image.zRandom * thickness : 0;
+          const px = point.x - x, py = point.y - y;
+          const y1 = py * Math.cos(rx) - z * Math.sin(rx), z1 = py * Math.sin(rx) + z * Math.cos(rx);
+          return { point: { x: x + px * Math.cos(ry) + z1 * Math.sin(ry), y: y + y1, rot: 0 }, z: -px * Math.sin(ry) + z1 * Math.cos(ry),
+            alpha: particleAlpha(point.age, point.lifetime, num(p.fadeOut)) * (point.image?.alpha ?? 1), color: point.image?.color ?? colorCss(p.color) };
+        });
+        if (state.particles.some((point) => point.image)) projected.sort((a, b) => a.z - b.z);
+        fig = { ...base, kind: "particles", points: projected.map((point) => point.point), alphas: projected.map((point) => point.alpha), ...(state.particles.some((point) => point.image) ? { colors: projected.map((point) => point.color) } : {}), radius: clamp(num(p.radius, 4), 0, 100), color: colorCss(p.color) };
         break;
       }
       case "Type":
@@ -969,6 +984,7 @@ export class SceneRenderer {
   private postBuffers = new Map<string, { a: HTMLCanvasElement; b: HTMLCanvasElement; flip: boolean }>();
   private trails = new Map<string, HTMLCanvasElement>();
   private images = new Map<string, HTMLImageElement>();
+  private particleImageCache = new WeakMap<HTMLImageElement, ParticleImage | null>();
   private videos = new Map<string, HTMLVideoElement>();
   private sampler = document.createElement("canvas");
   private noiseCanvas = document.createElement("canvas");
@@ -1031,6 +1047,23 @@ export class SceneRenderer {
     const py = clamp(Math.round((frame.height / 2 - sy) * (size / frame.height)), 0, size - 1);
     const d = g.getImageData(px, py, 1, 1).data;
     return ((0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]) / 255) * (d[3] / 255);
+  }
+
+  /** Downsample a loaded image once; never read a full-size image on every frame. */
+  sampleParticleImage(id: string, src: string): ParticleImage | null {
+    const img = this.images.get(id);
+    if (!src || !img || img.dataset.src !== src || !img.complete || !img.naturalWidth || !img.naturalHeight) return null;
+    if (this.particleImageCache.has(img)) return this.particleImageCache.get(img) ?? null;
+    const scale = Math.min(1, 128 / Math.max(img.naturalWidth, img.naturalHeight));
+    const width = Math.max(1, Math.round(img.naturalWidth * scale)), height = Math.max(1, Math.round(img.naturalHeight * scale));
+    let result: ParticleImage | null = null;
+    try {
+      const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (ctx) { ctx.drawImage(img, 0, 0, width, height); result = particleImage(width, height, ctx.getImageData(0, 0, width, height).data); }
+    } catch { /* Unreadable cross-origin images cannot be sampled. */ }
+    this.particleImageCache.set(img, result);
+    return result;
   }
 
   private syncMedia(graph: Graph, frame: FrameContext): void {
@@ -1533,7 +1566,7 @@ export class SceneRenderer {
         ctx.translate(W / 2 + ax, H / 2 - ay);
         ctx.scale(s, s);
         ctx.fillStyle = f.color;
-        if (f.alphas.every((alpha) => alpha === 1)) {
+        if (!f.colors && f.alphas.every((alpha) => alpha === 1)) {
           ctx.beginPath();
           for (const point of f.points) {
             ctx.moveTo(point.x + f.radius, -point.y);
@@ -1546,6 +1579,7 @@ export class SceneRenderer {
             const alpha = f.alphas[index] ?? 1;
             if (alpha <= 0) return;
             ctx.globalAlpha = opacity * alpha;
+            if (f.colors) ctx.fillStyle = f.colors[index] ?? f.color;
             ctx.beginPath();
             ctx.arc(point.x, -point.y, f.radius, 0, TAU);
             ctx.fill();

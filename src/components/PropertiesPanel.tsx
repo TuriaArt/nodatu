@@ -267,10 +267,14 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
     if (!connected || !liveText.current) return;
     return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
   }, [nodeId, prop.name, connected?.connectionId]);
-  const particleLabels: Record<string, string> = { radius: "Радиус частицы", speed: "Начальная скорость", angle: "Направление" };
+  const particleLabels: Record<string, string> = { radius: "Радиус частицы", speed: "Начальная скорость", angle: "Направление", imageWidth: "Ширина изображения", imageDepth: "Глубина по яркости", imageThickness: "Толщина облака", cloudRotX: "Поворот облака X", cloudRotY: "Поворот облака Y" };
   const label = (nodeType === "Particles" ? particleLabels[prop.name] : undefined) ?? rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
   const labelTitle = nodeType === "Particles" && prop.name === "fadeOut" ? "На протяжении какой части жизни частица исчезает: 0% — без затухания, 100% — всю жизнь"
-    : nodeType === "Particles" && prop.name === "drag" ? "0% — без сопротивления, 100% — сильное замедление" : `${label} (${prop.name})`;
+    : nodeType === "Particles" && prop.name === "drag" ? "0% — без сопротивления, 100% — сильное замедление"
+    : nodeType === "Particles" && prop.name === "imageDepth" ? "Глубина по яркости: знак меняет направление, чтобы увидеть глубину, поверните облако по X или Y"
+    : nodeType === "Particles" && prop.name === "imageThickness" ? "Случайная толщина по глубине; чтобы увидеть её, поверните облако по X или Y"
+    : nodeType === "Particles" && prop.name === "imageWidth" ? "Ширина области рождения частиц из изображения; высота сохраняет пропорции"
+    : `${label} (${prop.name})`;
   const bounds = sliderBounds(nodeType, prop);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
   const [numberDraft, setNumberDraft] = useState(String(numberValue));
@@ -467,6 +471,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
       </div>
 
       <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
+      {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
       {node.type === "Audio Analysis" && <>
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
           <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => onUpdate(node.id, "_audioSource", event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">

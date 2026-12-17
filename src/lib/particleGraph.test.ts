@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 import { GraphEvaluator, SceneRenderer } from "./engine";
+import { particleImage } from "./particles";
 import { defaultProps, compatibleProps } from "./nodes";
 import type { Graph, GraphNode } from "./types";
 import { validateProjectImport } from "./projectImport";
@@ -76,6 +77,28 @@ describe("particle graph and rendering", () => {
       if (property === "fadeOut") expect(fig.alphas[0]).toBeLessThan(1);
       if (property === "turbulence") expect(fig.points[0].x).not.toBe(0);
     } finally { mock.mockRestore(); }
+  });
+  it("turns a connected image into colored points with independently adjustable depth and rotation", () => {
+    const image = particleImage(2, 1, new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255]));
+    const graph: Graph = { nodes: [node("img", "Image", { src: "test" }), node("p", "Particles", { rate: 40, speed: 0, gravity: 0, imageDepth: 200, imageThickness: 0, cloudRotY: 90 })], connections: [{ id: "i", from: "img", to: "p", property: "input" }] };
+    const evaluator = new GraphEvaluator(); evaluator.imageSampler = () => image;
+    evaluator.evaluate(graph, frame);
+    const fig = evaluator.evaluate(graph, { ...frame, time: 1 })[0];
+    if (fig.kind !== "particles") throw Error("missing particles");
+    expect(fig.points).toHaveLength(40); expect(new Set(fig.colors)).toEqual(new Set(["rgb(0, 0, 0)", "rgb(255, 255, 255)"]));
+    fig.points.forEach((p, i) => expect(p.x).toBeCloseTo(fig.colors![i] === "rgb(255, 255, 255)" ? 100 : -100));
+    const saved = fig.points.map(p => p.x);
+    graph.nodes[1].props.imageThickness = 200;
+    const updated = evaluator.evaluate(graph, { ...frame, time: 1, playing: false })[0];
+    if (updated.kind !== "particles") throw Error("missing particles");
+    expect(updated.points.map(p => p.x)).not.toEqual(saved);
+    expect(compatibleProps("Image", "Particles").map(p => p.name)).toContain("input");
+    expect(compatibleProps("Circle", "Particles").map(p => p.name)).not.toContain("input");
+  });
+  it("does not fall back to a point emitter while the connected image is unavailable", () => {
+    const graph: Graph = { nodes: [node("img", "Image"), node("p", "Particles")], connections: [{ id: "i", from: "img", to: "p", property: "input" }] };
+    const evaluator = new GraphEvaluator(); evaluator.evaluate(graph, frame);
+    expect(evaluator.evaluate(graph, { ...frame, time: 1 })[0]).toMatchObject({ kind: "particles", points: [] });
   });
   it("clears particle state when bypassed, deleted or the timeline reverses", () => {
     const p = node("p", "Particles"); const graph: Graph = { nodes: [p], connections: [] };
