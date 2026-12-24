@@ -533,11 +533,11 @@ export function GraphNodeCard({
             <div key={channel.id} data-osc-hub-channel={channel.id} className="absolute left-0 right-0 flex h-7 items-center gap-1.5 pl-2.5 pr-3.5 text-[12px] font-medium text-white" style={{ top: 40 + index * 28 }} title={val === null ? channel.id : `${channel.id} · ${formatted}`}>
               <span className="min-w-0 flex-1 truncate">{channel.label}</span>
               {pct !== null ? (
-                <span data-osc-hub-bar className="h-1.5 w-9 shrink-0 overflow-hidden rounded-full bg-white/15" aria-label={`${channel.label}: ${formatted}`}>
+                <span data-osc-hub-bar className="h-2 w-14 shrink-0 overflow-hidden rounded-full bg-white/15" aria-label={`${channel.label}: ${formatted}`}>
                   <span data-osc-hub-fill className={`block h-full rounded-full transition-[width] duration-75 ${active ? "bg-[var(--accent)]" : "bg-white/55"}`} style={{ width: `${pct}%` }} />
                 </span>
               ) : (
-                <span data-osc-hub-value className="w-9 shrink-0 truncate text-right font-mono text-[10px] font-normal tabular-nums text-white/80">{formatted}</span>
+                <span data-osc-hub-value className="w-14 shrink-0 truncate text-right font-mono text-[10px] font-normal tabular-nums text-white/80">{formatted}</span>
               )}
               <button
                 type="button"
