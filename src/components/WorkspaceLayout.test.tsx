@@ -2,8 +2,10 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_RENDER_SETTINGS } from "../lib/renderSettings";
+import { defaultProps } from "../lib/nodes";
 import { GraphEditor } from "./GraphEditor";
 import { NodeLibrary } from "./NodeLibrary";
+import { PropertiesPanel } from "./PropertiesPanel";
 import { RenderView } from "./RenderView";
 
 afterEach(() => {
@@ -155,5 +157,54 @@ describe("workspace layout", () => {
     rerender(<NodeLibrary open docked={false} onToggleDocked={onToggleDocked} onClose={vi.fn()} onAdd={vi.fn()} />);
     expect(lib().dataset.docked).toBe("false");
     expect(container.querySelector('button[aria-label="Закрепить библиотеку слева"]')).not.toBeNull();
+  });
+
+  it("hides PropertiesPanel description behind ? button, closes help on node switch, and resizes docked inspector down to 220px", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const makeProps = (id: string, type: string) => ({
+      node: { id, type, shape: "circle" as const, x: 0, y: 0, props: defaultProps(type) },
+      audioSources: [],
+      position: { x: 0, y: 0 },
+      connectedInputs: [],
+      onClose: vi.fn(),
+      onUpdate: vi.fn(),
+      onDelete: vi.fn(),
+      onDisconnect: vi.fn(),
+      onAttachMedia: vi.fn(),
+      onDetachMedia: vi.fn(),
+      pinned: true,
+      onTogglePin: vi.fn(),
+      onSwitchConnection: vi.fn(),
+      onSwitchChannel: vi.fn(),
+      onPanelRect: vi.fn(),
+    });
+
+    const { container, queryByText, getByRole, rerender } = render(<PropertiesPanel {...makeProps("p1", "Particles")} />);
+    expect(container.querySelector("[data-node-help]")).toBeNull();
+    expect(queryByText(/Для облака подключите узел/)).toBeNull();
+
+    fireEvent.click(getByRole("button", { name: "Справка по узлу" }));
+    expect(container.querySelector("[data-node-help]")).not.toBeNull();
+    expect(queryByText(/Для облака подключите узел/)).not.toBeNull();
+
+    rerender(<PropertiesPanel {...makeProps("c1", "Circle")} />);
+    expect(container.querySelector("[data-node-help]")).toBeNull();
+
+    const handle = container.querySelector<HTMLElement>("[data-inspector-dock-resize]")!;
+    const wrapper = handle.parentElement!;
+    expect(parseFloat(wrapper.style.width)).toBe(280);
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = vi.fn();
+    handle.hasPointerCapture = vi.fn(() => true);
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 900 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1100 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1100 });
+    expect(parseFloat(wrapper.style.width)).toBe(220);
   });
 });

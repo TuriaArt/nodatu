@@ -878,33 +878,34 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   );
 }
 
-const INSPECTOR_DOCK_W_KEY = "nodatu-inspector-dock-w-v1";
-const INSPECTOR_DOCK_MIN_W = 300;
-const INSPECTOR_DOCK_MAX_W = 480;
-const INSPECTOR_DOCK_DEFAULT_W = 364;
+const INSPECTOR_W_KEY = "nodatu-inspector-dock-w-v2";
+const INSPECTOR_MIN_W = 220;
+const INSPECTOR_MAX_W = 480;
+const INSPECTOR_DEFAULT_W = 280;
 
-function readInspectorDockWidth(): number {
+function readInspectorWidth(): number {
   try {
-    const raw = Number(window.localStorage.getItem(INSPECTOR_DOCK_W_KEY));
-    if (Number.isFinite(raw) && raw >= INSPECTOR_DOCK_MIN_W && raw <= INSPECTOR_DOCK_MAX_W) return Math.round(raw);
+    const raw = Number(window.localStorage.getItem(INSPECTOR_W_KEY));
+    if (Number.isFinite(raw) && raw >= INSPECTOR_MIN_W && raw <= INSPECTOR_MAX_W) return Math.round(raw);
   } catch {
     /* ignore */
   }
-  return INSPECTOR_DOCK_DEFAULT_W;
+  return INSPECTOR_DEFAULT_W;
 }
 
 export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onReorderBlendInputs, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
-  const [dockWidth, setDockWidth] = useState(readInspectorDockWidth);
-  const dockResizeRef = useRef<{ pointerId: number; startX: number; startW: number } | null>(null);
+  const [panelWidth, setPanelWidth] = useState(readInspectorWidth);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const resizeRef = useRef<{ pointerId: number; dir: "w" | "e"; startX: number; startW: number; startLeft: number } | null>(null);
   useEffect(() => {
     try {
-      window.localStorage.setItem(INSPECTOR_DOCK_W_KEY, String(dockWidth));
+      window.localStorage.setItem(INSPECTOR_W_KEY, String(panelWidth));
     } catch {
       /* ignore */
     }
-  }, [dockWidth]);
+  }, [panelWidth]);
   const isBlend = node.type === "Blend";
   const blendFigureCount = isBlend ? connectedInputs.filter((input) => isBlendInputProperty(input.property)).length : 0;
   const props = def?.props.filter((prop) => {
@@ -921,7 +922,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
   const availableWidth = viewport.width - 24;
   const columns = 1;
   const rowHeight = 56;
-  const width = Math.min(availableWidth, 376);
+  const width = Math.max(Math.min(availableWidth, INSPECTOR_MIN_W), Math.min(availableWidth, panelWidth));
   const placement = usePanelPlacement(position, width, viewport);
   const [posOverride, setPosOverride] = useState<Vec2 | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -929,6 +930,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
 
   useEffect(() => {
     setPosOverride(null);
+    setHelpOpen(false);
   }, [node.id]);
 
   const beginMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -961,21 +963,41 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
 
   const style = pinned ? undefined : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
 
-  const beginDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const beginResize = (event: ReactPointerEvent<HTMLDivElement>, dir: "w" | "e") => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    dockResizeRef.current = { pointerId: event.pointerId, startX: event.clientX, startW: dockWidth };
+    const rect = placement.ref.current?.getBoundingClientRect();
+    resizeRef.current = {
+      pointerId: event.pointerId,
+      dir,
+      startX: event.clientX,
+      startW: pinned ? panelWidth : width,
+      startLeft: posOverride?.x ?? rect?.left ?? placement.style.left,
+    };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
-  const moveDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = dockResizeRef.current;
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = resizeRef.current;
     if (!start || start.pointerId !== event.pointerId) return;
-    const maxAllowed = Math.min(INSPECTOR_DOCK_MAX_W, Math.max(INSPECTOR_DOCK_MIN_W, viewport.width - 360));
-    setDockWidth(Math.max(INSPECTOR_DOCK_MIN_W, Math.min(maxAllowed, Math.round(start.startW - (event.clientX - start.startX)))));
+    const dx = event.clientX - start.startX;
+    if (pinned) {
+      const maxAllowed = Math.min(INSPECTOR_MAX_W, Math.max(INSPECTOR_MIN_W, viewport.width - 320));
+      setPanelWidth(Math.max(INSPECTOR_MIN_W, Math.min(maxAllowed, Math.round(start.startW - dx))));
+      return;
+    }
+    const maxAllowed = Math.min(INSPECTOR_MAX_W, Math.max(INSPECTOR_MIN_W, viewport.width - 24));
+    const nextW = Math.max(INSPECTOR_MIN_W, Math.min(maxAllowed, Math.round(start.dir === "w" ? start.startW - dx : start.startW + dx)));
+    setPanelWidth(nextW);
+    if (start.dir === "w") {
+      const rect = placement.ref.current?.getBoundingClientRect();
+      const top = posOverride?.y ?? rect?.top ?? placement.style.top;
+      const right = start.startLeft + start.startW;
+      setPosOverride({ x: Math.max(12, Math.min(viewport.width - nextW - 12, right - nextW)), y: top });
+    }
   };
-  const endDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    dockResizeRef.current = null;
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    resizeRef.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
@@ -1050,6 +1072,18 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           <h3 className="truncate text-[14px] font-semibold text-white">{def?.label ?? node.type}</h3>
           <p className="truncate text-[11px] text-white/75">{FAMILY_RU[def?.family ?? "tools"]} · выход: {OUTPUT_RU[def?.outputs ?? "figure"]}</p>
         </div>
+        {def?.description && (
+          <button
+            type="button"
+            onClick={() => setHelpOpen((open) => !open)}
+            className={`compact-icon-button ${helpOpen ? "!text-[var(--accent)]" : "text-white/65"}`}
+            aria-label="Справка по узлу"
+            aria-expanded={helpOpen}
+            title={helpOpen ? "Скрыть справку по узлу" : "Справка по узлу"}
+          >
+            <Icon name="help" size={14} />
+          </button>
+        )}
         <button type="button" onClick={onTogglePin} className={`compact-icon-button ${pinned ? "!text-[var(--accent)]" : ""}`} title={pinned ? "Открепить инспектор (плавающее окно)" : "Закрепить инспектор справа"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={14} /></button>
         {node.bypassed && <span className="font-mono text-[11px] font-medium text-[#ffce87]">БАЙПАС</span>}
         <button type="button" onClick={onClose} className="compact-icon-button" aria-label="Закрыть параметры" title="Закрыть (Esc)">
@@ -1059,8 +1093,16 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
 
       <div className={pinned ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
 
-      <p className="px-3 py-2 text-[12px] leading-snug text-white/80">{def?.description}</p>
-      {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
+      {helpOpen && def?.description && (
+        <div data-node-help className="border-b border-white/[0.08] bg-white/[0.03] px-2.5 py-2 text-[12px] leading-snug text-white/80">
+          <p>{def.description}</p>
+          {node.type === "Particles" && (
+            <p className="mt-1.5 text-[11px] leading-snug text-white/55">
+              Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.
+            </p>
+          )}
+        </div>
+      )}
       {node.type === "OSC" && (
         <OscLiveInspector
           address={typeof node.props.address === "string" ? node.props.address : "/tempo"}
@@ -1151,7 +1193,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
         </label>
       )}
       {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
-      <div className={isColor ? "compact-color-layout" : undefined}>
+      <div className={isColor ? (width < 260 ? "flex flex-col" : "compact-color-layout") : undefined}>
         {isColor && (
           <ColorWheel node={node} onChange={(patch) => {
             if (onUpdateMany) onUpdateMany(node.id, patch);
@@ -1182,29 +1224,55 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           <span className="truncate">{isBlend ? `Входов: ${blendFigureCount}` : hiddenProps.length > 0 ? `Системных: ${hiddenProps.length}` : `Параметров: ${props.length}`}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
-          <a className="compact-action" href={docsUrl(node.type, def?.family)} target="_blank" rel="noreferrer">Читать в документации</a>
+          <a className="compact-action" href={docsUrl(node.type, def?.family)} target="_blank" rel="noreferrer" title="Читать в документации">Документация</a>
           <button type="button" onClick={() => onDelete(node.id)} className="compact-icon-button hover:text-[#ff9b9b]" title="Удалить узел">
             <Icon name="trash" size={12} />
           </button>
         </div>
       </div>
+      {!pinned && (
+        <>
+          <div
+            data-inspector-float-resize="w"
+            role="presentation"
+            onPointerDown={(event) => beginResize(event, "w")}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            title="Потяните, чтобы изменить ширину инспектора"
+            className="absolute bottom-2 left-0 top-2 z-20 w-2.5 cursor-ew-resize"
+          />
+          <div
+            data-inspector-float-resize="e"
+            role="presentation"
+            onPointerDown={(event) => beginResize(event, "e")}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            title="Потяните, чтобы изменить ширину инспектора"
+            className="absolute bottom-2 right-0 top-2 z-20 w-2.5 cursor-ew-resize"
+          />
+        </>
+      )}
     </div>
   );
 
   if (!pinned) return panelCard;
   return (
-    <div className="relative z-30 flex h-full shrink-0 flex-col pb-2 pr-2 pt-[70px]" style={{ width: dockWidth }}>
+    <div className="relative z-30 flex h-full shrink-0 flex-col pb-2 pr-2 pt-[70px]" style={{ width: panelWidth }}>
+      {panelCard}
       <div
         data-inspector-dock-resize
         role="presentation"
-        onPointerDown={beginDockResize}
-        onPointerMove={moveDockResize}
-        onPointerUp={endDockResize}
-        onPointerCancel={endDockResize}
+        onPointerDown={(event) => beginResize(event, "w")}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
         title="Потяните, чтобы изменить ширину инспектора"
-        className="absolute bottom-2 left-0 top-[70px] w-2 cursor-ew-resize"
-      />
-      {panelCard}
+        className="group absolute -left-1.5 bottom-2 top-[70px] z-20 flex w-3 cursor-ew-resize items-center justify-center"
+      >
+        <span className="h-10 w-[3px] rounded-full bg-white/15 transition group-hover:bg-[var(--accent)]" />
+      </div>
     </div>
   );
 }

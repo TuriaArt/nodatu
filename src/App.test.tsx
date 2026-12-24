@@ -456,6 +456,8 @@ describe("the actual editor", () => {
     connect("img", "p");
     await waitFor(() => expect(stored().graph.connections).toEqual([expect.objectContaining({ from: "img", to: "p", property: "input" })]));
     fireEvent.contextMenu(container.querySelector('[data-node-id="p"]')!, { clientX: 500, clientY: 300 });
+    expect(screen.queryByText(/Для облака подключите узел/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Справка по узлу" }));
     expect(screen.getByText(/Для облака подключите узел/)).toBeTruthy();
   });
 
