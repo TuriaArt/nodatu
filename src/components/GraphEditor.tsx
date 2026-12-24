@@ -86,7 +86,7 @@ const PROP_RU: Record<string, string> = {
   scale: "масштаб", gain: "усиление", decay: "затухание", blur: "размытие", intensity: "интенсивность",
   sensitivity: "чувствительность", amount: "величина", frequency: "частота", amplitude: "амплитуда", offset: "смещение",
   phase: "фаза", increment: "шаг", speed: "скорость", count: "количество", columns: "столбцы", rows: "строки",
-  mask: "маска", overlay: "верхнее изображение", map: "карта смещения", amountX: "смещение X", amountY: "смещение Y", fitMode: "режим вписывания", period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
+  mask: "маска", overlay: "верхнее изображение", map: "карта смещения", amountX: "смещение X", amountY: "смещение Y", fitMode: "режим вписывания", fullFrame: "во весь кадр", period: "период", harmonics: "гармоники", roughness: "шероховатость", exponent: "экспонента", seed: "зерно", noiseMode: "режим цвета", play: "воспроизведение",
   spacing: "интервал", size: "размер", detail: "детализация", width: "ширина", height: "высота", length: "длина",
   origin: "начало", instance: "инстансы", input: "вход", imageWidth: "ширина изображения", imageDepth: "глубина по яркости", imageThickness: "толщина облака", cloudRotX: "поворот облака X", cloudRotY: "поворот облака Y", strokeWidth: "толщина", zindex: "порядок", value: "значение",
   min: "минимум", max: "максимум", sides: "стороны", corner: "скругление", fade: "затухание", zoom: "зум",

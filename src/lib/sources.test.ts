@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { GraphEvaluator } from "./engine";
+import { GraphEvaluator, SceneRenderer } from "./engine";
 import { defaultProps, NODE_MAP, compatibleProps } from "./nodes";
+import { sliderBounds } from "./paramRegistry";
+import { readGraph } from "./projectImport";
 import * as stores from "./stores";
 import type { Graph, GraphNode } from "./types";
 
@@ -46,5 +48,75 @@ describe("source controls", () => {
   it("exposes a playback switch instead of an ineffective sound option", () => {
     expect(NODE_MAP.Video.props.find((p) => p.name === "play")).toMatchObject({ default: true });
     expect(NODE_MAP.Video.props.some((p) => p.name === "muted" || p.name === "autoplay")).toBe(false);
+  });
+  it("supports Noise fullFrame mode, round-trips saves, and raises width/height slider bounds to 1920", () => {
+    const widthProp = NODE_MAP.Noise.props.find((p) => p.name === "width")!;
+    const heightProp = NODE_MAP.Noise.props.find((p) => p.name === "height")!;
+    expect(defaultProps("Noise").fullFrame).toBe(false);
+    expect(sliderBounds("Noise", widthProp).max).toBe(1920);
+    expect(sliderBounds("Noise", heightProp).max).toBe(1920);
+    expect(evaluate("Noise", { fullFrame: true })).toMatchObject({ kind: "noise", fullFrame: true });
+
+    const graph: Graph = {
+      nodes: [{ id: "n1", type: "Noise", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Noise"), fullFrame: true, speed: 0.9 } }],
+      connections: [],
+    };
+    expect(readGraph(graph, false).ok).toBe(true);
+  });
+  it("renders fullFrame Noise to full 1920x1080 with high-quality smoothing and a 256x144 aspect-preserving raster", () => {
+    let rasterSize: { w: number; h: number } | null = null;
+    const drawCalls: Array<{ x: number; y: number; w: number; h: number; smoothing: string }> = [];
+    const makeCanvas = () => {
+      const canvas: Record<string, unknown> = { width: 0, height: 0 };
+      const ctx = {
+        canvas,
+        globalCompositeOperation: "source-over",
+        globalAlpha: 1,
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        filter: "none",
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
+        setTransform: () => undefined,
+        clearRect: () => undefined,
+        save: () => undefined,
+        restore: () => undefined,
+        translate: () => undefined,
+        rotate: () => undefined,
+        scale: () => undefined,
+        fillRect: () => undefined,
+        createImageData: (w: number, h: number) => {
+          rasterSize = { w, h };
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData: () => undefined,
+        drawImage: (_source: object, x: number, y: number, dw?: number, dh?: number) => {
+          drawCalls.push({ x, y, w: dw ?? 0, h: dh ?? 0, smoothing: ctx.imageSmoothingQuality });
+        },
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    };
+
+    const prevDocument = globalThis.document;
+    vi.stubGlobal("document", { createElement: (tag: string) => (tag === "canvas" ? makeCanvas() : {}) });
+    try {
+      const graph: Graph = {
+        nodes: [{ id: "n1", type: "Noise", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Noise"), fullFrame: true, width: 1280, height: 741, speed: 0.9 } }],
+        connections: [],
+      };
+      const frame = { time: 1, width: 1920, height: 1080, pointer: { x: 0, y: 0 }, playing: true };
+      const figures = new GraphEvaluator().evaluate(graph, frame);
+      const target = makeCanvas() as unknown as HTMLCanvasElement;
+      const renderer = new SceneRenderer();
+      renderer.render(target.getContext("2d")!, graph, figures, frame, true);
+
+      expect(rasterSize).toEqual({ w: 256, h: 144 });
+      expect(drawCalls).toContainEqual({ x: -960, y: -540, w: 1920, h: 1080, smoothing: "high" });
+    } finally {
+      if (prevDocument === undefined) vi.unstubAllGlobals();
+      else vi.stubGlobal("document", prevDocument);
+    }
   });
 });

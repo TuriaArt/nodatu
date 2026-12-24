@@ -78,7 +78,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
   value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", sensitivity: "Чувствительность", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",
-  input: "Вход", invert: "Инверсия", mask: "Маска", overlay: "Верхнее изображение", map: "Карта смещения", amountX: "Смещение X", amountY: "Смещение Y", fitMode: "Режим вписывания", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
+  input: "Вход", invert: "Инверсия", mask: "Маска", overlay: "Верхнее изображение", map: "Карта смещения", amountX: "Смещение X", amountY: "Смещение Y", fitMode: "Режим вписывания", fullFrame: "Во весь кадр", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
   play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
   outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
@@ -909,7 +909,11 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
   const blendFigureCount = isBlend ? connectedInputs.filter((input) => isBlendInputProperty(input.property)).length : 0;
   const props = def?.props.filter((prop) => {
     if (isBlend && isBlendInputProperty(prop.name)) return false;
-    return (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"));
+    const isConnected = connectedInputs.some((input) => input.property === prop.name);
+    if (prop.hidden && !isConnected) return false;
+    if (node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height")) return false;
+    if (node.type === "Noise" && Boolean(node.props.fullFrame) && !isConnected && (prop.name === "width" || prop.name === "height")) return false;
+    return true;
   }) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
   const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";

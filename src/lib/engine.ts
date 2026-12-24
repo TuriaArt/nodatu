@@ -119,6 +119,7 @@ export interface SignalFigure extends FigureBase {
 }
 export interface NoiseFigure extends FigureBase {
   kind: "noise";
+  fullFrame: boolean;
   x: number;
   y: number;
   width: number;
@@ -933,6 +934,7 @@ export class GraphEvaluator {
         fig = {
           ...base,
           kind: "noise",
+          fullFrame: Boolean(p.fullFrame),
           x,
           y,
           width: num(p.width, 240),
@@ -1788,11 +1790,16 @@ export class SceneRenderer {
         ctx.save();
         ctx.translate(W / 2 + f.x + ax, H / 2 - f.y - ay);
         ctx.scale(s, s);
-        const width = Math.max(0, f.width), height = Math.max(0, f.height);
+        const width = f.fullFrame ? W : Math.max(0, f.width);
+        const height = f.fullFrame ? H : Math.max(0, f.height);
         if (width && height) {
-          const maxRaster = f.speed === 0 ? 320 : 192;
-          const rasterWidth = Math.max(2, Math.min(maxRaster, Math.ceil(width / 2)));
-          const rasterHeight = Math.max(2, Math.min(maxRaster, Math.ceil(height / 2)));
+          const maxArea = f.speed === 0 ? 320 * 240 : 256 * 144;
+          const halfW = Math.max(2, Math.ceil(width / 2));
+          const halfH = Math.max(2, Math.ceil(height / 2));
+          const area = halfW * halfH;
+          const down = area > maxArea ? Math.sqrt(maxArea / area) : 1;
+          const rasterWidth = Math.max(2, Math.round(halfW * down));
+          const rasterHeight = Math.max(2, Math.round(halfH * down));
           const tKey = f.speed === 0 ? 0 : Math.round(frame.time * f.speed * 1000);
           const key = `${rasterWidth}|${rasterHeight}|${Math.round(width)}|${Math.round(height)}|${f.period}|${f.harmonics}|${f.roughness}|${f.amplitude}|${f.offset}|${f.exponent}|${f.seed}|${f.mode}|${f.color}|${tKey}`;
           let entry = this.noiseCache.get(f.id);
@@ -1820,6 +1827,7 @@ export class SceneRenderer {
             }
           }
           ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(entry.canvas, -width / 2, -height / 2, width, height);
         }
         ctx.restore();
