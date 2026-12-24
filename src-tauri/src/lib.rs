@@ -1,4 +1,5 @@
 mod audio;
+mod osc;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -75,7 +76,12 @@ pub fn run() {
             audio::list_audio_devices,
             audio::start_audio_capture,
             audio::stop_audio_capture,
-            audio::get_audio_snapshots
+            audio::get_audio_snapshots,
+            osc::start_osc_server,
+            osc::stop_osc_server,
+            osc::get_osc_snapshot,
+            osc::clear_osc_entries,
+            osc::send_test_osc
         ])
         .run(tauri::generate_context!())
         .expect("error while running NodaTU");

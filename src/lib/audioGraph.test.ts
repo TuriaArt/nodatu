@@ -11,6 +11,7 @@ vi.mock("./stores", () => ({
   liveAudioLevel: vi.fn(),
   liveAudioSnapshot: vi.fn(),
   midiStore: { values: new Map() },
+  readOscValue: vi.fn(() => null),
 }));
 vi.mock("./audioFiles", () => ({ fileAudioLevel: vi.fn(), fileAudioSnapshot: vi.fn() }));
 const node = (id: string, type: string, props = {}): GraphNode => ({ id, type, x: 0, y: 0, shape: "circle", props: { ...defaultProps(type), ...props } });

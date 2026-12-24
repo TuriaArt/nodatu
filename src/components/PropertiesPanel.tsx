@@ -8,7 +8,18 @@ import { sliderBounds } from "../lib/paramRegistry";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
-import { isLiveDeviceId, isNativeAudioActive, listLiveAudioDevices, startNativeAudio, type AudioDeviceInfo } from "../lib/stores";
+import {
+  getOscEntries,
+  isLiveDeviceId,
+  isNativeAudioActive,
+  listLiveAudioDevices,
+  oscStore,
+  readOscValue,
+  startNativeAudio,
+  startOsc,
+  subscribeOsc,
+  type AudioDeviceInfo,
+} from "../lib/stores";
 import { isTauri } from "../lib/tauriBridge";
 import { bindAudioAnalyzer, bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
@@ -69,6 +80,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
   bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
+  address: "OSC-адрес", argIndex: "Индекс аргумента", fallback: "Значение без сигнала",
 };
 
 
@@ -170,6 +182,84 @@ function useLiveAudioDevices(active: boolean) {
     return () => { cancelled = true; };
   }, [active]);
   return { devices, refresh };
+}
+
+function OscLiveInspector({
+  address,
+  argIndex,
+  onSelectAddress,
+}: {
+  address: string;
+  argIndex: number;
+  onSelectAddress: (next: string) => void;
+}) {
+  const [tick, setTick] = useState(0);
+  useEffect(() => subscribeOsc(() => setTick((v) => v + 1)), []);
+  void tick;
+  const entries = getOscEntries();
+  const raw = readOscValue(address, argIndex);
+  const presets = ["/tempo", "/play", "/beat", "/track/1/volume", "/master/volume"];
+
+  return (
+    <div className="space-y-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">
+      <div className="flex items-center justify-between gap-2">
+        <span className={oscStore.running ? "font-mono text-[10px] text-[var(--accent)]" : "font-mono text-[10px] text-white/45"}>
+          {oscStore.running ? `${oscStore.host}:${oscStore.port}` : "OSC выключен"}
+        </span>
+        {oscStore.running ? (
+          <span className="font-mono text-[11px] tabular-nums text-white/85">
+            {raw === null ? "—" : Number(raw.toFixed(4))}
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void startOsc().catch(() => undefined)}
+            className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] text-white/85 hover:bg-white/[0.12]"
+          >
+            Включить :{oscStore.port}
+          </button>
+        )}
+      </div>
+
+      {entries.length > 0 && (
+        <label className="block text-[10px] text-white/45">
+          Принятые адреса
+          <select
+            aria-label="Выбрать принятый OSC-адрес"
+            value={entries.some((e) => e.address === address) ? address : ""}
+            onChange={(event) => {
+              if (event.target.value) onSelectAddress(event.target.value);
+            }}
+            className="mt-1 w-full rounded border border-white/15 bg-[#171c19] px-1.5 py-1 font-mono text-[11px] text-white/85"
+          >
+            <option value="">Выбрать из принятых…</option>
+            {entries.map((entry) => (
+              <option key={entry.address} value={entry.address}>
+                {entry.address} ({Number(entry.value.toFixed(3))})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <div className="flex flex-wrap gap-1">
+        {presets.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => onSelectAddress(preset)}
+            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+              address === preset
+                ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.12] text-[var(--accent)]"
+                : "border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            {preset}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function AudioBandMeter({ node }: { node: GraphNode }) {
@@ -506,6 +596,13 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
 
       <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
       {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
+      {node.type === "OSC" && (
+        <OscLiveInspector
+          address={typeof node.props.address === "string" ? node.props.address : "/tempo"}
+          argIndex={typeof node.props.argIndex === "number" ? node.props.argIndex : 0}
+          onSelectAddress={(next) => onUpdate(node.id, "address", next)}
+        />
+      )}
       {node.type === "Audio Analysis" && <>
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
           <span className="flex min-w-0 items-center gap-1">

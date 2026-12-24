@@ -126,4 +126,5 @@ export type ModalName =
   | "performance"
   | "audio"
   | "midi"
+  | "osc"
   | null;

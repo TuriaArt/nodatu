@@ -41,6 +41,7 @@ interface TopBarProps {
   onShortcuts: () => void;
   onAudio: () => void;
   onMidi: () => void;
+  onOsc: () => void;
   autosave: boolean;
   onToggleAutosave: () => void;
   onLayers: () => void;
@@ -162,6 +163,7 @@ export function TopBar(props: TopBarProps) {
     settings: { icon: "settings", label: "Настройки", action: props.onSettings },
     midi: { icon: "midi", label: "Настройки MIDI", action: props.onMidi },
     audio: { icon: "volume", label: "Настройки аудио", action: props.onAudio },
+    osc: { icon: "activity", label: "Настройки OSC", action: props.onOsc },
     learn: { icon: "book", label: "Документация", action: props.onLearn },
     shortcuts: { icon: "command", label: "Горячие клавиши", action: props.onShortcuts },
     docs: { icon: "external", label: "Документация Nodalin ↗", action: () => window.open("https://codalin.gitbook.io/nodalin-docs", "_blank") },
@@ -378,7 +380,7 @@ export function TopBar(props: TopBarProps) {
               </div>
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Вид</div>
-              {(["library", "home", "snap", "autosave", "settings", "midi", "audio"] as QuickActionId[]).map(mainItem)}
+              {(["library", "home", "snap", "autosave", "settings", "midi", "audio", "osc"] as QuickActionId[]).map(mainItem)}
               <div className="my-1.5 h-px bg-white/[0.07]" />
               <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">Помощь</div>
               {(["learn", "shortcuts", "docs", "about"] as QuickActionId[]).map(mainItem)}
@@ -400,6 +402,7 @@ export function TopBar(props: TopBarProps) {
             className="max-sm:hidden"
           />
           <IslandButton icon="audio" active={props.activePanel === "audio"} onClick={() => { closeAll(); props.onAudio(); }} title="Настройки аудио" className="max-sm:hidden" />
+          <IslandButton icon="activity" active={props.activePanel === "osc"} onClick={() => { closeAll(); props.onOsc(); }} title="Настройки OSC (UDP)" className="max-sm:hidden" />
           <div className="relative">
             <button
               type="button"

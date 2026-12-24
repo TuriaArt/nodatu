@@ -28,6 +28,7 @@ import {
 } from "./components/Modals";
 import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
+import { OscModal } from "./components/OscModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
 import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
@@ -1250,6 +1251,7 @@ export default function App() {
         onShortcuts={() => setModal("shortcuts")}
         onAudio={() => setModal("audio")}
         onMidi={() => setModal("midi")}
+        onOsc={() => setModal("osc")}
         autosave={autosave}
         onToggleAutosave={() => {
           setAutosave((value) => !value);
@@ -1377,6 +1379,7 @@ export default function App() {
       />
       <FeedbackModal open={modal === "feedback"} onClose={() => setModal(null)} onToast={toast} />
       <AudioModal open={modal === "audio"} onClose={() => setModal(null)} onToast={toast} />
+      <OscModal open={modal === "osc"} onClose={() => setModal(null)} onToast={toast} />
       <MidiModal open={modal === "midi"} onClose={() => setModal(null)} onToast={toast} />
 
       {storageProtection && (

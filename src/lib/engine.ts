@@ -3,7 +3,7 @@ import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
-import { isLiveDeviceId, liveAudioLevel, liveAudioSnapshot, midiStore } from "./stores";
+import { isLiveDeviceId, liveAudioLevel, liveAudioSnapshot, midiStore, readOscValue } from "./stores";
 import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import { audioOutput, audioTarget, resolveAudioBand, smoothEnvelope, type EnvelopeState } from "./audioAnalysis";
 import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAnalyzer";
@@ -496,6 +496,7 @@ export class GraphEvaluator {
   private mouse = new Map<string, PointValue>();
   private particles = new Map<string, ParticleState>();
   private audioEnvelope = new Map<string, EnvelopeState>();
+  private oscEnvelope = new Map<string, EnvelopeState>();
   private remapEnvelope = new Map<string, EnvelopeState>();
   private analyzerStates = new Map<string, AnalyzerState>();
   private analyzerValues = new Map<string, AnalyzerValues>();
@@ -512,6 +513,7 @@ export class GraphEvaluator {
     this.byId = new Map(graph.nodes.map((n) => [n.id, n]));
     for (const id of this.particles.keys()) if (this.byId.get(id)?.type !== "Particles" || this.byId.get(id)?.bypassed) this.particles.delete(id);
     for (const id of this.audioEnvelope.keys()) if (this.byId.get(id)?.type !== "Audio") this.audioEnvelope.delete(id);
+    for (const id of this.oscEnvelope.keys()) if (this.byId.get(id)?.type !== "OSC") this.oscEnvelope.delete(id);
     for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
     for (const id of this.analyzerStates.keys()) if (this.byId.get(id)?.type !== "Audio Analysis") this.analyzerStates.delete(id);
     this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
@@ -685,6 +687,34 @@ export class GraphEvaluator {
       case "MIDI CC": {
         const live = midiStore.values.get(`${Math.round(num(p.channel, 1))}:${Math.round(num(p.cc, 1))}`);
         return { type: "number", value: live ?? num(p.value) };
+      }
+      case "OSC": {
+        const raw = readOscValue(str(p.address, "/tempo"), Math.max(0, Math.round(num(p.argIndex, 0))));
+        let target: number;
+        if (raw === null) {
+          target = num(p.fallback, 0);
+        } else {
+          const inMin = num(p.inMin, 0);
+          const inMax = num(p.inMax, 1);
+          const outMin = num(p.outMin, 0);
+          const outMax = num(p.outMax, 100);
+          const span = inMax - inMin;
+          if (Math.abs(span) < 1e-9) {
+            target = raw;
+          } else {
+            let tNorm = (raw - inMin) / span;
+            if (p.clamp === true) tNorm = Math.max(0, Math.min(1, tNorm));
+            target = outMin + tNorm * (outMax - outMin);
+          }
+        }
+        const smooth = Math.max(0, num(p.smooth, 0.05));
+        if (smooth > 0) {
+          const state = smoothEnvelope(target, t, this.oscEnvelope.get(node.id), smooth, smooth);
+          this.oscEnvelope.set(node.id, state);
+          return { type: "number", value: state.value };
+        }
+        this.oscEnvelope.set(node.id, { value: target, time: t });
+        return { type: "number", value: target };
       }
       case "Text":
         return { type: "text", value: str(p.value) };

@@ -448,3 +448,250 @@ export function disconnectMidi(): void {
   midiStore.inputs = [];
   midiStore.values.clear();
 }
+
+/* ---------------------------------------------------------- live OSC (UDP) */
+
+export interface OscEntry {
+  address: string;
+  value: number;
+  values: number[];
+  text?: string | null;
+  updatedMs: number;
+  count: number;
+}
+
+interface OscPrefs {
+  port: number;
+  allowLan: boolean;
+}
+
+const OSC_PREFS_KEY = "nodatu-osc-prefs-v1";
+
+function loadOscPrefs(): OscPrefs {
+  try {
+    const raw = localStorage.getItem(OSC_PREFS_KEY);
+    if (!raw) return { port: 8080, allowLan: false };
+    const parsed = JSON.parse(raw) as Partial<OscPrefs>;
+    const port =
+      typeof parsed.port === "number" && Number.isInteger(parsed.port) && parsed.port >= 1024 && parsed.port <= 65535
+        ? parsed.port
+        : 8080;
+    return { port, allowLan: parsed.allowLan === true };
+  } catch {
+    return { port: 8080, allowLan: false };
+  }
+}
+
+function saveOscPrefs(prefs: OscPrefs): void {
+  try {
+    localStorage.setItem(OSC_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* preference is optional */
+  }
+}
+
+const initialOscPrefs = loadOscPrefs();
+
+export const oscStore = {
+  running: false,
+  host: initialOscPrefs.allowLan ? "0.0.0.0" : "127.0.0.1",
+  port: initialOscPrefs.port,
+  allowLan: initialOscPrefs.allowLan,
+  totalMessages: 0,
+  error: "",
+  entries: new Map<string, OscEntry>(),
+};
+
+const oscListeners = new Set<() => void>();
+let oscPollTimer = 0;
+let oscPollInFlight = false;
+
+export function subscribeOsc(listener: () => void): () => void {
+  oscListeners.add(listener);
+  return () => {
+    oscListeners.delete(listener);
+  };
+}
+
+const publishOsc = () => oscListeners.forEach((listener) => listener());
+
+export function normalizeOscAddress(address: string): string {
+  const trimmed = address.trim();
+  if (!trimmed) return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+export function getOscEntries(): OscEntry[] {
+  return Array.from(oscStore.entries.values()).sort((a, b) => a.address.localeCompare(b.address));
+}
+
+export function readOscValue(address: string, argIndex = 0): number | null {
+  const norm = normalizeOscAddress(address);
+  if (!norm) return null;
+  const entry = oscStore.entries.get(norm);
+  if (!entry) return null;
+  const idx = Math.max(0, Math.round(argIndex));
+  const raw = idx < entry.values.length ? entry.values[idx] : idx === 0 ? entry.value : null;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+}
+
+interface OscSnapshotPayload {
+  running: boolean;
+  host: string;
+  port: number;
+  allowLan: boolean;
+  totalMessages: number;
+  error?: string | null;
+  entries: OscEntry[];
+}
+
+interface OscStatusPayload {
+  running: boolean;
+  host: string;
+  port: number;
+  allowLan: boolean;
+  totalMessages: number;
+  error?: string | null;
+}
+
+function applyOscSnapshot(snap: OscSnapshotPayload) {
+  oscStore.running = snap.running;
+  oscStore.host = snap.host;
+  oscStore.port = snap.port;
+  oscStore.allowLan = snap.allowLan;
+  oscStore.totalMessages = snap.totalMessages;
+  oscStore.error = snap.error ?? "";
+  oscStore.entries.clear();
+  for (const entry of snap.entries) {
+    oscStore.entries.set(entry.address, entry);
+  }
+  publishOsc();
+}
+
+function stopOscPollLoop() {
+  if (oscPollTimer) {
+    window.clearInterval(oscPollTimer);
+    oscPollTimer = 0;
+  }
+}
+
+function ensureOscPollLoop() {
+  if (!isTauri() || oscPollTimer) return;
+  oscPollTimer = window.setInterval(() => {
+    if (!oscStore.running) {
+      stopOscPollLoop();
+      return;
+    }
+    void refreshOscSnapshot();
+  }, 33);
+}
+
+export async function refreshOscSnapshot(): Promise<void> {
+  if (!isTauri() || oscPollInFlight) return;
+  oscPollInFlight = true;
+  try {
+    const snap = await tauriInvoke<OscSnapshotPayload>("get_osc_snapshot");
+    applyOscSnapshot(snap);
+    if (!snap.running) stopOscPollLoop();
+  } catch {
+    // Keep polling gently on transient IPC errors.
+  } finally {
+    oscPollInFlight = false;
+  }
+}
+
+export async function startOsc(port = oscStore.port, allowLan = oscStore.allowLan): Promise<void> {
+  const cleanPort = Math.round(port);
+  if (!Number.isInteger(cleanPort) || cleanPort < 1024 || cleanPort > 65535) {
+    const msg = "Порт должен быть в диапазоне 1024–65535";
+    oscStore.error = msg;
+    publishOsc();
+    throw new Error(msg);
+  }
+  saveOscPrefs({ port: cleanPort, allowLan });
+  oscStore.port = cleanPort;
+  oscStore.allowLan = allowLan;
+  oscStore.host = allowLan ? "0.0.0.0" : "127.0.0.1";
+  oscStore.error = "";
+
+  if (!isTauri()) {
+    oscStore.running = true;
+    publishOsc();
+    return;
+  }
+
+  try {
+    const status = await tauriInvoke<OscStatusPayload>("start_osc_server", {
+      port: cleanPort,
+      allowLan,
+    });
+    oscStore.running = status.running;
+    oscStore.host = status.host;
+    oscStore.port = status.port;
+    oscStore.allowLan = status.allowLan;
+    oscStore.totalMessages = status.totalMessages;
+    oscStore.error = status.error ?? "";
+    ensureOscPollLoop();
+    publishOsc();
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    oscStore.running = false;
+    oscStore.error = msg;
+    publishOsc();
+    throw new Error(msg);
+  }
+}
+
+export async function stopOsc(): Promise<void> {
+  stopOscPollLoop();
+  if (!isTauri()) {
+    oscStore.running = false;
+    publishOsc();
+    return;
+  }
+  try {
+    const status = await tauriInvoke<OscStatusPayload>("stop_osc_server");
+    oscStore.running = status.running;
+    oscStore.totalMessages = status.totalMessages;
+    oscStore.error = status.error ?? "";
+  } catch (error) {
+    oscStore.running = false;
+    oscStore.error = error instanceof Error ? error.message : String(error);
+  }
+  publishOsc();
+}
+
+export async function clearOsc(): Promise<void> {
+  oscStore.entries.clear();
+  oscStore.totalMessages = 0;
+  if (isTauri()) {
+    try {
+      await tauriInvoke("clear_osc_entries");
+    } catch {
+      // Ignore transient error
+    }
+  }
+  publishOsc();
+}
+
+export async function sendTestOsc(address = "/nodatu/test", value = Math.random()): Promise<void> {
+  const norm = normalizeOscAddress(address) || "/nodatu/test";
+  if (!isTauri()) {
+    const existing = oscStore.entries.get(norm);
+    oscStore.entries.set(norm, {
+      address: norm,
+      value,
+      values: [value],
+      text: null,
+      updatedMs: Date.now(),
+      count: (existing?.count ?? 0) + 1,
+    });
+    oscStore.totalMessages += 1;
+    publishOsc();
+    return;
+  }
+  await tauriInvoke("send_test_osc", { port: oscStore.port, address: norm, value });
+  window.setTimeout(() => {
+    void refreshOscSnapshot();
+  }, 60);
+}

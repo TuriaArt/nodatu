@@ -5,7 +5,7 @@ export type EditorBackground = "dots" | "grid" | "image" | "animated";
 
 export const QUICK_ACTION_IDS = [
   "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize", "randomParameters", "randomNodes",
-  "library", "home", "snap", "autosave", "settings", "midi", "audio", "learn", "shortcuts", "docs", "about", "account",
+  "library", "home", "snap", "autosave", "settings", "midi", "audio", "osc", "learn", "shortcuts", "docs", "about", "account",
 ] as const;
 export type QuickActionId = typeof QUICK_ACTION_IDS[number];
 
