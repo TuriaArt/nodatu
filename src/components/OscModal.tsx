@@ -5,6 +5,7 @@ import {
   oscStore,
   refreshOscSnapshot,
   sendTestOsc,
+  setOscAutoStart,
   startOsc,
   stopOsc,
   subscribeOsc,
@@ -19,6 +20,7 @@ const readOscState = () => ({
   host: oscStore.host,
   port: oscStore.port,
   allowLan: oscStore.allowLan,
+  autoStart: oscStore.autoStart,
   totalMessages: oscStore.totalMessages,
   error: oscStore.error,
   entries: getOscEntries(),
@@ -149,7 +151,7 @@ export function OscModal({
             </span>
           </div>
 
-          <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+          <div className="grid grid-cols-[1fr_auto_auto] items-end gap-2">
             <label className="block text-[11px] text-white/65">
               UDP-порт (1024–65535)
               <input
@@ -170,6 +172,15 @@ export function OscModal({
                 className="accent-[var(--accent)]"
               />
               LAN (0.0.0.0)
+            </label>
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 text-[11px] text-white/75 select-none" title="Автоматически запускать OSC-приёмник при открытии NodaTU">
+              <input
+                type="checkbox"
+                checked={state.autoStart}
+                onChange={(event) => setOscAutoStart(event.target.checked)}
+                className="accent-[var(--accent)]"
+              />
+              Автозапуск
             </label>
           </div>
 

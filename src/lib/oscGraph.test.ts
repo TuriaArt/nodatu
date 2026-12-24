@@ -5,7 +5,7 @@ import { nodeBox } from "../components/GraphEditor";
 import { defaultProps } from "./nodes";
 import { formatOscChannels, isNumericOscEntry, parseOscChannels, resolveOscChannelLabel } from "./oscChannels";
 import { readGraph } from "./projectImport";
-import { clearOscActivity, getOscText, isOscEntryActive, oscStore, readOscValue, sendTestOsc } from "./stores";
+import { autoStartOscIfEnabled, clearOscActivity, getOscText, isOscEntryActive, oscStore, readOscValue, sendTestOsc, setOscAutoStart } from "./stores";
 import type { Graph, GraphNode } from "./types";
 
 const node = (id: string, type: string, props = {}): GraphNode => ({
@@ -180,5 +180,17 @@ describe("OSC store and graph evaluation", () => {
 
     const imported = readGraph(g, false);
     expect(imported.ok).toBe(true);
+  });
+
+  it("defaults autoStart to true, persists preference changes, and auto-starts safely", async () => {
+    expect(oscStore.autoStart).toBe(true);
+    setOscAutoStart(false);
+    expect(oscStore.autoStart).toBe(false);
+    expect(JSON.parse(localStorage.getItem("nodatu-osc-prefs-v1") ?? "{}")).toMatchObject({ autoStart: false });
+    await expect(autoStartOscIfEnabled()).resolves.toBeUndefined();
+    setOscAutoStart(true);
+    expect(oscStore.autoStart).toBe(true);
+    expect(JSON.parse(localStorage.getItem("nodatu-osc-prefs-v1") ?? "{}")).toMatchObject({ autoStart: true });
+    await expect(autoStartOscIfEnabled()).resolves.toBeUndefined();
   });
 });

@@ -33,7 +33,7 @@ import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
 import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps, isMultiOutputNode, nodeOutputChannels } from "./lib/nodes";
 import { parseOscChannels } from "./lib/oscChannels";
-import { oscStore } from "./lib/stores";
+import { autoStartOscIfEnabled, oscStore } from "./lib/stores";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
 import { replaceGraphNode } from "./lib/nodeReplacement";
@@ -259,6 +259,7 @@ export default function App() {
 
   useEffect(() => { syncFileAudio(mediaGraph, playing); }, [mediaGraph, playing]);
   useEffect(() => () => disposeFileAudio(), []);
+  useEffect(() => { void autoStartOscIfEnabled(); }, []);
 
   useEffect(() => {
     if (!layerFeedback) return;

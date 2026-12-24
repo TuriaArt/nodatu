@@ -463,6 +463,7 @@ export interface OscEntry {
 interface OscPrefs {
   port: number;
   allowLan: boolean;
+  autoStart: boolean;
 }
 
 const OSC_PREFS_KEY = "nodatu-osc-prefs-v1";
@@ -470,15 +471,15 @@ const OSC_PREFS_KEY = "nodatu-osc-prefs-v1";
 function loadOscPrefs(): OscPrefs {
   try {
     const raw = localStorage.getItem(OSC_PREFS_KEY);
-    if (!raw) return { port: 8080, allowLan: false };
+    if (!raw) return { port: 8080, allowLan: false, autoStart: true };
     const parsed = JSON.parse(raw) as Partial<OscPrefs>;
     const port =
       typeof parsed.port === "number" && Number.isInteger(parsed.port) && parsed.port >= 1024 && parsed.port <= 65535
         ? parsed.port
         : 8080;
-    return { port, allowLan: parsed.allowLan === true };
+    return { port, allowLan: parsed.allowLan === true, autoStart: parsed.autoStart !== false };
   } catch {
-    return { port: 8080, allowLan: false };
+    return { port: 8080, allowLan: false, autoStart: true };
   }
 }
 
@@ -497,6 +498,7 @@ export const oscStore = {
   host: initialOscPrefs.allowLan ? "0.0.0.0" : "127.0.0.1",
   port: initialOscPrefs.port,
   allowLan: initialOscPrefs.allowLan,
+  autoStart: initialOscPrefs.autoStart,
   totalMessages: 0,
   error: "",
   entries: new Map<string, OscEntry>(),
@@ -655,7 +657,7 @@ export async function startOsc(port = oscStore.port, allowLan = oscStore.allowLa
     publishOsc();
     throw new Error(msg);
   }
-  saveOscPrefs({ port: cleanPort, allowLan });
+  saveOscPrefs({ port: cleanPort, allowLan, autoStart: oscStore.autoStart });
   oscStore.port = cleanPort;
   oscStore.allowLan = allowLan;
   oscStore.host = allowLan ? "0.0.0.0" : "127.0.0.1";
@@ -686,6 +688,25 @@ export async function startOsc(port = oscStore.port, allowLan = oscStore.allowLa
     oscStore.error = msg;
     publishOsc();
     throw new Error(msg);
+  }
+}
+
+export function setOscAutoStart(enabled: boolean): void {
+  oscStore.autoStart = Boolean(enabled);
+  saveOscPrefs({
+    port: oscStore.port,
+    allowLan: oscStore.allowLan,
+    autoStart: oscStore.autoStart,
+  });
+  publishOsc();
+}
+
+export async function autoStartOscIfEnabled(): Promise<void> {
+  if (!isTauri() || !oscStore.autoStart || oscStore.running) return;
+  try {
+    await startOsc(oscStore.port, oscStore.allowLan);
+  } catch {
+    // Error is saved in oscStore.error so startup never crashes when the port is busy.
   }
 }
 
