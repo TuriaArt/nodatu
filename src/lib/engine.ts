@@ -1090,7 +1090,9 @@ export class SceneRenderer {
   private particleImageCache = new WeakMap<HTMLImageElement, ParticleImage | null>();
   private videos = new Map<string, HTMLVideoElement>();
   private sampler = document.createElement("canvas");
-  private noiseCanvas = document.createElement("canvas");
+  private bloomCanvas = document.createElement("canvas");
+  private bloomBlurCanvas = document.createElement("canvas");
+  private noiseCache = new Map<string, { canvas: HTMLCanvasElement; imageData: ImageData; key: string }>();
 
   constructor(private onMediaReady: () => void = () => undefined) {}
   /** Called immediately after a figure has been rendered, without rendering it again. */
@@ -1106,6 +1108,7 @@ export class SceneRenderer {
     for (const image of this.images.values()) image.onload = null;
     this.videos.clear();
     this.images.clear();
+    this.noiseCache.clear();
   }
 
   render(ctx: CanvasRenderingContext2D, graph: Graph, figures: Figure[], frame: FrameContext, transparent: boolean): void {
@@ -1115,6 +1118,7 @@ export class SceneRenderer {
     const ids = new Set(graph.nodes.map((n) => n.id));
     for (const key of [...this.postBuffers.keys()]) if (!ids.has(key)) this.postBuffers.delete(key);
     for (const key of [...this.trails.keys()]) if (!ids.has(key)) this.trails.delete(key);
+    for (const key of [...this.noiseCache.keys()]) if (!ids.has(key)) this.noiseCache.delete(key);
     for (const key of [...this.images.keys()]) if (!ids.has(key)) this.images.delete(key);
     for (const key of [...this.videos.keys()]) if (!ids.has(key)) {
       this.videos.get(key)?.pause();
@@ -1326,23 +1330,49 @@ export class SceneRenderer {
       case "Bloom": {
         const l = L();
         if (!l) return;
-        const highlights = this.layer(W, H);
-        highlights.g.drawImage(l, 0, 0);
+        const radius = clamp(P.radius ?? 0, 0, 100);
+        const scale = radius >= 8 ? 0.25 : radius >= 2 ? 0.5 : 1;
+        const bw = Math.max(1, Math.round(W * scale));
+        const bh = Math.max(1, Math.round(H * scale));
+        if (this.bloomCanvas.width !== bw || this.bloomCanvas.height !== bh) {
+          this.bloomCanvas.width = bw;
+          this.bloomCanvas.height = bh;
+        }
+        const highlights = this.bloomCanvas.getContext("2d", { willReadFrequently: true });
+        if (!highlights) { this.blit(ctx, l); return; }
+        highlights.setTransform(1, 0, 0, 1, 0, 0);
+        highlights.globalCompositeOperation = "source-over";
+        highlights.globalAlpha = 1;
+        if ("filter" in highlights) highlights.filter = "none";
+        highlights.clearRect(0, 0, bw, bh);
+        highlights.imageSmoothingEnabled = true;
+        highlights.drawImage(l, 0, 0, bw, bh);
         try {
-          const pixels = highlights.g.getImageData(0, 0, highlights.c.width, highlights.c.height);
+          const pixels = highlights.getImageData(0, 0, bw, bh);
           softBloomHighlights(pixels.data, clamp(P.sensitivity ?? 40, 0, 100) / 100);
-          highlights.g.putImageData(pixels, 0, 0);
+          highlights.putImageData(pixels, 0, 0);
         } catch { this.blit(ctx, l); return; }
-        const glow = this.layer(W, H);
-        glow.g.filter = `blur(${clamp(P.radius ?? 0, 0, 100)}px)`;
-        glow.g.drawImage(highlights.c, 0, 0);
+        if (this.bloomBlurCanvas.width !== bw || this.bloomBlurCanvas.height !== bh) {
+          this.bloomBlurCanvas.width = bw;
+          this.bloomBlurCanvas.height = bh;
+        }
+        const glow = this.bloomBlurCanvas.getContext("2d");
+        if (!glow) { this.blit(ctx, l); return; }
+        glow.setTransform(1, 0, 0, 1, 0, 0);
+        glow.globalCompositeOperation = "source-over";
+        glow.globalAlpha = 1;
+        glow.clearRect(0, 0, bw, bh);
+        if ("filter" in glow) glow.filter = radius > 0 ? `blur(${(radius * scale).toFixed(2)}px)` : "none";
+        glow.drawImage(this.bloomCanvas, 0, 0);
+        if ("filter" in glow) glow.filter = "none";
         this.blit(ctx, l);
         ctx.save();
+        ctx.imageSmoothingEnabled = true;
         ctx.globalCompositeOperation = "lighter";
         let intensity = clamp(P.intensity ?? 0, 0, 200) / 100;
         while (intensity > 0) {
           ctx.globalAlpha = Math.min(1, intensity);
-          ctx.drawImage(glow.c, 0, 0);
+          ctx.drawImage(this.bloomBlurCanvas, 0, 0, W, H);
           intensity -= 1;
         }
         ctx.restore();
@@ -1732,24 +1762,36 @@ export class SceneRenderer {
         ctx.scale(s, s);
         const width = Math.max(0, f.width), height = Math.max(0, f.height);
         if (width && height) {
-          const canvas = this.noiseCanvas;
-          const rasterWidth = Math.max(2, Math.min(512, Math.ceil(width / 2)));
-          const rasterHeight = Math.max(2, Math.min(512, Math.ceil(height / 2)));
-          if (canvas.width !== rasterWidth || canvas.height !== rasterHeight) { canvas.width = rasterWidth; canvas.height = rasterHeight; }
-          const noise = canvas.getContext("2d");
-          if (noise) {
-            const image = noise.createImageData(canvas.width, canvas.height);
-            noiseField(image.data, image.width, image.height, { areaWidth: width, areaHeight: height, period: f.period, harmonics: f.harmonics, roughness: f.roughness, amplitude: f.amplitude, offset: f.offset, exponent: f.exponent, seed: f.seed, mode: f.mode, time: frame.time * f.speed });
-            noise.putImageData(image, 0, 0);
-            if (f.mode === "tint") {
-              noise.globalCompositeOperation = "multiply";
-              noise.fillStyle = f.color;
-              noise.fillRect(0, 0, canvas.width, canvas.height);
-              noise.globalCompositeOperation = "source-over";
-            }
-            ctx.imageSmoothingEnabled = true;
-            ctx.drawImage(canvas, -width / 2, -height / 2, width, height);
+          const rasterWidth = Math.max(2, Math.min(320, Math.ceil(width / 2)));
+          const rasterHeight = Math.max(2, Math.min(320, Math.ceil(height / 2)));
+          const tKey = f.speed === 0 ? 0 : Math.round(frame.time * f.speed * 1000);
+          const key = `${rasterWidth}|${rasterHeight}|${Math.round(width)}|${Math.round(height)}|${f.period}|${f.harmonics}|${f.roughness}|${f.amplitude}|${f.offset}|${f.exponent}|${f.seed}|${f.mode}|${f.color}|${tKey}`;
+          let entry = this.noiseCache.get(f.id);
+          if (!entry || entry.canvas.width !== rasterWidth || entry.canvas.height !== rasterHeight) {
+            const canvas = entry?.canvas ?? document.createElement("canvas");
+            canvas.width = rasterWidth;
+            canvas.height = rasterHeight;
+            const noise = canvas.getContext("2d", { willReadFrequently: true });
+            if (!noise) { ctx.restore(); return; }
+            entry = { canvas, imageData: noise.createImageData(rasterWidth, rasterHeight), key: "" };
+            this.noiseCache.set(f.id, entry);
           }
+          if (entry.key !== key) {
+            const noise = entry.canvas.getContext("2d", { willReadFrequently: true });
+            if (noise) {
+              noiseField(entry.imageData.data, rasterWidth, rasterHeight, { areaWidth: width, areaHeight: height, period: f.period, harmonics: f.harmonics, roughness: f.roughness, amplitude: f.amplitude, offset: f.offset, exponent: f.exponent, seed: f.seed, mode: f.mode, time: frame.time * f.speed });
+              noise.putImageData(entry.imageData, 0, 0);
+              if (f.mode === "tint") {
+                noise.globalCompositeOperation = "multiply";
+                noise.fillStyle = f.color;
+                noise.fillRect(0, 0, rasterWidth, rasterHeight);
+                noise.globalCompositeOperation = "source-over";
+              }
+              entry.key = key;
+            }
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(entry.canvas, -width / 2, -height / 2, width, height);
         }
         ctx.restore();
         return;

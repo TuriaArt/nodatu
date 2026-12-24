@@ -220,4 +220,78 @@ describe("image effects", () => {
       else vi.stubGlobal("document", prevDocument);
     }
   });
+
+  it("downsamples Bloom glow readback to 25% resolution at radius=30 and composites back at full size", () => {
+    const getImageDataCalls: Array<{ w: number; h: number }> = [];
+    const compositeDraws: Array<{ w: number; h: number; op: string; filter: string }> = [];
+    const makeCanvas = () => {
+      const canvas: Record<string, unknown> = { width: 0, height: 0 };
+      const ctx = {
+        canvas,
+        globalCompositeOperation: "source-over",
+        globalAlpha: 1,
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        filter: "none",
+        imageSmoothingEnabled: false,
+        setTransform: () => undefined,
+        clearRect: () => undefined,
+        save: () => undefined,
+        restore: () => undefined,
+        translate: () => undefined,
+        rotate: () => undefined,
+        scale: () => undefined,
+        beginPath: () => undefined,
+        arc: () => undefined,
+        rect: () => undefined,
+        roundRect: () => undefined,
+        moveTo: () => undefined,
+        lineTo: () => undefined,
+        closePath: () => undefined,
+        fill: () => undefined,
+        stroke: () => undefined,
+        fillRect: () => undefined,
+        getImageData: (_x: number, _y: number, w: number, h: number) => {
+          getImageDataCalls.push({ w, h });
+          return { data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData: () => undefined,
+        drawImage: (_source: object, _x: number, _y: number, dw?: number, dh?: number) => {
+          compositeDraws.push({
+            w: dw ?? 0,
+            h: dh ?? 0,
+            op: ctx.globalCompositeOperation,
+            filter: ctx.filter,
+          });
+        },
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    };
+
+    const prevDocument = globalThis.document;
+    vi.stubGlobal("document", { createElement: (tag: string) => (tag === "canvas" ? makeCanvas() : {}) });
+    try {
+      const graph: Graph = {
+        nodes: [
+          { id: "a", type: "Circle", shape: "circle", x: 0, y: 0, props: defaultProps("Circle") },
+          { id: "bloom", type: "Bloom", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Bloom"), radius: 30, intensity: 80 } },
+        ],
+        connections: [{ id: "c1", from: "a", to: "bloom", property: "input" }],
+      };
+      const frame = { time: 0, width: 1280, height: 720, pointer: { x: 0, y: 0 }, playing: true };
+      const figures = new GraphEvaluator().evaluate(graph, frame);
+      const target = makeCanvas() as unknown as HTMLCanvasElement;
+      const renderer = new SceneRenderer();
+      renderer.render(target.getContext("2d")!, graph, figures, frame, true);
+
+      expect(getImageDataCalls).toEqual([{ w: 320, h: 180 }]);
+      expect(compositeDraws.some((d) => d.filter === "blur(7.50px)")).toBe(true);
+      expect(compositeDraws.some((d) => d.op === "lighter" && d.w === 1280 && d.h === 720)).toBe(true);
+    } finally {
+      if (prevDocument === undefined) vi.unstubAllGlobals();
+      else vi.stubGlobal("document", prevDocument);
+    }
+  });
 });
