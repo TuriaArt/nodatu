@@ -75,7 +75,19 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
   const [busy, setBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
   const nativeMode = isTauri();
+
+  const loadDevices = async () => {
+    if (!nativeMode) return;
+    setLoadingDevices(true);
+    try {
+      const list = await listLiveAudioDevices();
+      setDevices(list);
+    } finally {
+      setLoadingDevices(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -83,11 +95,12 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
     refresh();
     if (audioStore.source) setSource(audioStore.source);
     if (nativeMode) {
-      void listLiveAudioDevices().then(setDevices);
+      void loadDevices();
     }
     const unsubscribe = subscribeAudio(refresh);
     const timer = window.setInterval(refresh, 90);
     return () => { unsubscribe(); window.clearInterval(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nativeMode, open]);
 
   if (!open) return null;
@@ -153,11 +166,15 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
               </div>
             )}
 
+            {loadingDevices && devices.length === 0 && (
+              <p className="text-[12px] text-white/55">Загрузка аудиоустройств Windows…</p>
+            )}
+
             {state.error && (
               <p role="alert" className="text-[12px] text-[#ffb0b0]">{state.error}</p>
             )}
 
-            {devices.length === 0 && !state.error && (
+            {!loadingDevices && devices.length === 0 && !state.error && (
               <p className="text-[12px] text-[#ffcf8f]">Не найдены аудиоустройства Windows.</p>
             )}
 
@@ -167,11 +184,12 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
               </span>
               <button
                 type="button"
-                onClick={() => void listLiveAudioDevices().then(setDevices)}
-                className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/70 hover:bg-white/[0.08] hover:text-white"
+                disabled={loadingDevices}
+                onClick={() => void loadDevices()}
+                className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/70 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
               >
                 <Icon name="refresh" size={12} />
-                Обновить список
+                {loadingDevices ? "Загрузка…" : "Обновить список"}
               </button>
             </div>
           </div>

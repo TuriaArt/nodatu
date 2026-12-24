@@ -289,9 +289,9 @@ fn compute_fft_magnitudes(samples: &[f32]) -> (Vec<u8>, f32, Vec<f32>, f32) {
 }
 
 #[tauri::command]
-pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+pub async fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     // Run on a dedicated thread so cpal/WASAPI is never blocked by WebView2's STA COM apartment.
-    thread::spawn(|| -> Result<Vec<AudioDeviceInfo>, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<AudioDeviceInfo>, String> {
         let host = cpal::default_host();
         let mut result = Vec::new();
 
@@ -341,12 +341,13 @@ pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
 
         Ok(result)
     })
-    .join()
-    .map_err(|_| "Поток перечисления аудиоустройств завершился аварийно".to_string())?
+    .await
+    .map_err(|e| format!("Поток перечисления аудиоустройств завершился аварийно: {e}"))??;
+    Ok(result)
 }
 
 #[tauri::command]
-pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String> {
+pub async fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String> {
     {
         let captures = manager().captures.lock().map_err(|_| "Audio lock poisoned")?;
         if let Some(existing) = captures.get(&device_id) {
@@ -526,7 +527,7 @@ mod tests {
 
     #[test]
     fn lists_windows_audio_devices() {
-        let devices = list_audio_devices().expect("list_audio_devices failed");
+        let devices = tauri::async_runtime::block_on(list_audio_devices()).expect("list_audio_devices failed");
         println!("FOUND {} DEVICES:", devices.len());
         for d in &devices {
             println!("  - [{}] {} (default={})", d.kind, d.label, d.is_default);
