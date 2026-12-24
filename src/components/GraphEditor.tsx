@@ -7,7 +7,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { createPortal } from "react-dom";
 import { blendInputLabel, blendVisibleInputDefs, isBlendInputProperty, nextBlendInputProperty } from "../lib/blendInputs";
 import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps, compatiblePropsForNode, isMultiOutputNode, nodeOutputChannels } from "../lib/nodes";
-import { oscStore, subscribeOsc } from "../lib/stores";
+import { isOscEntryActive, oscStore, readOscValue, subscribeOsc } from "../lib/stores";
 import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, PropDef, Vec2, ViewState } from "../lib/types";
@@ -524,9 +524,21 @@ export function GraphNodeCard({
             Кликните → + выходы
           </div>
         ) : (
-          oscChannels.map((channel, index) => (
-            <div key={channel.id} className="absolute left-0 right-0 flex h-7 items-center justify-end pl-2.5 pr-3.5 text-[12px] font-medium text-white" style={{ top: 40 + index * 28 }} title={channel.id}>
-              <span className="truncate">{channel.label}</span>
+          oscChannels.map((channel, index) => {
+            const val = readOscValue(channel.id, 0);
+            const active = isOscEntryActive(channel.id);
+            const pct = val !== null && val >= 0 && val <= 1 ? Math.max(0, Math.min(100, val * 100)) : null;
+            const formatted = val === null ? "—" : Math.abs(val) >= 100 ? String(Math.round(val * 10) / 10) : String(Number(val.toFixed(3)));
+            return (
+            <div key={channel.id} data-osc-hub-channel={channel.id} className="absolute left-0 right-0 flex h-7 items-center gap-1.5 pl-2.5 pr-3.5 text-[12px] font-medium text-white" style={{ top: 40 + index * 28 }} title={val === null ? channel.id : `${channel.id} · ${formatted}`}>
+              <span className="min-w-0 flex-1 truncate">{channel.label}</span>
+              {pct !== null ? (
+                <span data-osc-hub-bar className="h-1.5 w-9 shrink-0 overflow-hidden rounded-full bg-white/15" aria-label={`${channel.label}: ${formatted}`}>
+                  <span data-osc-hub-fill className={`block h-full rounded-full transition-[width] duration-75 ${active ? "bg-[var(--accent)]" : "bg-white/55"}`} style={{ width: `${pct}%` }} />
+                </span>
+              ) : (
+                <span data-osc-hub-value className="w-9 shrink-0 truncate text-right font-mono text-[10px] font-normal tabular-nums text-white/80">{formatted}</span>
+              )}
               <button
                 type="button"
                 data-output-channel={channel.id}
@@ -539,7 +551,8 @@ export function GraphNodeCard({
                 <span className="h-3.5 w-3.5 rounded-full border border-[#070a08] bg-[var(--accent)]" />
               </button>
             </div>
-          ))
+            );
+          })
         )}
       </div>}
 

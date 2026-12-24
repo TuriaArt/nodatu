@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { GraphEditor, GraphNodeCard, getWireGeometries } from "./GraphEditor";
 import { NODE_MAP } from "../lib/nodes";
+import { oscStore } from "../lib/stores";
 import type { Connection, GraphNode } from "../lib/types";
 
 const target: GraphNode = { id: "target", type: "3D Rotate", x: 400, y: 300, shape: "circle", props: {} };
@@ -245,5 +246,19 @@ describe("dynamic numeric ports", () => {
     rerender(make(0.75));
     expect(container.querySelector("[data-node-label]")).not.toBeNull();
     expect(container.querySelector("[data-wire-label]")).not.toBeNull();
+  });
+
+  it("shows live value bars for OSC Hub channels on the card", () => {
+    const hub: GraphNode = { id: "hub", type: "OSC Hub", x: 200, y: 200, shape: "circle", props: { channels: "/track/1/volume\n/tempo" } };
+    oscStore.entries.set("/track/1/volume", { address: "/track/1/volume", value: 0.4, values: [0.4], updatedMs: Date.now(), count: 1 });
+    oscStore.entries.set("/tempo", { address: "/tempo", value: 120, values: [120], updatedMs: Date.now(), count: 1 });
+    const make = () => <GraphNodeCard node={hub} selected={false} linkFrom={null} isTarget={false} connections={[]} {...handlers} />;
+    const { container, rerender } = render(make());
+    expect(container.querySelector('[data-osc-hub-channel="/track/1/volume"] [data-osc-hub-fill]')?.getAttribute("style")).toContain("width: 40%");
+    expect(container.querySelector('[data-osc-hub-channel="/tempo"] [data-osc-hub-value]')?.textContent).toBe("120");
+    oscStore.entries.set("/track/1/volume", { address: "/track/1/volume", value: 0.85, values: [0.85], updatedMs: Date.now(), count: 2 });
+    rerender(make());
+    expect(container.querySelector('[data-osc-hub-channel="/track/1/volume"] [data-osc-hub-fill]')?.getAttribute("style")).toContain("width: 85%");
+    oscStore.entries.clear();
   });
 });
