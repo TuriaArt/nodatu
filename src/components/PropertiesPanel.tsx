@@ -592,7 +592,23 @@ function BlendInputsInspector({
   );
 }
 
-const MULTIPLY_PRESETS = [0.01, 0.1, 1, 10, 100, 360];
+const MULTIPLY_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0.01, label: "×0.01" },
+  { value: 0.1, label: "×0.1" },
+  { value: 1, label: "×1" },
+  { value: 10, label: "×10" },
+  { value: 100, label: "×100" },
+  { value: 360, label: "×360" },
+  { value: 1000, label: "×1K" },
+  { value: 10000, label: "×10K" },
+  { value: 100000, label: "×100K" },
+  { value: 1000000, label: "×1M" },
+];
+
+function formatMultiplyNumber(v: number): string {
+  if (v !== 0 && Math.abs(v) < 0.001) return String(Number(v.toPrecision(3)));
+  return String(Math.round(v * 1000) / 1000);
+}
 
 function MultiplyQuickPresets({
   node,
@@ -617,7 +633,7 @@ function MultiplyQuickPresets({
       const b = Number(multRef.current?.textContent ?? node.props.multiplier ?? 1);
       const c = Number(offsetRef.current?.textContent ?? node.props.offset ?? 0);
       if (Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c)) {
-        outRef.current.textContent = String(Math.round((a * b + c) * 1000) / 1000);
+        outRef.current.textContent = formatMultiplyNumber(a * b + c);
       }
     }, 80);
     return () => {
@@ -629,33 +645,34 @@ function MultiplyQuickPresets({
   const currentMult = Number(node.props.multiplier ?? 1);
   const staticIn = Number(node.props.input ?? 0);
   const staticOff = Number(node.props.offset ?? 0);
-  const staticOut = Math.round((staticIn * currentMult + staticOff) * 1000) / 1000;
+  const staticOut = formatMultiplyNumber(staticIn * currentMult + staticOff);
 
   return (
     <div className="space-y-2 border-t border-white/[0.08] px-3 py-2.5 text-[12px] text-white/85" data-multiply-presets>
       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] tabular-nums text-white/80">
-        <span ref={inputRef} className="text-white">{staticIn}</span>
+        <span ref={inputRef} className="text-white">{formatMultiplyNumber(staticIn)}</span>
         <span>×</span>
-        <span ref={multRef} className="font-semibold text-[var(--accent)]">{currentMult}</span>
+        <span ref={multRef} className="font-semibold text-[var(--accent)]">{formatMultiplyNumber(currentMult)}</span>
         <span>+</span>
-        <span ref={offsetRef} className="text-white">{staticOff}</span>
+        <span ref={offsetRef} className="text-white">{formatMultiplyNumber(staticOff)}</span>
         <span>=</span>
         <span ref={outRef} className="font-semibold text-white">{staticOut}</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {MULTIPLY_PRESETS.map((preset) => (
           <button
-            key={preset}
+            key={preset.value}
             type="button"
-            data-multiply-preset={preset}
-            onClick={() => onSelectMultiplier(preset)}
+            data-multiply-preset={preset.value}
+            title={`Умножить на ${preset.value.toLocaleString("ru-RU")}`}
+            onClick={() => onSelectMultiplier(preset.value)}
             className={`rounded border px-2 py-1 font-mono text-[11px] transition ${
-              Math.abs(currentMult - preset) < 1e-6
+              Math.abs(currentMult - preset.value) < 1e-6
                 ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.14] text-[var(--accent)]"
                 : "border-white/15 bg-white/[0.05] text-white/85 hover:bg-white/[0.12] hover:text-white"
             }`}
           >
-            ×{preset}
+            {preset.label}
           </button>
         ))}
       </div>

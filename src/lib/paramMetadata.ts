@@ -25,7 +25,7 @@ const overrides: Record<string, Record<string, Override>> = {
     smooth: slider(0, 1),
   },
   Remap: { input: slider(-360, 360), inMin: slider(-360, 360), inMax: slider(-360, 360), outMin: slider(-360, 360), outMax: slider(-360, 360), curve: slider(.25, 3), smoothing: slider(0, 1) },
-  Multiply: { input: slider(-360, 360), multiplier: slider(-200, 200), offset: slider(-400, 400), smoothing: slider(0, 1) },
+  Multiply: { input: slider(-360, 360), multiplier: slider(-1000, 1000), offset: slider(-400, 400), smoothing: slider(0, 1) },
   Noise: { width: range(64, 1920, 160, 520), height: range(64, 1920, 160, 520), period: range(12, 300, 35, 180), harmonics: range(0, 8, 1, 5), roughness: range(0, 1, .25, .75), amplitude: range(0, 2, .5, 1.5), speed: range(-3, 3, -1.2, 1.2), seed: range(0, 9999, 0, 9999) },
   Signal: { frequency: range(0, 12, .8, 5), amplitude: range(0, 400, 60, 240), speed: range(-5, 5, .5, 3) },
   Type: { size: range(16, 300, 60, 180) },

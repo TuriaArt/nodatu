@@ -120,4 +120,22 @@ describe("wire insertion", () => {
     expect(fig.size).toBeGreaterThan(0);
     expect(fig.size).toBeLessThan(10);
   });
+  it("supports Multiply values up to 1000000 and preserves them in project import", () => {
+    const numNode = node("n", "Number");
+    numNode.props.value = 0.0002;
+    const mult = node("m", "Multiply");
+    mult.props.multiplier = 1000000;
+    const circle = node("c", "Circle");
+    const g: Graph = {
+      nodes: [numNode, mult, circle],
+      connections: [
+        { id: "w1", from: "n", to: "m", property: "input" },
+        { id: "w2", from: "m", to: "c", property: "radius" },
+      ],
+    };
+    const fig = new GraphEvaluator().evaluate(g, frame)[0];
+    if (fig?.kind !== "shape") throw new Error("Circle missing");
+    expect(fig.size).toBeCloseTo(200);
+    expect(validateProjectImport({ app: "NodaTU", version: 2, title: "test", settings: DEFAULT_RENDER, graph: g }).ok).toBe(true);
+  });
 });

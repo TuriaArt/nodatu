@@ -227,4 +227,46 @@ describe("workspace layout", () => {
     expect(parseFloat(lib.style.width)).toBe(164);
     expect(grid.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
   });
+
+  it("renders Multiply presets up to x1M and updates multiplier on click", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onUpdate = vi.fn();
+    const { container } = render(
+      <PropertiesPanel
+        node={{ id: "m1", type: "Multiply", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Multiply"), input: 0.0002, multiplier: 100 } }}
+        audioSources={[]}
+        position={{ x: 0, y: 0 }}
+        connectedInputs={[]}
+        onClose={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onDisconnect={vi.fn()}
+        onAttachMedia={vi.fn()}
+        onDetachMedia={vi.fn()}
+        pinned
+        onTogglePin={vi.fn()}
+        onSwitchConnection={vi.fn()}
+        onSwitchChannel={vi.fn()}
+        onPanelRect={vi.fn()}
+      />,
+    );
+
+    for (const [val, label] of [
+      ["1000", "×1K"],
+      ["10000", "×10K"],
+      ["100000", "×100K"],
+      ["1000000", "×1M"],
+    ]) {
+      const btn = container.querySelector<HTMLButtonElement>(`[data-multiply-preset="${val}"]`);
+      expect(btn?.textContent).toBe(label);
+    }
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-multiply-preset="1000000"]')!);
+    expect(onUpdate).toHaveBeenCalledWith("m1", "multiplier", 1000000);
+  });
 });
