@@ -10,7 +10,7 @@
  * NodaTU: отправка 8080, опциональный приём 8089).
  */
 
-loadAPI(17);
+loadAPI(19);
 host.setShouldFailOnDeprecatedUse(true);
 host.defineController(
   "TuriaArt",
