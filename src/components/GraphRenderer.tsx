@@ -70,6 +70,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     const layerSurface = document.createElement("canvas");
     const frame: FrameContext = { time: 0, width: 1, height: 1, pointer: { x: 0, y: 0 }, playing: true };
     evaluator.sampler = (figure, x, y) => renderer.sampleLuminance(figure, frame, x, y);
+    evaluator.imageSampler = (id, src) => renderer.sampleParticleImage(id, src);
 
     let raf = 0;
     let disposed = false;

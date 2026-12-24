@@ -441,10 +441,22 @@ describe("the actual editor", () => {
     await waitFor(() => expect(stored().graph.nodes.some((item) => item.type === "Particles")).toBe(true));
     const id = stored().graph.nodes.find((item) => item.type === "Particles")!.id;
     fireEvent.contextMenu(container.querySelector(`[data-node-id="${id}"]`)!, { clientX: 200, clientY: 300 });
-    for (const name of ["rate", "lifetime", "speed", "angle", "spread", "gravity", "drag", "turbulence", "fadeOut", "radius", "color"]) expect(container.querySelector(`[data-property="${name}"]`)).not.toBeNull();
+    for (const name of ["rate", "lifetime", "speed", "angle", "spread", "gravity", "drag", "turbulence", "fadeOut", "radius", "color", "imageWidth", "imageDepth", "imageThickness", "cloudRotX", "cloudRotY"]) expect(container.querySelector(`[data-property="${name}"]`)).not.toBeNull();
     const rate = container.querySelector<HTMLInputElement>('[data-property="rate"] input[type=number]')!;
     fireEvent.focus(rate); fireEvent.change(rate, { target: { value: "80" } }); fireEvent.blur(rate);
     await waitFor(() => expect(stored().graph.nodes.find((item) => item.id === id)?.props.rate).toBe(80));
+  });
+
+  it("connects an Image source to the particle image input", async () => {
+    localStorage.setItem(PROJECT_KEY, JSON.stringify({ title: "Cloud", graph: { nodes: [
+      { id: "img", type: "Image", shape: "circle", x: 100, y: 300, props: {} },
+      { id: "p", type: "Particles", shape: "circle", x: 500, y: 300, props: {} },
+    ], connections: [] } }));
+    const { container } = render(<App />);
+    connect("img", "p");
+    await waitFor(() => expect(stored().graph.connections).toEqual([expect.objectContaining({ from: "img", to: "p", property: "input" })]));
+    fireEvent.contextMenu(container.querySelector('[data-node-id="p"]')!, { clientX: 500, clientY: 300 });
+    expect(screen.getByText(/Для облака подключите узел/)).toBeTruthy();
   });
 
   it("creates and deletes a node and removes connections attached to a deleted node", async () => {
