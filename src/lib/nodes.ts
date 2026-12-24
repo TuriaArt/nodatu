@@ -89,6 +89,22 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "grey",
   },
   {
+    type: "Multiply",
+    label: "Множитель",
+    family: "streams",
+    icon: "multiply",
+    shape: "circle",
+    outputs: "number",
+    description: "Умножает входящее число на коэффициент и добавляет смещение (вход × множитель + смещение). Удобно вставлять прямо в провод (ПКМ).",
+    props: [
+      n("input", 0, -10000, 10000, 0.01),
+      n("multiplier", 1, -10000, 10000, 0.1),
+      n("offset", 0, -10000, 10000, 1),
+      n("smoothing", 0, 0, 2, 0.01, "с"),
+    ],
+    accent: "grey",
+  },
+  {
     type: "Color",
     label: "Цвет",
     family: "streams",

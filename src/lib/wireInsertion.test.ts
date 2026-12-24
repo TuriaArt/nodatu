@@ -5,6 +5,7 @@ import { defaultProps } from "./nodes";
 import { insertIntoWire, recordWireInsertion, wireInsertionOptions } from "./wireInsertion";
 import { validateProjectImport } from "./projectImport";
 import { DEFAULT_RENDER } from "./initialGraph";
+import { oscStore } from "./stores";
 import type { Graph, GraphNode } from "./types";
 
 const node = (id: string, type: string): GraphNode => ({ id, type, x: 0, y: 0, shape: "circle", props: defaultProps(type) });
@@ -67,5 +68,56 @@ describe("wire insertion", () => {
     const shifted = e.inspectValue("circle");
     if (shifted.type !== "figure" || shifted.value?.kind !== "instances") throw Error("missing shifted instances");
     expect(shifted.value.points[0].x).toBeCloseTo(before.value.points[0].x + 20);
+  });
+  it("inserts Multiply into an OSC Hub wire, preserving channel and scaling with offset", () => {
+    oscStore.entries.set("/macro/1", {
+      address: "/macro/1",
+      value: 0.45,
+      values: [0.45],
+      text: null,
+      updatedMs: 1,
+      count: 1,
+    });
+    const hub = node("hub", "OSC Hub");
+    hub.props.channels = "/macro/1\n/tempo";
+    const circle = node("circle", "Circle");
+    const graph: Graph = {
+      nodes: [hub, circle],
+      connections: [{ id: "wire", from: "hub", to: "circle", property: "radius", channel: "/macro/1" }],
+    };
+    expect(wireInsertionOptions(graph, graph.connections[0]).map((o) => o.def.type)).toContain("Multiply");
+    const mult = node("mult", "Multiply");
+    mult.props.multiplier = 100;
+    mult.props.offset = 20;
+    const result = insertIntoWire(graph, "wire", mult)!;
+    expect(result.connections[0].channel).toBe("/macro/1");
+    expect(result.connections[1].channel).toBeUndefined();
+    const fig = new GraphEvaluator().evaluate(result, frame)[0];
+    if (fig?.kind !== "shape") throw new Error("Circle missing");
+    expect(fig.size).toBeCloseTo(65);
+    expect(validateProjectImport({ app: "NodaTU", version: 2, title: "test", settings: DEFAULT_RENDER, graph: result }).ok).toBe(true);
+    oscStore.entries.clear();
+  });
+  it("smooths Multiply output across successive frames", () => {
+    const numNode = node("n", "Number");
+    numNode.props.value = 0;
+    const mult = node("m", "Multiply");
+    mult.props.multiplier = 10;
+    mult.props.smoothing = 0.2;
+    const circle = node("c", "Circle");
+    const g: Graph = {
+      nodes: [numNode, mult, circle],
+      connections: [
+        { id: "w1", from: "n", to: "m", property: "input" },
+        { id: "w2", from: "m", to: "c", property: "radius" },
+      ],
+    };
+    const e = new GraphEvaluator();
+    e.evaluate(g, { ...frame, time: 0 });
+    numNode.props.value = 1;
+    const fig = e.evaluate(g, { ...frame, time: 0.1 })[0];
+    if (fig?.kind !== "shape") throw new Error("Circle missing");
+    expect(fig.size).toBeGreaterThan(0);
+    expect(fig.size).toBeLessThan(10);
   });
 });

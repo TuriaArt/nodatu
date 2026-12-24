@@ -83,7 +83,7 @@ const PROP_LABEL_RU: Record<string, string> = {
   falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
   rate: "Частиц в секунду", lifetime: "Время жизни", spread: "Разброс направлений", gravity: "Гравитация Y", drag: "Замедление", turbulence: "Турбулентность", fadeOut: "Затухание прозрачности",
   smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
-  bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
+  bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить", multiplier: "Множитель",
   waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
   address: "OSC-адрес", argIndex: "Индекс аргумента", fallback: "Значение без сигнала",
 };
@@ -500,6 +500,77 @@ function OscHubInspector({
   );
 }
 
+const MULTIPLY_PRESETS = [0.01, 0.1, 1, 10, 100, 360];
+
+function MultiplyQuickPresets({
+  node,
+  onSelectMultiplier,
+}: {
+  node: GraphNode;
+  onSelectMultiplier: (value: number) => void;
+}) {
+  const inputRef = useRef<HTMLSpanElement>(null);
+  const multRef = useRef<HTMLSpanElement>(null);
+  const offsetRef = useRef<HTMLSpanElement>(null);
+  const outRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    if (inputRef.current) cleanups.push(bindLiveValue({ nodeId: node.id, property: "input", text: inputRef.current }));
+    if (multRef.current) cleanups.push(bindLiveValue({ nodeId: node.id, property: "multiplier", text: multRef.current }));
+    if (offsetRef.current) cleanups.push(bindLiveValue({ nodeId: node.id, property: "offset", text: offsetRef.current }));
+    const timer = window.setInterval(() => {
+      if (!outRef.current) return;
+      const a = Number(inputRef.current?.textContent ?? node.props.input ?? 0);
+      const b = Number(multRef.current?.textContent ?? node.props.multiplier ?? 1);
+      const c = Number(offsetRef.current?.textContent ?? node.props.offset ?? 0);
+      if (Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c)) {
+        outRef.current.textContent = String(Math.round((a * b + c) * 1000) / 1000);
+      }
+    }, 80);
+    return () => {
+      cleanups.forEach((fn) => fn());
+      window.clearInterval(timer);
+    };
+  }, [node.id, node.props.input, node.props.multiplier, node.props.offset]);
+
+  const currentMult = Number(node.props.multiplier ?? 1);
+  const staticIn = Number(node.props.input ?? 0);
+  const staticOff = Number(node.props.offset ?? 0);
+  const staticOut = Math.round((staticIn * currentMult + staticOff) * 1000) / 1000;
+
+  return (
+    <div className="space-y-1.5 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/70" data-multiply-presets>
+      <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] tabular-nums text-white/60">
+        <span ref={inputRef} className="text-white/85">{staticIn}</span>
+        <span>×</span>
+        <span ref={multRef} className="text-[var(--accent)]">{currentMult}</span>
+        <span>+</span>
+        <span ref={offsetRef} className="text-white/85">{staticOff}</span>
+        <span>=</span>
+        <span ref={outRef} className="font-semibold text-white">{staticOut}</span>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {MULTIPLY_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            data-multiply-preset={preset}
+            onClick={() => onSelectMultiplier(preset)}
+            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+              Math.abs(currentMult - preset) < 1e-6
+                ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.12] text-[var(--accent)]"
+                : "border-white/10 bg-white/[0.03] text-white/60 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            ×{preset}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AudioBandMeter({ node }: { node: GraphNode }) {
   const label = useRef<HTMLSpanElement>(null);
   const bar = useRef<HTMLSpanElement>(null);
@@ -845,6 +916,12 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
         <OscHubInspector
           channelsRaw={typeof node.props.channels === "string" ? node.props.channels : ""}
           onChangeChannels={(nextRaw) => onUpdate(node.id, "channels", nextRaw)}
+        />
+      )}
+      {node.type === "Multiply" && (
+        <MultiplyQuickPresets
+          node={node}
+          onSelectMultiplier={(value) => onUpdate(node.id, "multiplier", value)}
         />
       )}
       {node.type === "Audio Analysis" && <>

@@ -500,6 +500,7 @@ export class GraphEvaluator {
   private oscEnvelope = new Map<string, EnvelopeState>();
   private oscHubEnvelope = new Map<string, EnvelopeState>();
   private remapEnvelope = new Map<string, EnvelopeState>();
+  private multiplyEnvelope = new Map<string, EnvelopeState>();
   private analyzerStates = new Map<string, AnalyzerState>();
   private analyzerValues = new Map<string, AnalyzerValues>();
   private analyzerSnapshots = new Map<string, AudioSnapshot | null>();
@@ -521,6 +522,7 @@ export class GraphEvaluator {
       if (this.byId.get(nodeId)?.type !== "OSC Hub") this.oscHubEnvelope.delete(key);
     }
     for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
+    for (const id of this.multiplyEnvelope.keys()) if (this.byId.get(id)?.type !== "Multiply") this.multiplyEnvelope.delete(id);
     for (const id of this.analyzerStates.keys()) if (this.byId.get(id)?.type !== "Audio Analysis") this.analyzerStates.delete(id);
     this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
     this.incoming.clear();
@@ -632,6 +634,13 @@ export class GraphEvaluator {
         const tau = Math.max(0, num(p.smoothing));
         const state = tau <= 0 ? { value: target, time: t } : smoothEnvelope(target, t, this.remapEnvelope.get(node.id), tau, tau);
         this.remapEnvelope.set(node.id, state);
+        return { type: "number", value: state.value };
+      }
+      case "Multiply": {
+        const target = num(p.input) * num(p.multiplier, 1) + num(p.offset);
+        const tau = Math.max(0, num(p.smoothing));
+        const state = tau <= 0 ? { value: target, time: t } : smoothEnvelope(target, t, this.multiplyEnvelope.get(node.id), tau, tau);
+        this.multiplyEnvelope.set(node.id, state);
         return { type: "number", value: state.value };
       }
       case "Counter": {

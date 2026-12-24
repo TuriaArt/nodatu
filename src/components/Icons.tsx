@@ -13,6 +13,7 @@ type IconName =
   | "close"
   | "plus"
   | "minus"
+  | "multiply"
   | "grid"
   | "particles"
   | "list"
@@ -143,6 +144,7 @@ const glyphs: Record<IconName, ReactNode> = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
+  multiply: <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" />,
   particles: <><circle cx="6" cy="6" r="1.5" /><circle cx="16" cy="5" r="2" /><circle cx="11" cy="12" r="2.3" /><circle cx="19" cy="17" r="1.5" /><circle cx="5" cy="19" r="1.7" /></>,
   grid: (
     <>
