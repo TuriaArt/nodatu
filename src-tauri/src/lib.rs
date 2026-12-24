@@ -5,7 +5,7 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 const PREVIEW_LABEL: &str = "preview";
 
 #[tauri::command]
-fn open_preview_window(
+async fn open_preview_window(
     app: tauri::AppHandle,
     width: Option<f64>,
     height: Option<f64>,
