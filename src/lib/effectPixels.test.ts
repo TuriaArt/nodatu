@@ -221,9 +221,10 @@ describe("image effects", () => {
     }
   });
 
-  it("downsamples Bloom glow readback to 25% resolution at radius=30 and composites back at full size", () => {
+  it("renders Bloom with bounded high-quality two-pass blur on a float16 buffer", () => {
     const getImageDataCalls: Array<{ w: number; h: number }> = [];
-    const compositeDraws: Array<{ w: number; h: number; op: string; filter: string }> = [];
+    const contextOptions: Array<Record<string, unknown> | undefined> = [];
+    const compositeDraws: Array<{ w: number; h: number; op: string; filter: string; smoothing: string }> = [];
     const makeCanvas = () => {
       const canvas: Record<string, unknown> = { width: 0, height: 0 };
       const ctx = {
@@ -235,6 +236,7 @@ describe("image effects", () => {
         lineWidth: 1,
         filter: "none",
         imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
         setTransform: () => undefined,
         clearRect: () => undefined,
         save: () => undefined,
@@ -263,10 +265,14 @@ describe("image effects", () => {
             h: dh ?? 0,
             op: ctx.globalCompositeOperation,
             filter: ctx.filter,
+            smoothing: ctx.imageSmoothingQuality,
           });
         },
       };
-      canvas.getContext = () => ctx;
+      canvas.getContext = (_type: string, options?: Record<string, unknown>) => {
+        if (options) contextOptions.push(options);
+        return ctx;
+      };
       return canvas;
     };
 
@@ -280,15 +286,120 @@ describe("image effects", () => {
         ],
         connections: [{ id: "c1", from: "a", to: "bloom", property: "input" }],
       };
-      const frame = { time: 0, width: 1280, height: 720, pointer: { x: 0, y: 0 }, playing: true };
-      const figures = new GraphEvaluator().evaluate(graph, frame);
-      const target = makeCanvas() as unknown as HTMLCanvasElement;
+      const frame720 = { time: 0, width: 1280, height: 720, pointer: { x: 0, y: 0 }, playing: true };
+      const figures720 = new GraphEvaluator().evaluate(graph, frame720);
+      const target720 = makeCanvas() as unknown as HTMLCanvasElement;
       const renderer = new SceneRenderer();
-      renderer.render(target.getContext("2d")!, graph, figures, frame, true);
+      renderer.render(target720.getContext("2d")!, graph, figures720, frame720, true);
 
-      expect(getImageDataCalls).toEqual([{ w: 320, h: 180 }]);
-      expect(compositeDraws.some((d) => d.filter === "blur(7.50px)")).toBe(true);
-      expect(compositeDraws.some((d) => d.op === "lighter" && d.w === 1280 && d.h === 720)).toBe(true);
+      expect(getImageDataCalls).toEqual([{ w: 640, h: 360 }]);
+      expect(contextOptions.some((opts) => opts?.colorType === "float16")).toBe(true);
+      expect(compositeDraws.some((d) => d.filter === "blur(14.90px)" && d.smoothing === "high")).toBe(true);
+      expect(compositeDraws.some((d) => d.op === "lighter" && d.w === 1280 && d.h === 720 && d.filter === "blur(3.50px)" && d.smoothing === "high")).toBe(true);
+
+      getImageDataCalls.length = 0;
+      compositeDraws.length = 0;
+      const frame1080 = { time: 0, width: 1920, height: 1080, pointer: { x: 0, y: 0 }, playing: true };
+      const figures1080 = new GraphEvaluator().evaluate(graph, frame1080);
+      const target1080 = makeCanvas() as unknown as HTMLCanvasElement;
+      renderer.render(target1080.getContext("2d")!, graph, figures1080, frame1080, true);
+
+      expect(getImageDataCalls).toEqual([{ w: 720, h: 405 }]);
+      expect(compositeDraws.some((d) => d.op === "lighter" && d.w === 1920 && d.h === 1080 && d.filter === "blur(3.50px)" && d.smoothing === "high")).toBe(true);
+    } finally {
+      if (prevDocument === undefined) vi.unstubAllGlobals();
+      else vi.stubGlobal("document", prevDocument);
+    }
+  });
+
+  it("uses ping-pong float16 single-pass decay+blur in Trail and drops history on mode change from add or resize", () => {
+    const contextOptions: Array<Record<string, unknown> | undefined> = [];
+    const fillRectOps: string[] = [];
+    const drawOps: Array<{ source: object; target: object; op: string; alpha: number; filter: string }> = [];
+    const makeCanvas = () => {
+      const canvas: Record<string, unknown> = { width: 0, height: 0 };
+      const ctx = {
+        canvas,
+        globalCompositeOperation: "source-over",
+        globalAlpha: 1,
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        filter: "none",
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
+        setTransform: () => undefined,
+        clearRect: () => undefined,
+        save: () => undefined,
+        restore: () => undefined,
+        translate: () => undefined,
+        rotate: () => undefined,
+        scale: () => undefined,
+        beginPath: () => undefined,
+        arc: () => undefined,
+        rect: () => undefined,
+        roundRect: () => undefined,
+        moveTo: () => undefined,
+        lineTo: () => undefined,
+        closePath: () => undefined,
+        fill: () => undefined,
+        stroke: () => undefined,
+        fillRect: () => { fillRectOps.push(ctx.globalCompositeOperation); },
+        drawImage: (source: object) => {
+          drawOps.push({ source, target: canvas, op: ctx.globalCompositeOperation, alpha: ctx.globalAlpha, filter: ctx.filter });
+        },
+      };
+      canvas.getContext = (_type: string, options?: Record<string, unknown>) => {
+        if (options) contextOptions.push(options);
+        return ctx;
+      };
+      return canvas;
+    };
+
+    const prevDocument = globalThis.document;
+    vi.stubGlobal("document", { createElement: (tag: string) => (tag === "canvas" ? makeCanvas() : {}) });
+    try {
+      const makeGraph = (blendMode: string): Graph => ({
+        nodes: [
+          { id: "a", type: "Circle", shape: "circle", x: 0, y: 0, props: defaultProps("Circle") },
+          { id: "trail", type: "Trail", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Trail"), decay: 88, blur: 2, blendMode } },
+        ],
+        connections: [{ id: "c1", from: "a", to: "trail", property: "input" }],
+      });
+      const frame = { time: 0, width: 640, height: 360, pointer: { x: 0, y: 0 }, playing: true };
+      const renderer = new SceneRenderer();
+      const target = makeCanvas() as unknown as HTMLCanvasElement;
+      const targetCtx = target.getContext("2d")!;
+
+      const gAdd = makeGraph("add");
+      renderer.render(targetCtx, gAdd, new GraphEvaluator().evaluate(gAdd, frame), frame, true);
+      expect(contextOptions.some((opts) => opts?.colorType === "float16")).toBe(true);
+      expect(fillRectOps).not.toContain("destination-out");
+      expect(drawOps.some((d) => d.filter === "blur(2px)")).toBe(false);
+
+      // Second frame in same mode blends previous ping-pong buffer in one pass with alpha=decay and blur=2px.
+      drawOps.length = 0;
+      renderer.render(targetCtx, gAdd, new GraphEvaluator().evaluate(gAdd, frame), frame, true);
+      const decayPass = drawOps.find((d) => d.filter === "blur(2px)");
+      expect(decayPass).toMatchObject({ alpha: 0.88, op: "source-over", filter: "blur(2px)" });
+      expect(fillRectOps).not.toContain("destination-out");
+
+      // Switching from unclamped "add" to bounded "screen" drops history cleanly.
+      drawOps.length = 0;
+      const gScreen = makeGraph("screen");
+      renderer.render(targetCtx, gScreen, new GraphEvaluator().evaluate(gScreen, frame), frame, true);
+      expect(drawOps.some((d) => d.filter === "blur(2px)")).toBe(false);
+
+      // Frame 2 in "screen" resumes history decay.
+      drawOps.length = 0;
+      renderer.render(targetCtx, gScreen, new GraphEvaluator().evaluate(gScreen, frame), frame, true);
+      expect(drawOps.some((d) => d.filter === "blur(2px)" && d.alpha === 0.88)).toBe(true);
+
+      // Resizing drops history cleanly.
+      drawOps.length = 0;
+      const resizedFrame = { ...frame, width: 800, height: 450 };
+      renderer.render(targetCtx, gScreen, new GraphEvaluator().evaluate(gScreen, resizedFrame), resizedFrame, true);
+      expect(drawOps.some((d) => d.filter === "blur(2px)")).toBe(false);
     } finally {
       if (prevDocument === undefined) vi.unstubAllGlobals();
       else vi.stubGlobal("document", prevDocument);

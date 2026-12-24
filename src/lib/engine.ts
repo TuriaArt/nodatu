@@ -1081,11 +1081,21 @@ interface Placement {
   s: number;
 }
 
+function getFloat2dContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  try {
+    const ctx = canvas.getContext("2d", { colorType: "float16" } as CanvasRenderingContext2DSettings);
+    if (ctx) return ctx;
+  } catch {
+    /* Fallback to standard 8-bit 2D context when float16 is unsupported. */
+  }
+  return canvas.getContext("2d");
+}
+
 export class SceneRenderer {
   private pool: HTMLCanvasElement[] = [];
   private poolIndex = 0;
   private postBuffers = new Map<string, { a: HTMLCanvasElement; b: HTMLCanvasElement; flip: boolean }>();
-  private trails = new Map<string, HTMLCanvasElement>();
+  private trails = new Map<string, { a: HTMLCanvasElement; b: HTMLCanvasElement; flip: boolean; lastMode: string }>();
   private images = new Map<string, HTMLImageElement>();
   private particleImageCache = new WeakMap<HTMLImageElement, ParticleImage | null>();
   private videos = new Map<string, HTMLVideoElement>();
@@ -1108,6 +1118,7 @@ export class SceneRenderer {
     for (const image of this.images.values()) image.onload = null;
     this.videos.clear();
     this.images.clear();
+    this.trails.clear();
     this.noiseCache.clear();
   }
 
@@ -1245,21 +1256,6 @@ export class SceneRenderer {
     return { c, g };
   }
 
-  private persistent(store: Map<string, HTMLCanvasElement>, key: string, W: number, H: number): HTMLCanvasElement {
-    let c = store.get(key);
-    if (!c) {
-      c = document.createElement("canvas");
-      store.set(key, c);
-    }
-    const w = Math.max(1, Math.round(W));
-    const h = Math.max(1, Math.round(H));
-    if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-    }
-    return c;
-  }
-
   private renderLayer(fig: Figure, W: number, H: number, frame: FrameContext): HTMLCanvasElement {
     const { c, g } = this.layer(W, H);
     this.draw(g, fig, W, H, frame);
@@ -1331,7 +1327,7 @@ export class SceneRenderer {
         const l = L();
         if (!l) return;
         const radius = clamp(P.radius ?? 0, 0, 100);
-        const scale = radius >= 8 ? 0.25 : radius >= 2 ? 0.5 : 1;
+        const scale = radius >= 4 ? Math.min(0.5, 720 / Math.max(W, H)) : 1;
         const bw = Math.max(1, Math.round(W * scale));
         const bh = Math.max(1, Math.round(H * scale));
         if (this.bloomCanvas.width !== bw || this.bloomCanvas.height !== bh) {
@@ -1346,6 +1342,7 @@ export class SceneRenderer {
         if ("filter" in highlights) highlights.filter = "none";
         highlights.clearRect(0, 0, bw, bh);
         highlights.imageSmoothingEnabled = true;
+        highlights.imageSmoothingQuality = "high";
         highlights.drawImage(l, 0, 0, bw, bh);
         try {
           const pixels = highlights.getImageData(0, 0, bw, bh);
@@ -1356,49 +1353,80 @@ export class SceneRenderer {
           this.bloomBlurCanvas.width = bw;
           this.bloomBlurCanvas.height = bh;
         }
-        const glow = this.bloomBlurCanvas.getContext("2d");
+        const glow = getFloat2dContext(this.bloomBlurCanvas);
         if (!glow) { this.blit(ctx, l); return; }
         glow.setTransform(1, 0, 0, 1, 0, 0);
         glow.globalCompositeOperation = "source-over";
         glow.globalAlpha = 1;
         glow.clearRect(0, 0, bw, bh);
-        if ("filter" in glow) glow.filter = radius > 0 ? `blur(${(radius * scale).toFixed(2)}px)` : "none";
+        glow.imageSmoothingEnabled = true;
+        glow.imageSmoothingQuality = "high";
+        const finishBlur = scale < 1 && radius > 0 ? Math.min(3.5, radius * 0.2) : 0;
+        const innerRadius = finishBlur > 0 ? Math.sqrt(Math.max(0, radius * radius - finishBlur * finishBlur)) : radius;
+        if ("filter" in glow) glow.filter = innerRadius > 0 ? `blur(${(innerRadius * scale).toFixed(2)}px)` : "none";
         glow.drawImage(this.bloomCanvas, 0, 0);
         if ("filter" in glow) glow.filter = "none";
         this.blit(ctx, l);
         ctx.save();
         ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         ctx.globalCompositeOperation = "lighter";
+        if ("filter" in ctx) ctx.filter = finishBlur > 0 ? `blur(${finishBlur.toFixed(2)}px)` : "none";
         let intensity = clamp(P.intensity ?? 0, 0, 200) / 100;
         while (intensity > 0) {
           ctx.globalAlpha = Math.min(1, intensity);
           ctx.drawImage(this.bloomBlurCanvas, 0, 0, W, H);
           intensity -= 1;
         }
+        if ("filter" in ctx) ctx.filter = "none";
         ctx.restore();
         return;
       }
       case "Trail": {
         const l = L();
         if (!l) return;
-        const buf = this.persistent(this.trails, f.id, W, H);
-        const g = buf.getContext("2d")!;
+        const w = Math.max(1, Math.round(W));
+        const h = Math.max(1, Math.round(H));
+        let entry = this.trails.get(f.id);
+        if (!entry) {
+          entry = { a: document.createElement("canvas"), b: document.createElement("canvas"), flip: false, lastMode: "" };
+          this.trails.set(f.id, entry);
+        }
+        const prev = entry.flip ? entry.b : entry.a;
+        const next = entry.flip ? entry.a : entry.b;
+        entry.flip = !entry.flip;
+        const modeName = str(T.blendMode, "screen");
+        const resized = prev.width !== w || prev.height !== h || next.width !== w || next.height !== h;
+        if (resized) {
+          prev.width = w;
+          prev.height = h;
+          next.width = w;
+          next.height = h;
+        }
+        const dropHistory = resized || (entry.lastMode === "add" && modeName !== "add");
+        entry.lastMode = modeName;
+        const g = getFloat2dContext(next);
+        if (!g) { this.blit(ctx, l); return; }
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.globalCompositeOperation = "source-over";
+        g.globalAlpha = 1;
+        if ("filter" in g) g.filter = "none";
+        g.clearRect(0, 0, w, h);
         const decay = clamp(P.decay ?? 80, 0, 100) / 100;
         const blur = clamp(P.blur ?? 0, 0, 40);
-        if (blur > 0) {
-          const history = this.layer(W, H);
-          history.g.filter = `blur(${blur}px)`;
-          history.g.drawImage(buf, 0, 0);
-          g.globalCompositeOperation = "copy";
-          g.drawImage(history.c, 0, 0);
+        if (!dropHistory && decay > 0) {
+          g.imageSmoothingEnabled = true;
+          g.imageSmoothingQuality = "high";
+          g.globalAlpha = decay;
+          if ("filter" in g) g.filter = blur > 0 ? `blur(${blur}px)` : "none";
+          g.drawImage(prev, 0, 0);
+          if ("filter" in g) g.filter = "none";
         }
-        g.globalCompositeOperation = "destination-out";
-        g.fillStyle = `rgba(0, 0, 0, ${1 - decay})`;
-        g.fillRect(0, 0, W, H);
         g.globalCompositeOperation = blendOf(T.blendMode);
         g.globalAlpha = 1;
         g.drawImage(l, 0, 0);
-        this.blit(ctx, buf);
+        g.globalCompositeOperation = "source-over";
+        this.blit(ctx, next);
         if ((P.front ?? 1) > 0.5) this.blit(ctx, l);
         return;
       }
