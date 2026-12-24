@@ -80,6 +80,9 @@ export function nodeBox(node: Pick<GraphNode, "type" | "expanded"> & { props?: G
 /** Keep multichannel cards' attached labels readable relative to their larger height. */
 export const nodeAnnotationScale = (node: Pick<GraphNode, "type">, scale: number) => isMultiOutputNode(node.type) ? Math.min(scale, 1) : scale;
 
+/** Screen-sized captions stay legible while nodes shrink, so hide them in far overview zooms. */
+export const LABEL_AUTO_HIDE_SCALE = 0.5;
+
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
   color: "цвет", fillOpacity: "заливка", strokeColor: "цвет обводки", strokeOpacity: "обводка", hue: "оттенок", saturation: "насыщенность", luminosity: "яркость", opacity: "непрозрачность",
@@ -406,6 +409,7 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
 
 interface CardProps {
   viewScale?: number;
+  showLabels?: boolean;
   node: GraphNode;
   selected: boolean;
   linkFrom: GraphNode | null;
@@ -426,6 +430,7 @@ interface CardProps {
 
 export function GraphNodeCard({
   viewScale = 1,
+  showLabels = true,
   node,
   selected,
   linkFrom,
@@ -462,6 +467,7 @@ export function GraphNodeCard({
   const revealPorts = isTarget && NODE_MAP[linkFrom?.type ?? ""]?.outputs === "number";
   const revealBlendTarget = isTarget && node.type === "Blend" && NODE_MAP[linkFrom?.type ?? ""]?.outputs === "figure";
   const visiblePorts = visiblePortsForNode(node, connections, revealPorts);
+  const showPorts = showLabels || isTarget;
 
   return (
     <div
@@ -617,7 +623,7 @@ export function GraphNodeCard({
         </div>
       )}
 
-      {visiblePorts.length > 0 && (
+      {showPorts && visiblePorts.length > 0 && (
         <div data-param-ports className="absolute z-20" style={{ left: -5 / annotationScale, top: box.h, transform: `scale(${1 / annotationScale})`, transformOrigin: "top left" }}>
           {visiblePorts.map((prop) => {
             const isConnected = connected.has(prop.name);
@@ -648,9 +654,11 @@ export function GraphNodeCard({
           })}
         </div>
       )}
-      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/20 bg-[#101313]/95 px-2 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
-        {autoLabel ?? def?.label ?? node.type}
-      </span>
+      {showLabels && (
+        <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/20 bg-[#101313]/95 px-2 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
+          {autoLabel ?? def?.label ?? node.type}
+        </span>
+      )}
     </div>
   );
 }
@@ -731,6 +739,13 @@ export function GraphEditor({
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [editingFrame, setEditingFrame] = useState<{ id: string; label: string } | null>(null);
   const [panReady, setPanReady] = useState(false);
+  const [labelsOverride, setLabelsOverride] = useState<boolean | null>(null);
+  const autoLabelsVisible = view.scale > LABEL_AUTO_HIDE_SCALE;
+  const labelsVisible = labelsOverride ?? autoLabelsVisible;
+
+  useEffect(() => {
+    if (labelsOverride !== null && labelsOverride === autoLabelsVisible) setLabelsOverride(null);
+  }, [autoLabelsVisible, labelsOverride]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -799,7 +814,10 @@ export function GraphEditor({
     }
     return result;
   }, [graph.nodes, graph.connections, hoveredTarget, activeFrom]);
-  const wireGeometries = useMemo(() => getWireGeometries(graph.connections, nodeById, offsetMap, shownPorts, view.scale), [graph.connections, nodeById, offsetMap, shownPorts, view.scale]);
+  const wireGeometries = useMemo(
+    () => getWireGeometries(graph.connections, nodeById, offsetMap, labelsVisible || hoveredTarget ? shownPorts : undefined, view.scale),
+    [graph.connections, nodeById, offsetMap, shownPorts, view.scale, labelsVisible, hoveredTarget],
+  );
 
   const toWorld = (clientX: number, clientY: number): Vec2 => {
     const root = rootRef.current;
@@ -1170,6 +1188,7 @@ export function GraphEditor({
     <div
       ref={rootRef}
       data-graph-canvas
+      data-labels-hidden={labelsVisible ? undefined : "true"}
       className="absolute inset-0 overflow-hidden bg-[#080a09] text-white"
       onPointerDown={beginCanvasPointer}
       onContextMenu={openEmptyMenu}
@@ -1287,6 +1306,8 @@ export function GraphEditor({
           const channel = channels.find((item) => item.id === (connection.channel ?? channels[0]?.id));
           const prevChannel = adjacentOutputChannel(graph, connection, -1), nextChannel = adjacentOutputChannel(graph, connection, 1);
           const arrowClass = "inline-flex items-center px-0.5 opacity-0 transition hover:!opacity-100 focus:!opacity-100 group-hover/label:opacity-60 group-focus-within/label:opacity-60 [@media(hover:none)]:opacity-60";
+          const labelVisible = labelsVisible || hoverWire === connection.id || insertionMenu?.id === connection.id;
+          if (!labelVisible) return null;
           return (
             <div
               key={`label-${connection.id}`}
@@ -1358,6 +1379,7 @@ export function GraphEditor({
           return (
             <GraphNodeCard
               viewScale={view.scale}
+              showLabels={labelsVisible}
               key={node.id}
               node={display}
               selected={selectedIds.includes(node.id)}
@@ -1552,6 +1574,17 @@ export function GraphEditor({
         <span className="h-3 w-px bg-white/10" />
         <button type="button" onClick={onFitView} className="grid h-6 w-6 place-items-center rounded text-white/60 transition hover:bg-white/10 hover:text-white" title="Показать весь граф (H)">
           <Icon name="home" size={12} />
+        </button>
+        <button
+          type="button"
+          data-toggle-labels
+          aria-label={labelsVisible ? "Скрыть подписи узлов и связей" : "Показать подписи узлов и связей"}
+          aria-pressed={labelsVisible}
+          title={labelsVisible ? "Скрыть подписи узлов и связей" : "Показать подписи узлов и связей"}
+          onClick={() => setLabelsOverride(!labelsVisible)}
+          className={`grid h-6 w-6 place-items-center rounded transition hover:bg-white/10 ${labelsVisible ? "text-[var(--accent)]" : "text-white/60 hover:text-white"}`}
+        >
+          <Icon name="type" size={12} />
         </button>
         <span role="status" aria-live="polite" className="ml-1 border-l border-white/10 px-2 font-mono text-[11px] text-white/70">
           {selectedIds.length > 0 ? `Выбрано: ${selectedIds.length}` : graph.nodes.length === 0 ? "Пусто" : `Узлов: ${graph.nodes.length}`}

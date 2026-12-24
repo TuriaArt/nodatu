@@ -39,14 +39,14 @@ describe("dynamic numeric ports", () => {
 
   it("counter-scales the label independently of graph zoom", () => {
     const card = (viewScale: number) => <GraphNodeCard viewScale={viewScale} node={target} selected={false} linkFrom={null} isTarget={false} connections={[]} {...handlers} />;
-    const { container, rerender } = render(card(0.5));
-    expect((container.querySelector("[data-node-label]") as HTMLElement).style.transform).toBe("scale(2) translateX(-50%)");
+    const { container, rerender } = render(card(0.8));
+    expect((container.querySelector("[data-node-label]") as HTMLElement).style.transform).toBe("scale(1.25) translateX(-50%)");
     rerender(card(2));
     expect((container.querySelector("[data-node-label]") as HTMLElement).style.transform).toBe("scale(0.5) translateX(-50%)");
   });
 
   it("keeps parameter badges and their wire anchors in screen coordinates and clears the bottom output", () => {
-    for (const scale of [0.5, 2.5, 3]) {
+    for (const scale of [0.8, 2.5, 3]) {
       const { container, unmount } = render(<GraphNodeCard viewScale={scale} node={target} selected={false} linkFrom={null} isTarget={false} connections={[wire("a", "rotX")]} {...handlers} />);
       const badges = container.querySelector<HTMLElement>("[data-param-ports]")!;
       const label = container.querySelector<HTMLElement>("[data-node-label]")!;
@@ -61,7 +61,7 @@ describe("dynamic numeric ports", () => {
   });
 
   it("keeps the bottom output clear when no parameter badges are shown", () => {
-    for (const scale of [0.5, 2.5, 3]) {
+    for (const scale of [0.8, 2.5, 3]) {
       const { container, unmount } = render(<GraphNodeCard viewScale={scale} node={target} selected={false} linkFrom={null} isTarget={false} connections={[]} {...handlers} />);
       const top = parseFloat(container.querySelector<HTMLElement>("[data-node-label]")!.style.top);
       expect(top).toBeGreaterThan(56 + 7);
@@ -181,5 +181,69 @@ describe("dynamic numeric ports", () => {
     const occupiedPort = container.querySelector<HTMLElement>('[data-node-id="blend"] [data-param-port="input"]')!;
     fireEvent.pointerDown(occupiedPort, { button: 0 });
     expect(onAddConnection).toHaveBeenCalledWith("c", "blend", "input3", undefined);
+  });
+
+  it("hides captions in far overview zooms while keeping icons and hover-revealed wire labels", () => {
+    const graph = {
+      nodes: [source, target],
+      connections: [wire("a", "rotX")],
+    };
+    const make = (scale: number) => (
+      <GraphEditor
+        graph={graph}
+        view={{ x: 0, y: 0, scale }}
+        onViewChange={vi.fn()}
+        onFitView={vi.fn()}
+        selectedIds={[]}
+        onSelect={vi.fn()}
+        onMoveNodes={vi.fn()}
+        onCreateFrame={vi.fn()}
+        onRenameFrame={vi.fn()}
+        onDeleteFrame={vi.fn()}
+        onToggleGroup={vi.fn()}
+        onDeleteGroup={vi.fn()}
+        onAddConnection={vi.fn()}
+        onSetConnectionProperty={vi.fn()}
+        onSetConnectionChannel={vi.fn()}
+        onDisconnect={vi.fn()}
+        onInsertWireNode={vi.fn()}
+        onOpenProperties={vi.fn()}
+        onToggleBypass={vi.fn()}
+        onToggleExpand={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDuplicateGroup={vi.fn()}
+        onReplace={vi.fn()}
+        onOpenLibraryAt={vi.fn()}
+        onRequestLibrary={vi.fn()}
+        pendingLink={null}
+        onPendingLinkChange={vi.fn()}
+        snap={false}
+        onToast={vi.fn()}
+      />
+    );
+    const { container, rerender } = render(make(0.33));
+    expect(container.querySelectorAll("[data-node-id]")).toHaveLength(2);
+    expect(container.querySelector("[data-node-glyph]")).not.toBeNull();
+    expect(container.querySelector("[data-node-label]")).toBeNull();
+    expect(container.querySelector("[data-param-port]")).toBeNull();
+    expect(container.querySelector("[data-wire-label]")).toBeNull();
+    expect(container.querySelector("[data-toggle-labels]")?.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.pointerMove(container.querySelector('[data-wire-id="a"] .wire-hit')!, { pointerType: "mouse" });
+    expect(container.querySelector('[data-wire-label="a"] [data-wire-property]')?.textContent).toBe("поворот X");
+    fireEvent.pointerLeave(container.querySelector('[data-wire-id="a"] .wire-hit')!, { pointerType: "mouse", relatedTarget: document.body });
+    expect(container.querySelector('[data-wire-label="a"]')).toBeNull();
+
+    fireEvent.click(container.querySelector("[data-toggle-labels]")!);
+    expect(container.querySelector("[data-node-label]")).not.toBeNull();
+    expect(container.querySelector("[data-param-port]")).not.toBeNull();
+    expect(container.querySelector("[data-wire-label]")).not.toBeNull();
+    fireEvent.click(container.querySelector("[data-toggle-labels]")!);
+    expect(container.querySelector("[data-node-label]")).toBeNull();
+    expect(container.querySelector("[data-wire-label]")).toBeNull();
+
+    rerender(make(0.75));
+    expect(container.querySelector("[data-node-label]")).not.toBeNull();
+    expect(container.querySelector("[data-wire-label]")).not.toBeNull();
   });
 });
