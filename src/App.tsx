@@ -1,11 +1,17 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { GraphEditor, type PendingLink } from "./components/GraphEditor";
+import { isAudioNodeType } from "./lib/audioSnapshot";
+import { adoptSelectionBypass, forgetGroupBypass, frameBypassKey, removeGroupNodes, selectionBypassKey, toggleGroupBypass, toggleNodeBypass } from "./lib/groupActions";
+import { randomizeNodes, randomizeParameters } from "./lib/randomizeSelection";
+import { randomGraph } from "./lib/randomGraph";
+import { findNodePlacement, type PlacementRect } from "./lib/nodePlacement";
+import { fitGraphToRegions, graphViewRegions, stepGraphZoom, type GraphBounds } from "./lib/graphZoom";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { GraphEditor, nodeAnnotationScale, nodeBox, type PendingLink } from "./components/GraphEditor";
 import { Icon } from "./components/Icons";
 import { NodeLibrary } from "./components/NodeLibrary";
 import { AvailableNodes } from "./components/AvailableNodes";
-import { NodeInfoPanel } from "./components/NodeInfoPanel";
 import { LayersPanel } from "./components/LayersMenu";
-import { buildLayerChains, reorderLayerGraph } from "./lib/layers";
+import { buildLayerChains, promoteNewLayers, reorderLayerGraph } from "./lib/layers";
 import { PropertiesPanel } from "./components/PropertiesPanel";
 import { RenderView } from "./components/RenderView";
 import type { RenderHandle } from "./components/GraphRenderer";
@@ -24,13 +30,19 @@ import { DocsModal } from "./components/DocsModal";
 import { AudioModal } from "./components/AudioInputModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
+import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
+import { replaceGraphNode } from "./lib/nodeReplacement";
 import { readPrefs, savePrefs } from "./lib/prefs";
 import type { UiPrefs } from "./lib/prefs";
 import { hasRenderableOutput } from "./lib/engine";
+import { useMediaAssets } from "./hooks/useMediaAssets";
+import { disposeFileAudio, syncFileAudio, unlockFileAudio } from "./lib/audioFiles";
+import { deleteMedia, isLocalMedia, saveMedia } from "./lib/mediaAssets";
 import { parseProjectImport, PROJECT_FILE_VERSION, readGraph } from "./lib/projectImport";
-import type { Connection, Graph, GraphNode, ModalName, PropDef, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
+import type { Connection, Graph, GraphNode, ModalName, PropValue, RenderSettings, Vec2, ViewState } from "./lib/types";
+import { normalizeRenderSettings } from "./lib/renderSettings";
 
 const STORAGE_KEY = "nodatu-project-v1";
 const SLOT_PREFIX = `${STORAGE_KEY}:slot:`;
@@ -94,12 +106,7 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
   }
 }
 
-function normalizeSettings(settings: Partial<RenderSettings> | undefined): RenderSettings {
-  return {
-    speed: typeof settings?.speed === "number" && Number.isFinite(settings.speed) ? Math.max(0, Math.min(3, settings.speed)) : 1,
-    transparency: Boolean(settings?.transparency),
-  };
-}
+const normalizeSettings = normalizeRenderSettings;
 
 type StoredProjectResult =
   | { status: "ok"; project: ProjectSnapshot; skipped: number }
@@ -179,57 +186,6 @@ function makeNode(type: string, x: number, y: number): GraphNode {
   };
 }
 
-function randomValue(def: PropDef) {
-  if (def.type !== "number") return def.default;
-  const min = def.min ?? 0;
-  const max = def.max ?? 100;
-  const step = def.step ?? 1;
-  const raw = min + Math.random() * Math.min(max - min, 600);
-  return Math.round(raw / step) * step;
-}
-
-function randomGraph(): Graph {
-  const sourcePool = ["Circle", "Square", "Triangle", "Polygon", "Grid", "Sphere", "Signal", "Noise", "Line", "Cube"];
-  const effectPool = ["Bloom", "Trail", "Chromatic", "Blur", "Kaleido", "3D Rotate", "Retro"];
-  const pick = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
-
-  const wave = makeNode("Wave", 90, 300);
-  wave.props.frequency = 0.2 + Math.random() * 1.2;
-  wave.props.amplitude = 80 + Math.random() * 260;
-
-  const color = makeNode("Color", 90, 470);
-  color.fill = "orange";
-  color.icon = "dot";
-  color.props.hue = Math.round(Math.random() * 360);
-
-  const sourceType = pick(sourcePool);
-  const source = makeNode(sourceType, 260, 250);
-  source.fill = "green";
-  Object.entries(source.props).forEach(([key]) => {
-    const def = NODE_MAP[sourceType]?.props.find((prop) => prop.name === key);
-    if (def && def.type === "number" && !def.hidden && Math.random() > 0.45) source.props[key] = randomValue(def);
-  });
-
-  const effectType = pick(effectPool);
-  const effect = makeNode(effectType, 470, 320);
-  const post = makeNode("Post", 640, 420);
-
-  const connections: Connection[] = [];
-  const addWire = (from: GraphNode, to: GraphNode, accent?: Connection["accent"]) => {
-    const props = compatibleProps(from.type, to.type);
-    const occupied = new Set(connections.filter((c) => c.to === to.id).map((c) => c.property));
-    const prop = props.find((item) => !occupied.has(item.name));
-    if (!prop) return;
-    connections.push({ id: `c-${from.id}-${to.id}-${prop.name}`, from: from.id, to: to.id, property: prop.name, accent });
-  };
-
-  addWire(wave, source);
-  addWire(color, source);
-  addWire(source, effect, "scene");
-  addWire(effect, post, "scene");
-
-  return { nodes: [wave, color, source, effect, post], connections };
-}
 
 export default function App() {
   const [initial] = useState(() => {
@@ -251,24 +207,25 @@ export default function App() {
   const graph = history.present;
   const [title, setTitle] = useState(initialProject?.title ?? "Lens Trails");
   const [renderSettings, setRenderSettings] = useState<RenderSettings>(() => normalizeSettings(initialProject?.settings ?? DEFAULT_RENDER));
-  const [view, setView] = useState<ViewState>(() => {
-    const width = typeof window === "undefined" ? 1440 : window.innerWidth;
-    if (width < 780) return { x: -16, y: 20, scale: 0.6 };
-    if (width < 1100) return { x: -6, y: 30, scale: 0.7 };
-    if (width < 1400) return { x: -4, y: 32, scale: 0.84 };
-    return { x: 0, y: 34, scale: 1 };
-  });
+  const [view, setView] = useState<ViewState>(() => ({ x: 0, y: 34, scale: readPrefs().baseGraphZoom }));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [replaceNodeId, setReplaceNodeId] = useState<string | null>(null);
   const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
+  useEffect(() => { if (!libraryOpen) setLibraryAnchor(null); }, [libraryOpen]);
   const [libraryFocus, setLibraryFocus] = useState(0);
-  const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
+  const [inspectorPinned, setInspectorPinned] = useState(false);
+  const [inspectorVisible, setInspectorVisible] = useState(true);
+  useEffect(() => {
+    if (inspectorPinned && selectedIds.length) setInspectId(selectedIds[selectedIds.length - 1]);
+  }, [inspectorPinned, selectedIds]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
   const [layerPreviewOrder, setLayerPreviewOrder] = useState<string[] | null>(null);
   const [layerFeedback, setLayerFeedback] = useState<{ label: string; detail: string } | null>(null);
   const [recordSignal, setRecordSignal] = useState(0);
+  const [recording, setRecording] = useState(false);
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const [modal, setModal] = useState<ModalName>(null);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
@@ -284,7 +241,21 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const clipboard = useRef<{ nodes: GraphNode[]; connections: Connection[] }>({ nodes: [], connections: [] });
   const renderRef = useRef<RenderHandle | null>(null);
-  const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(graph, layerPreviewOrder) : graph, [graph, layerPreviewOrder]);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const projectRef = useRef(projectKey);
+  projectRef.current = projectKey;
+  const mediaRevision = useRef({ graph, projectKey, value: 0 });
+  if (mediaRevision.current.graph !== graph || mediaRevision.current.projectKey !== projectKey) {
+    mediaRevision.current = { graph, projectKey, value: mediaRevision.current.value + 1 };
+  }
+  const mediaRequests = useRef(new Map<string, symbol>());
+  const { graph: mediaGraph, statuses: mediaStatuses } = useMediaAssets(graph);
+  const renderGraph = useMemo(() => layerPreviewOrder ? reorderLayerGraph(mediaGraph, layerPreviewOrder) : mediaGraph, [mediaGraph, layerPreviewOrder]);
+
+  useEffect(() => { syncFileAudio(mediaGraph, playing); }, [mediaGraph, playing]);
+  useEffect(() => () => disposeFileAudio(), []);
 
   useEffect(() => {
     if (!layerFeedback) return;
@@ -299,6 +270,41 @@ export default function App() {
   };
 
   const commit = (next: Graph) => historyDispatch({ type: "commit", next });
+
+  const attachMedia = async (nodeId: string, file: File) => {
+    if (isAudioNodeType(graphRef.current.nodes.find((node) => node.id === nodeId)?.type ?? "")) unlockFileAudio();
+    const request = Symbol();
+    mediaRequests.current.set(nodeId, request);
+    const initialGraph = graphRef.current;
+    const initialProject = projectRef.current;
+    const initialRevision = mediaRevision.current.value;
+    try {
+      const src = await saveMedia(file);
+      if (mediaRequests.current.get(nodeId) !== request) {
+        void deleteMedia(src).catch(() => undefined);
+        return;
+      }
+      mediaRequests.current.delete(nodeId);
+      // Never apply a completed asynchronous upload to a changed graph/project,
+      // including one that was changed and then restored with undo.
+      if (mediaRevision.current.value !== initialRevision || graphRef.current !== initialGraph || projectRef.current !== initialProject) {
+        void deleteMedia(src).catch(() => undefined);
+        toast("Граф изменился во время сохранения файла — выберите файл заново");
+        return;
+      }
+      commit({ ...initialGraph, nodes: initialGraph.nodes.map((node) => node.id === nodeId
+        ? { ...node, props: { ...node.props, src } } : node) });
+      toast(`Файл «${file.name}» сохранён в браузере`);
+    } catch {
+      if (mediaRequests.current.get(nodeId) !== request) return;
+      mediaRequests.current.delete(nodeId);
+      toast("Не удалось сохранить файл в браузере. Проверьте доступность хранилища и свободное место");
+    }
+  };
+  const detachMedia = (nodeId: string) => {
+    mediaRequests.current.delete(nodeId);
+    updateNodeProp(nodeId, "src", "");
+  };
 
   const snapshot = useMemo(() => ({ graph: withoutSessionMedia(graph), title, settings: renderSettings }), [graph, title, renderSettings]);
 
@@ -365,44 +371,42 @@ export default function App() {
     setProjectKey(key);
     setStorageProtection(result.skipped ? { kind: "recovered", skipped: result.skipped } : null);
     historyDispatch({ type: "load", graph: project.graph });
+    fitGraph(project.graph, uiPrefs.baseGraphZoom);
     setTitle(project.title);
     setRenderSettings(normalizeSettings(project.settings));
     setSavedAt(project.savedAt);
     setSelectedIds([]);
     setInspectId(null);
-    setInfoNodeId(null);
     setPendingLink(null);
     setModal(null);
     toast(`Открыт проект «${project.title}»`);
   };
 
-  const importProject = () => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".nod,.json,application/json";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const result = parseProjectImport(await file.text());
-        if (!result.ok) {
-          toast(`Импорт отклонён: ${result.error}`);
-          return;
-        }
-        const { graph: imported, title: importedTitle, settings } = result.project;
-        historyDispatch({ type: "load", graph: imported });
-        setTitle(importedTitle);
-        setRenderSettings(normalizeSettings(settings));
-        setSelectedIds([]);
-        setInspectId(null);
-        setInfoNodeId(null);
-        setPendingLink(null);
-        toast(`Импортирован ${file.name}`);
-      } catch {
-        toast("Не удалось прочитать файл проекта");
+  const importProject = () => importInputRef.current?.click();
+
+  const onImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = ""; // Allow selecting the same file again after an unsuccessful import.
+    if (!file) return;
+    try {
+      const result = parseProjectImport(await file.text());
+      if (!result.ok) {
+        toast(`Импорт отклонён: ${result.error}`);
+        return;
       }
-    };
-    input.click();
+      const { graph: imported, title: importedTitle, settings } = result.project;
+      historyDispatch({ type: "load", graph: imported });
+      fitGraph(imported, uiPrefs.baseGraphZoom);
+      setTitle(importedTitle);
+      setRenderSettings(normalizeSettings(settings));
+      setSelectedIds([]);
+      setInspectId(null);
+      setPendingLink(null);
+      toast(`Импортирован ${file.name}`);
+    } catch {
+      toast("Не удалось прочитать файл проекта");
+    }
   };
 
   const downloadProject = () => {
@@ -415,7 +419,9 @@ export default function App() {
       anchor.download = `${title.toLowerCase().replace(/\s+/g, "-") || "nodatu"}.nod`;
       anchor.click();
       URL.revokeObjectURL(url);
-      toast("Проект экспортирован в .nod");
+      toast(graph.nodes.some((node) => isLocalMedia(node.props.src))
+        ? ".nod не содержит локальные медиа: на другом устройстве выберите файлы заново"
+        : "Проект экспортирован в .nod");
     } catch {
       toast("Ошибка экспорта");
     }
@@ -434,34 +440,70 @@ export default function App() {
     toast("Кадр сохранён в PNG");
   };
 
-  const fitView = () => {
-    if (!graph.nodes.length) return;
-    const xs = graph.nodes.map((node) => node.x);
-    const ys = graph.nodes.map((node) => node.y);
-    const minX = Math.min(...xs) - 70;
-    const maxX = Math.max(...xs) + 70;
-    const minY = Math.min(...ys) - 70;
-    const maxY = Math.max(...ys) + 70;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const scale = Math.max(0.38, Math.min(1.1, Math.min((width - 140) / (maxX - minX), (height - 190) / (maxY - minY))));
-    setView({
-      scale,
-      x: (width - (maxX - minX) * scale) / 2 - minX * scale,
-      y: (height - (maxY - minY) * scale) / 2 - minY * scale,
+  const fitContent = (bounds: GraphBounds, preserveVisible: boolean, maxScale = 3) => {
+    const canvas = document.querySelector<HTMLElement>("[data-graph-canvas]");
+    const rect = canvas?.getBoundingClientRect();
+    const width = rect?.width || window.innerWidth, height = rect?.height || window.innerHeight;
+    const left = rect?.left ?? 0, top = rect?.top ?? 0;
+    const viewport = { left: 16, top: 72, right: Math.max(48, width - 16), bottom: Math.max(104, height - 28) };
+    const obstacles: GraphBounds[] = [];
+    document.querySelectorAll<HTMLElement>("[data-node-library], [data-render-view] > .render-window, [data-properties], [data-layers-panel]").forEach((element) => {
+      const r = element.getBoundingClientRect();
+      if (r.width && r.height) obstacles.push({ left: r.left - left - 8, top: r.top - top - 8, right: r.right - left + 8, bottom: r.bottom - top + 8 });
+    });
+    const regions = graphViewRegions(viewport, obstacles);
+    const result = fitGraphToRegions(bounds, regions.length ? regions : [viewport], view, preserveVisible ? view.scale : maxScale, preserveVisible);
+    setView(result.view);
+    return { view: result.view, fits: regions.length > 0 && result.fits };
+  };
+
+  const fitGraph = (content: Graph, maxScale = 3, fixedScale = false) => {
+    if (!content.nodes.length) return;
+    let scale = maxScale;
+    for (let i = 0; i < 12; i++) {
+      const bounds = {
+        left: Math.min(...content.nodes.map((node) => node.x - Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))))),
+        right: Math.max(...content.nodes.map((node) => node.x + Math.max(nodeBox(node).w / 2 + 90, ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))))),
+        top: Math.min(...content.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
+        bottom: Math.max(...content.nodes.map((node) => {
+          const connected = new Set(content.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+          const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+          return node.y + nodeBox(node).h / 2 + Math.max(90, (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
+        })),
+      };
+      const result = fitContent(bounds, false, maxScale);
+      if (fixedScale && result.view.scale !== maxScale) {
+        const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+        setView({ scale: maxScale, x: result.view.x + cx * (result.view.scale - maxScale), y: result.view.y + cy * (result.view.scale - maxScale) });
+        break;
+      }
+      if (result.view.scale >= scale) {
+        if (!result.fits) toast("Весь граф не помещается в доступной области при минимальном масштабе 25%");
+        break;
+      }
+      scale = result.view.scale;
+    }
+  };
+  const fitView = () => fitGraph(graph);
+
+  useEffect(() => {
+    if (initialProject) fitGraph(initialProject.graph, uiPrefs.baseGraphZoom);
+    // Only the initial load is handled here; subsequent opens fit their own graph.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const zoomBy = (direction: 1 | -1) => {
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    setView((current) => {
+      const scale = stepGraphZoom(current.scale, direction);
+      const worldX = (cx - current.x) / current.scale;
+      const worldY = (cy - current.y) / current.scale;
+      return { scale, x: cx - worldX * scale, y: cy - worldY * scale };
     });
   };
 
-  const zoomBy = (factor: number) => {
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight / 2;
-    const scale = Math.max(0.32, Math.min(1.9, view.scale * factor));
-    const worldX = (cx - view.x) / view.scale;
-    const worldY = (cy - view.y) / view.scale;
-    setView({ scale, x: cx - worldX * scale, y: cy - worldY * scale });
-  };
-
-  const connectionFor = (from: GraphNode, to: GraphNode, property?: string): Connection | null => {
+  const connectionFor = (from: GraphNode, to: GraphNode, property?: string, channel?: string): Connection | null => {
     const options = compatibleProps(from.type, to.type);
     const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
     const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
@@ -471,15 +513,16 @@ export default function App() {
       from: from.id,
       to: to.id,
       property: prop.name,
+      ...(NODE_MAP[from.type]?.outputChannels?.length ? { channel: NODE_MAP[from.type].outputChannels!.some((item) => item.id === channel) ? channel : NODE_MAP[from.type].outputChannels![0].id } : {}),
       accent: NODE_MAP[from.type]?.outputs === "figure" ? "scene" : undefined,
     };
   };
 
-  const addConnection = (fromId: string, toId: string, property?: string) => {
+  const addConnection = (fromId: string, toId: string, property?: string, channel?: string) => {
     const from = graph.nodes.find((node) => node.id === fromId);
     const to = graph.nodes.find((node) => node.id === toId);
     if (!from || !to) return;
-    const connection = connectionFor(from, to, property);
+    const connection = connectionFor(from, to, property, channel);
     if (!connection) {
       toast(`Нет свободного совместимого входа у ${NODE_MAP[to.type]?.label ?? to.type}`);
       return;
@@ -497,31 +540,68 @@ export default function App() {
   const addNode = (type: string) => {
     const def = NODE_MAP[type];
     if (!def) return;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const screenX = width >= 1000 ? Math.min(310, width * 0.22) : width * 0.32;
-    const screenY = width < 780 ? height * 0.84 : height * 0.68;
-    const spread = (graph.nodes.length % 4) * 58;
+    if (replaceNodeId) {
+      const previous = graph.nodes.find((item) => item.id === replaceNodeId);
+      if (!previous) { setReplaceNodeId(null); return; }
+      const node = makeNode(type, previous.x, previous.y);
+      const result = replaceGraphNode(graph, replaceNodeId, node);
+      if (!result) return;
+      commit(promoteNewLayers(result.graph, [node.id]));
+      setSelectedIds([node.id]);
+      if (inspectId === replaceNodeId) { setInspectId(node.id); setInspectorVisible(true); }
+      if (activeLayerId === replaceNodeId) setActiveLayerId(null);
+      setReplaceNodeId(null);
+      setLibraryOpen(false);
+      toast(result.detached ? `Узел заменён · отключено связей: ${result.detached}` : "Узел заменён · связи сохранены");
+      return;
+    }
     const target = pendingLink ? graph.nodes.find((item) => item.id === pendingLink.from) : undefined;
     const suggestion = target && pendingLink ? nodeSuggestions(target, graph, pendingLink.direction ?? "output").find((item) => item.def.type === type) : undefined;
-    const anchor = libraryAnchor ?? (target && suggestion?.flow === "into"
-      ? { x: Math.max(60, target.x - 180), y: target.y + 110 }
-      : pendingLink
-      ? { x: pendingLink.point.x, y: pendingLink.point.y }
-      : {
-          x: (screenX + spread - view.x) / view.scale,
-          y: (screenY + (graph.nodes.length % 2) * 52 - view.y) / view.scale,
+    let anchor: Vec2 | null = libraryAnchor;
+    if (!anchor) {
+      const root = document.querySelector<HTMLElement>("[data-graph-canvas]");
+      const bounds = root?.getBoundingClientRect();
+      const left = bounds?.left ?? 0, top = bounds?.top ?? 0;
+      const width = bounds?.width || window.innerWidth, height = bounds?.height || window.innerHeight;
+      const elements = new Map([...document.querySelectorAll<HTMLElement>("[data-node-id]")].map((element) => [element.dataset.nodeId, element]));
+      const sceneNodes: PlacementRect[] = [];
+      const nodes: PlacementRect[] = graph.nodes.map((existing) => {
+        const w = nodeBox(existing).w * view.scale;
+        const h = nodeBox(existing).h * view.scale;
+        const x = existing.x * view.scale + view.x, y = existing.y * view.scale + view.y;
+        const body = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
+        sceneNodes.push(body);
+        const full = { ...body, bottom: body.bottom + 26 };
+        elements.get(existing.id)?.querySelectorAll<HTMLElement>("[data-node-label], [data-param-ports]").forEach((element) => {
+          const rect = element.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            full.left = Math.min(full.left, rect.left - left); full.right = Math.max(full.right, rect.right - left);
+            full.top = Math.min(full.top, rect.top - top); full.bottom = Math.max(full.bottom, rect.bottom - top);
+          }
         });
-    let addY = anchor.y;
-    while (graph.nodes.some((existing) => Math.abs(existing.x - anchor.x) < 76 && Math.abs(existing.y - addY) < 76)) addY += 84;
-    const node = makeNode(type, Math.round(anchor.x), Math.round(addY));
+        return full;
+      });
+      const panels: PlacementRect[] = [{ left: 0, top: 0, right: width, bottom: Math.min(64, height) }];
+      document.querySelectorAll<HTMLElement>("[data-node-library], [data-render-view] > .render-window, [data-properties], [data-layers-panel]").forEach((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) panels.push({ left: rect.left - left, top: rect.top - top, right: rect.right - left, bottom: rect.bottom - top });
+      });
+      const requested = pendingLink && (target && suggestion?.flow === "into" ? { x: target.x - 180, y: target.y + 110 } : pendingLink.point);
+      const preferred = requested ? { x: requested.x * view.scale + view.x, y: requested.y * view.scale + view.y } : undefined;
+      const newBox = nodeBox({ type, expanded: false });
+      const nodeWidth = Math.max(newBox.w * view.scale, def.label.length * 8 + 16);
+      const position = findNodePlacement({ width, height, scale: view.scale, nodes, sceneNodes, panels, nodeWidth, nodeHeight: newBox.h * view.scale, labelHeight: 26, preferred });
+      if (!position) { toast("Нет свободного места в видимой области — переместите панели или уменьшите масштаб"); return; }
+      anchor = { x: (position.x - view.x) / view.scale, y: (position.y - view.y) / view.scale };
+    }
+    const node = makeNode(type, anchor.x, anchor.y);
     let next: Graph = { ...graph, nodes: [...graph.nodes, node] };
     let connected = false;
     if (pendingLink) {
       if (target && suggestion) {
         const connection = suggestion.flow === "into"
           ? connectionFor(node, target, suggestion.property)
-          : connectionFor(target, node, suggestion.property);
+          : connectionFor(target, node, suggestion.property, pendingLink.channel);
         if (connection) {
           next = { ...next, connections: [...next.connections, connection] };
           connected = true;
@@ -529,11 +609,28 @@ export default function App() {
       }
       setPendingLink(null);
     }
-    commit(next);
+    commit(promoteNewLayers(next, [node.id]));
     setSelectedIds([node.id]);
     setInspectId(null);
+    if (libraryAnchor) setLibraryOpen(false);
     setLibraryAnchor(null);
     toast(connected ? `${def.label} добавлен и подключён` : `${def.label} добавлен в граф`);
+  };
+
+  const insertWireNode = (connectionId: string, type: string) => {
+    const wire = graph.connections.find((item) => item.id === connectionId);
+    const from = wire && graph.nodes.find((node) => node.id === wire.from);
+    const to = wire && graph.nodes.find((node) => node.id === wire.to);
+    if (!wire || !from || !to || !NODE_MAP[type]) return;
+    const node = makeNode(type, (from.x + to.x) / 2, (from.y + to.y) / 2);
+    const next = insertIntoWire(graph, connectionId, node);
+    if (!next) { toast("Этот узел нельзя вставить в связь"); return; }
+    commit(promoteNewLayers(next, [node.id]));
+    recordWireInsertion(type);
+    setSelectedIds([node.id]);
+    setInspectId(node.id);
+    setInspectorVisible(true);
+    toast(`${NODE_MAP[type].label} вставлен в связь`);
   };
 
   const setConnectionProperty = (id: string, property: string) => {
@@ -542,6 +639,16 @@ export default function App() {
     if (property === connection.property || !availableConnectionProps(graph, connection).some((prop) => prop.name === property)) return;
     commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property } : item)) });
     toast(`Связь управляет: ${property}`);
+  };
+
+  const setConnectionChannel = (id: string, channel: string) => {
+    const connection = graph.connections.find((item) => item.id === id);
+    const from = connection && graph.nodes.find((node) => node.id === connection.from);
+    const target = connection && graph.nodes.find((node) => node.id === connection.to);
+    const output = from && NODE_MAP[from.type]?.outputChannels?.find((item) => item.id === channel);
+    const input = target && NODE_MAP[target.type]?.props.find((item) => item.name === connection?.property);
+    if (!connection || !output || !input || output.type !== input.type || connection.channel === channel) return;
+    commit({ ...graph, connections: graph.connections.map((item) => item.id === id ? { ...item, channel } : item) });
   };
 
   const disconnect = (id: string) => {
@@ -561,21 +668,13 @@ export default function App() {
       nodes: graph.nodes.map((node) => {
         if (node.id !== nodeId) return node;
         const props = { ...node.props, [name]: value };
-        if (name === "zindex" && props._layerOrder !== undefined) props._layerOrder = value;
-        if (node.type === "Video") {
-          if (name === "autoplay" && value === true) props.muted = true;
-          if (name === "muted" && value === false && node.props.autoplay === true) props.autoplay = false;
-        }
         return { ...node, props };
       }),
     });
   };
 
   const toggleBypass = (nodeId: string) => {
-    commit({
-      ...graph,
-      nodes: graph.nodes.map((node) => (node.id === nodeId ? { ...node, bypassed: !node.bypassed } : node)),
-    });
+    commit(toggleNodeBypass(graph, nodeId));
   };
 
   /** Double-click on a node toggles between the compact circle and the labelled card. */
@@ -588,10 +687,7 @@ export default function App() {
 
   const deleteNodes = (ids: string[]) => {
     if (!ids.length) return;
-    commit({
-      nodes: graph.nodes.filter((node) => !ids.includes(node.id)),
-      connections: graph.connections.filter((connection) => !ids.includes(connection.from) && !ids.includes(connection.to)),
-    });
+    commit(removeGroupNodes(graph, ids));
     setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
     if (inspectId && ids.includes(inspectId)) setInspectId(null);
     if (pendingLink && ids.includes(pendingLink.from)) setPending(null);
@@ -608,10 +704,51 @@ export default function App() {
     copy.fill = node.fill;
     copy.size = node.size;
     copy.props = { ...node.props };
-    commit({ ...graph, nodes: [...graph.nodes, copy] });
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, copy] }, [copy.id]));
     setSelectedIds([copy.id]);
     setInspectId(copy.id);
     toast("Узел дублирован");
+  };
+
+  const duplicateGroup = (ids: string[]) => {
+    const members = graph.nodes.filter((node) => ids.includes(node.id));
+    if (!members.length) return;
+    // Account for labels in screen pixels, including any zoom-out needed to fit both areas.
+    const top = Math.min(...members.map((node) => node.y - nodeBox(node).h / 2)) - 28 - 32;
+    const frameLeft = Math.min(...members.map((node) => node.x - nodeBox(node).w / 2)) - 28;
+    const frameRight = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + 28;
+    let scale = view.scale, dy = 0, fits = true;
+    for (let i = 0; i < 12; i++) {
+      const bottom = Math.max(...members.map((node) => {
+        const bodyBottom = node.y + nodeBox(node).h / 2;
+        const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
+        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+        return Math.max(bodyBottom + 28, bodyBottom + (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
+      }));
+      dy = bottom - top + 16;
+      const left = Math.min(frameLeft - 8, ...members.map((node) => node.x - ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))));
+      const right = Math.max(frameRight + 8, frameLeft + 260, ...members.map((node) => node.x + ((NODE_MAP[node.type]?.label.length ?? 12) * 8 + 16) / (2 * nodeAnnotationScale(node, scale))));
+      const result = fitContent({ left, right, top, bottom: bottom + dy }, true);
+      fits = result.fits;
+      if (result.view.scale >= scale) break;
+      scale = result.view.scale;
+    }
+    const map = new Map<string, string>();
+    const copies = members.map((node) => {
+      const id = makeNode(node.type, node.x, node.y + dy).id;
+      map.set(node.id, id);
+      return { ...node, id, y: node.y + dy, props: { ...node.props } };
+    });
+    for (const copy of copies) {
+      if (copy.type === "Audio Analysis" && typeof copy.props._audioSource === "string" && map.has(copy.props._audioSource)) copy.props._audioSource = map.get(copy.props._audioSource)!;
+    }
+    const wires = graph.connections.filter((wire) => map.has(wire.from) && map.has(wire.to)).map((wire) => ({
+      ...wire, id: `c-${map.get(wire.from)}-${map.get(wire.to)}-${wire.id}`, from: map.get(wire.from)!, to: map.get(wire.to)!,
+    }));
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...copies], connections: [...graph.connections, ...wires] }, copies.map((node) => node.id)));
+    setSelectedIds(copies.map((node) => node.id));
+    if (!inspectorPinned) setInspectId(null);
+    toast(fits ? `Дублировано узлов: ${copies.length}` : "Области не помещаются целиком в доступной области при минимальном масштабе 25%");
   };
 
   const copySelection = () => {
@@ -632,24 +769,30 @@ export default function App() {
     }
     const idMap = new Map<string, string>();
     const nodes = clipboard.current.nodes.map((node) => {
-      const copy = makeNode(node.type, node.x + 38, node.y + 38);
-      copy.shape = node.shape;
-      copy.icon = node.icon;
-      copy.fill = node.fill;
-      copy.size = node.size;
-      copy.props = { ...node.props };
+      const copy = { ...node, id: makeNode(node.type, node.x + 38, node.y + 38).id, x: node.x + 38, y: node.y + 38, props: { ...node.props } };
       idMap.set(node.id, copy.id);
       return copy;
     });
+    for (const node of nodes) {
+      if (node.type === "Audio Analysis" && typeof node.props._audioSource === "string" && idMap.has(node.props._audioSource)) node.props._audioSource = idMap.get(node.props._audioSource)!;
+    }
     const connections = clipboard.current.connections.map((connection) => ({
       ...connection,
       id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       from: idMap.get(connection.from) ?? connection.from,
       to: idMap.get(connection.to) ?? connection.to,
     }));
-    commit({ nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] });
+    commit(promoteNewLayers({ ...graph, nodes: [...graph.nodes, ...nodes], connections: [...graph.connections, ...connections] }, nodes.map((node) => node.id)));
     setSelectedIds(nodes.map((node) => node.id));
     toast("Вставлено из буфера");
+  };
+
+  const openPinnedLibrary = () => {
+    setLibraryAnchor(null);
+    setReplaceNodeId(null);
+    setPending(null);
+    setLibraryOpen(true);
+    setLibraryFocus((value) => value + 1);
   };
 
   const newProject = () => {
@@ -687,6 +830,7 @@ export default function App() {
     setProjectKey(newKey);
     setStorageProtection(null);
     historyDispatch({ type: "load", graph: starter });
+    fitGraph(starter, uiPrefs.baseGraphZoom, true);
     setTitle("Untitled project");
     setRenderSettings(DEFAULT_RENDER);
     setSelectedIds([]);
@@ -698,12 +842,27 @@ export default function App() {
   };
 
   const randomize = () => {
-    commit(randomGraph());
+    const generated = randomGraph(makeNode);
+    commit(generated);
+    fitGraph(generated, uiPrefs.baseGraphZoom);
     setSelectedIds([]);
     setInspectId(null);
     setPending(null);
-    setRenderSettings({ speed: 0.5 + Math.random() * 1.6, transparency: false });
+    setRenderSettings({ ...DEFAULT_RENDER, speed: 0.5 + Math.random() * 1.6 });
     toast("Граф изменён — Ctrl+Z отменит");
+  };
+
+  const randomParameters = () => {
+    const result = randomizeParameters(graph, selectedIds);
+    commit(result.graph);
+    toast(result.skipped ? `Параметры изменены; модуляторов положения пропущено: ${result.skipped}` : "Параметры изменены");
+  };
+
+  const randomNodes = () => {
+    const result = randomizeNodes(graph, selectedIds, makeNode);
+    if (!result.replaced) { toast("Нет подходящих узлов для замены"); return; }
+    commit(result.graph);
+    toast(`Заменено узлов: ${result.replaced}${result.detached ? ` · несовместимых связей удалено: ${result.detached}` : ""}`);
   };
 
   const applyTemplate = (template: Template) => {
@@ -724,23 +883,17 @@ export default function App() {
     const chain = layerChains.find((item) => item.id === activeLayerId);
     if (!chain || ids.length !== chain.nodes.length || !ids.every((id) => chain.nodes.includes(id))) setActiveLayerId(null);
     setSelectedIds(ids);
-    if (!ids.length) setInspectId(null);
+    if (!ids.length && !inspectorPinned) setInspectId(null);
   };
 
   const openProperties = (id: string) => {
-    setInfoNodeId(null);
     setInspectId(id);
-    setSelectedIds((current) => (current.includes(id) ? current : [id]));
-  };
-
-  const openInfo = (id: string) => {
-    setInspectId(null);
-    setInfoNodeId(id);
+    setInspectorVisible(true);
     setSelectedIds((current) => (current.includes(id) ? current : [id]));
   };
 
   const openSelectedParams = () => {
-    const id = selectedIds[selectedIds.length - 1] ?? inspectId ?? infoNodeId ?? null;
+    const id = selectedIds[selectedIds.length - 1] ?? inspectId ?? null;
     if (!id) {
       toast("Сначала выделите узел на поле");
       return;
@@ -762,7 +915,6 @@ export default function App() {
     setActiveLayerId(id);
     setSelectedIds(chain.nodes);
     setInspectId(null);
-    setInfoNodeId(null);
   };
 
   const showLayerFeedback = (id: string, order = layerChains.map((chain) => chain.id), patch: Record<string, PropValue> = {}) => {
@@ -800,6 +952,7 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
       if (event.key === "Escape") {
+        if (replaceNodeId) { setReplaceNodeId(null); setLibraryOpen(false); return; }
         if (presenting) {
           setPresenting(false);
           return;
@@ -808,10 +961,9 @@ export default function App() {
           setLayersOpen(false);
           return;
         }
-        if (modal || inspectId || infoNodeId) {
+        if (modal || inspectId) {
           setModal(null);
-          setInspectId(null);
-          setInfoNodeId(null);
+          if (inspectorPinned) setInspectorVisible(false); else setInspectId(null);
           return;
         }
         if (pendingLink) {
@@ -830,19 +982,18 @@ export default function App() {
       if (modal || presenting) return;
       if (modifier && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        historyDispatch({ type: event.shiftKey ? "redo" : "undo" });
+        if (!recording) historyDispatch({ type: event.shiftKey ? "redo" : "undo" });
         return;
       }
       if (modifier && event.key.toLowerCase() === "y") {
         event.preventDefault();
-        historyDispatch({ type: "redo" });
+        if (!recording) historyDispatch({ type: "redo" });
         return;
       }
-      if (typing) return;
+      if (typing && !(event.key === "Tab" && libraryAnchor && target?.closest("[data-node-library]"))) return;
       if (event.key === "Tab" && !modifier) {
         event.preventDefault();
-        setLibraryOpen(true);
-        setLibraryFocus((value) => value + 1);
+        openPinnedLibrary();
         return;
       }
       if (modifier && event.key.toLowerCase() === "e") {
@@ -855,18 +1006,18 @@ export default function App() {
         setModal("dashboard");
         return;
       }
-      if (modifier && event.key.toLowerCase() === "x") {
+      if (modifier && (event.code === "KeyX" || event.key.toLowerCase() === "x")) {
         event.preventDefault();
         copySelection();
         if (selectedIds.length) deleteNodes(selectedIds);
         return;
       }
-      if (modifier && event.key.toLowerCase() === "c") {
+      if (modifier && (event.code === "KeyC" || event.key.toLowerCase() === "c")) {
         event.preventDefault();
         copySelection();
         return;
       }
-      if (modifier && event.key.toLowerCase() === "v") {
+      if (modifier && (event.code === "KeyV" || event.key.toLowerCase() === "v")) {
         event.preventDefault();
         pasteSelection();
         return;
@@ -890,11 +1041,11 @@ export default function App() {
         return;
       }
       if (event.key === "+" || event.key === "=") {
-        zoomBy(1.15);
+        zoomBy(1);
         return;
       }
       if (event.key === "-") {
-        zoomBy(1 / 1.15);
+        zoomBy(-1);
         return;
       }
       if ((event.key === "i" || event.key === "I") && selectedIds[0]) {
@@ -904,6 +1055,18 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
+
+  useEffect(() => {
+    if (!replaceNodeId) return;
+    const cancel = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest("[data-node-library], [data-replace-node]")) {
+        setReplaceNodeId(null);
+        setLibraryOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", cancel, true);
+    return () => document.removeEventListener("pointerdown", cancel, true);
+  }, [replaceNodeId]);
 
   const inspected = inspectId ? graph.nodes.find((node) => node.id === inspectId) ?? null : null;
   const connectedInputs = useMemo(() => {
@@ -916,21 +1079,45 @@ export default function App() {
           property: connection.property,
           connectionId: connection.id,
           fromLabel: from ? NODE_MAP[from.type]?.label ?? from.type : "node",
+          channelLabel: from && NODE_MAP[from.type]?.outputChannels?.find((channel) => channel.id === (connection.channel ?? NODE_MAP[from.type].outputChannels?.[0]?.id))?.label,
+          previousChannel: adjacentOutputChannel(graph, connection, -1),
+          nextChannel: adjacentOutputChannel(graph, connection, 1),
+          previous: adjacentConnectionProperty(graph, connection, -1),
+          next: adjacentConnectionProperty(graph, connection, 1),
         };
       });
   }, [graph.connections, graph.nodes, inspected]);
 
+  const [propertiesRect, setPropertiesRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const updatePropertiesRect = useCallback((rect: { left: number; top: number; width: number; height: number } | null) => {
+    setPropertiesRect((previous) => previous && rect && previous.left === rect.left && previous.top === rect.top && previous.width === rect.width && previous.height === rect.height ? previous : rect);
+  }, []);
+
   const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
-  const renderVisible = hasRenderableOutput(graph);
+  const renderVisible = hasRenderableOutput(graph) || Boolean(
+    (graph.groupBypasses?.length || graph.nodes.some((node) => node.bypassed && node.bypassBeforeGroup === false))
+    && graph.nodes.some((node) => NODE_MAP[node.type]?.family === "sources" && NODE_MAP[node.type]?.outputs === "figure")
+  );
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
+      <input ref={importInputRef} type="file" accept=".nod,.json,application/json" onChange={onImportFile} data-project-import hidden />
       <GraphEditor
         graph={graph}
         view={view}
         onViewChange={setView}
+        onFitView={fitView}
         selectedIds={selectedIds}
         onSelect={onSelect}
+        onCreateFrame={(ids) => {
+          const frameId = `frame-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          const base = adoptSelectionBypass(graph, ids, frameId);
+          commit({ ...base, frames: [...(base.frames ?? []), { id: frameId, label: "Рамка", nodeIds: [...ids] }] });
+        }}
+        onRenameFrame={(id, label) => commit({ ...graph, frames: (graph.frames ?? []).map((frame) => frame.id === id ? { ...frame, label } : frame) })}
+        onDeleteFrame={(id) => commit({ ...forgetGroupBypass(graph, frameBypassKey(id)), frames: (graph.frames ?? []).filter((frame) => frame.id !== id) })}
+        onToggleGroup={(ids, frameId) => commit(toggleGroupBypass(graph, frameId ? frameBypassKey(frameId) : selectionBypassKey(ids), ids))}
+        onDeleteGroup={deleteNodes}
         onMoveNodes={(ids, dx, dy) => {
           commit({
             ...graph,
@@ -939,15 +1126,18 @@ export default function App() {
         }}
         onAddConnection={addConnection}
         onSetConnectionProperty={setConnectionProperty}
+        onSetConnectionChannel={setConnectionChannel}
         onDisconnect={disconnect}
+        onInsertWireNode={insertWireNode}
         onOpenProperties={openProperties}
-        onOpenInfo={openInfo}
         onToggleBypass={toggleBypass}
         onToggleExpand={toggleExpand}
         onDuplicate={duplicateNode}
-        onDeleteNode={(id) => deleteNodes([id])}
+        onDuplicateGroup={duplicateGroup}
+        onReplace={(id) => { setPending(null); setLibraryAnchor(null); setReplaceNodeId(id); setLibraryOpen(true); setLibraryFocus((value) => value + 1); }}
         onOpenLibraryAt={(world) => {
           setPendingLink(null);
+          setReplaceNodeId(null);
           setLibraryAnchor(world);
           setLibraryOpen(true);
           setLibraryFocus((value) => value + 1);
@@ -958,17 +1148,21 @@ export default function App() {
         snap={snap}
         editorBackground={uiPrefs.background}
         editorBgImage={uiPrefs.bgImage}
+        propertiesRect={propertiesRect}
         selectionLabel={activeLayer ? `${activeLayer.label} · ${activeLayer.blend} · ${activeLayer.opacity}%` : null}
         onToast={toast}
       />
 
       <RenderView
         graph={renderGraph}
+        previewFrame={uiPrefs.previewFrame}
+        onPreviewFrameChange={(previewFrame) => setUiPrefs((prefs) => ({ ...prefs, previewFrame }))}
         visible={renderVisible}
+        inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded || NODE_MAP[node.type]?.outputs === "color"))}
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
         playing={playing}
-        onTogglePlay={() => setPlaying((value) => !value)}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => isAudioNodeType(node.type) && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         title={title}
         renderRef={renderRef}
         onSnapshot={saveStill}
@@ -977,6 +1171,7 @@ export default function App() {
         onTogglePresenting={setPresenting}
         layerFeedback={layerFeedback}
         recordSignal={recordSignal}
+        onRecordingChange={setRecording}
       />
 
       {!renderVisible && !presenting && (
@@ -990,7 +1185,7 @@ export default function App() {
         title={title}
         onTitleChange={setTitle}
         playing={playing}
-        onTogglePlay={() => setPlaying((value) => !value)}
+        onTogglePlay={() => { if (!playing && graph.nodes.some((node) => isAudioNodeType(node.type) && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         layerCount={layerChains.length}
         onLayers={() => setLayersOpen((value) => !value)}
         layersOpen={layersOpen}
@@ -1035,16 +1230,22 @@ export default function App() {
         onImport={importProject}
         onExportProject={downloadProject}
         onRandomize={randomize}
-        onUndo={() => historyDispatch({ type: "undo" })}
-        onRedo={() => historyDispatch({ type: "redo" })}
-        canUndo={history.past.length > 0}
-        canRedo={history.future.length > 0}
+        onRandomParameters={randomParameters}
+        onRandomNodes={randomNodes}
+        onUndo={() => { if (!recording) historyDispatch({ type: "undo" }); }}
+        onRedo={() => { if (!recording) historyDispatch({ type: "redo" }); }}
+        canUndo={!recording && history.past.length > 0}
+        canRedo={!recording && history.future.length > 0}
+        pinnedActions={uiPrefs.pinnedActions}
+        onTogglePin={(id) => setUiPrefs((prefs) => ({ ...prefs, pinnedActions: prefs.pinnedActions.includes(id)
+          ? prefs.pinnedActions.filter((pinned) => pinned !== id) : [...prefs.pinnedActions, id] }))}
         snap={snap}
         onToggleSnap={() => {
           setSnap((value) => !value);
           toast(snap ? "Snap to grid выключена" : "Snap to grid включена");
         }}
         onHomeView={fitView}
+        onLibrary={openPinnedLibrary}
         onSettings={() => setModal("settings")}
         onShortcuts={() => setModal("shortcuts")}
         onAudio={() => setModal("audio")}
@@ -1062,10 +1263,14 @@ export default function App() {
           open={libraryOpen}
           onClose={() => {
             setLibraryOpen(false);
+            setReplaceNodeId(null);
             setPending(null);
           }}
           onAdd={(type) => addNode(type)}
+          onPinMode={libraryAnchor ? openPinnedLibrary : undefined}
           focusSignal={libraryFocus}
+          replacementMode={Boolean(replaceNodeId)}
+          replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
         />
       )}
 
@@ -1078,20 +1283,6 @@ export default function App() {
         };
         return <AvailableNodes fromNode={fromNode} graph={graph} direction={pendingLink.direction ?? "output"} anchor={anchor} onClose={() => setPending(null)} onAdd={(type) => addNode(type)} />;
       })()}
-      {!libraryOpen && (
-        <button
-          type="button"
-          onClick={() => {
-            setLibraryOpen(true);
-            setLibraryFocus((value) => value + 1);
-          }}
-          className="fixed bottom-3 right-3 z-[60] flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-[#141716]/95 px-3 text-[13px] text-white/70 shadow-xl backdrop-blur transition hover:border-[var(--accent)]/35 hover:text-white"
-        >
-          <Icon name="plus" size={12} />
-          Узлы
-          <span className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-white/35">Tab</span>
-        </button>
-      )}
 
 
       <button
@@ -1102,27 +1293,29 @@ export default function App() {
         Есть отзыв?_
       </button>
 
-      {inspected && (
+      {inspected && inspectorVisible && (
         <PropertiesPanel
           node={inspected}
+          audioSources={graph.nodes.filter((item) => item.type === "Audio")}
           position={inspectedPosition}
           connectedInputs={connectedInputs}
-          onClose={() => setInspectId(null)}
+          onClose={() => { if (inspectorPinned) setInspectorVisible(false); else setInspectId(null); }}
           onUpdate={updateNodeProp}
           onUpdateMany={updateNodeProps}
-          onToggleBypass={toggleBypass}
-          onDuplicate={duplicateNode}
           onDelete={(id) => deleteNodes([id])}
           onDisconnect={disconnect}
-          onToast={toast}
+          onAttachMedia={attachMedia}
+          onDetachMedia={detachMedia}
+          mediaStatus={typeof inspected.props.src === "string" ? mediaStatuses[inspected.props.src] : undefined}
+          pinned={inspectorPinned}
+          onTogglePin={() => setInspectorPinned((value) => !value)}
+          onSwitchConnection={setConnectionProperty}
+          onSwitchChannel={setConnectionChannel}
+          onPanelRect={updatePropertiesRect}
         />
       )}
 
-      {infoNodeId && (() => {
-        const infoNode = graph.nodes.find((node) => node.id === infoNodeId);
-        if (!infoNode) return null;
-        return <NodeInfoPanel node={infoNode} onClose={() => setInfoNodeId(null)} onOpenDocs={() => { setInfoNodeId(null); setModal("learn"); }} />;
-      })()}
+      {inspectorPinned && !inspectorVisible && inspected && <button type="button" onClick={() => setInspectorVisible(true)} className="fixed right-0 top-24 z-[65] rounded-l-md border border-white/20 bg-[#141716] p-2 text-white/75" aria-label="Открыть инспектор">Инспектор</button>}
 
       <DocsModal open={modal === "learn"} onClose={() => setModal(null)} />
       <ShortcutsModal open={modal === "shortcuts"} onClose={() => setModal(null)} />

@@ -1,7 +1,16 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
 import { NODE_MAP } from "../lib/nodes";
+import { isAudioNodeType } from "../lib/audioSnapshot";
+import { AUDIO_BANDS } from "../lib/audioAnalysis";
+import { sliderBounds } from "../lib/paramRegistry";
+import { numericResetValue, snapSliderZero } from "../lib/numericControls";
+import { rotationLabel } from "../lib/propertyLabels";
+import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
+import { bindAudioAnalyzer, bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
+import { isLocalMedia } from "../lib/mediaAssets";
+import type { MediaStatus } from "../hooks/useMediaAssets";
 import type { GraphNode, PropDef, PropValue, Vec2 } from "../lib/types";
 import { Icon } from "./Icons";
 
@@ -9,20 +18,31 @@ interface ConnectedInput {
   property: string;
   fromLabel: string;
   connectionId: string;
+  previous: string | null;
+  next: string | null;
+  channelLabel?: string;
+  previousChannel: string | null;
+  nextChannel: string | null;
 }
 
 interface PropertiesPanelProps {
   node: GraphNode;
+  audioSources: GraphNode[];
   position: Vec2;
   connectedInputs: ConnectedInput[];
   onClose: () => void;
   onUpdate: (nodeId: string, name: string, value: PropValue) => void;
   onUpdateMany?: (nodeId: string, patch: Record<string, PropValue>) => void;
-  onToggleBypass: (nodeId: string) => void;
-  onDuplicate: (nodeId: string) => void;
   onDelete: (nodeId: string) => void;
   onDisconnect: (connectionId: string) => void;
-  onToast?: (message: string) => void;
+  onAttachMedia: (nodeId: string, file: File) => void;
+  onDetachMedia: (nodeId: string) => void;
+  mediaStatus?: MediaStatus;
+  pinned: boolean;
+  onTogglePin: () => void;
+  onSwitchConnection: (id: string, property: string) => void;
+  onSwitchChannel: (id: string, channel: string) => void;
+  onPanelRect: (rect: { left: number; top: number; width: number; height: number } | null) => void;
 }
 
 const FAMILY_RU: Record<string, string> = {
@@ -32,30 +52,58 @@ const OUTPUT_RU: Record<string, string> = {
   figure: "фигура", number: "число", color: "цвет", point: "точка", text: "текст", boolean: "логическое",
 };
 const PROP_LABEL_RU: Record<string, string> = {
+  inputColor: "Входящий цвет", hueShift: "Сдвиг оттенка", saturationShift: "Сдвиг насыщенности", lightnessShift: "Сдвиг яркости",
   radius: "Радиус", side: "Сторона", x: "X", y: "Y", z: "Z", rot: "Поворот", rotX: "Поворот X", rotY: "Поворот Y", rotZ: "Поворот Z",
-  color: "Цвет", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Прозрачность", strokeWidth: "Толщина обводки",
+  color: "Цвет", fillOpacity: "Заливка, %", strokeColor: "Цвет обводки", strokeOpacity: "Обводка, %", hue: "Оттенок", saturation: "Насыщенность", luminosity: "Яркость", opacity: "Непрозрачность", strokeWidth: "Толщина обводки",
   zindex: "Порядок", frequency: "Частота", amplitude: "Амплитуда", offset: "Смещение", phase: "Фаза", increment: "Шаг", speed: "Скорость",
-  value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", threshold: "Порог", amount: "Величина", decay: "Затухание",
+  value: "Значение", min: "Минимум", max: "Максимум", intensity: "Интенсивность", sensitivity: "Чувствительность", amount: "Величина", decay: "Затухание",
   blendMode: "Режим смешивания", scale: "Масштаб", gain: "Усиление", count: "Количество", columns: "Столбцы", rows: "Строки", spacing: "Интервал",
+  input: "Вход", invert: "Инверсия", mask: "Маска", overlay: "Верхнее изображение", map: "Карта смещения", amountX: "Смещение X", amountY: "Смещение Y", fitMode: "Режим вписывания", period: "Период", harmonics: "Гармоники", roughness: "Шероховатость", exponent: "Экспонента", noiseMode: "Режим цвета", seed: "Зерно",
   size: "Размер", detail: "Детализация", width: "Ширина", height: "Высота", length: "Длина", corner: "Скругление", sides: "Стороны", fov: "Обзор",
-  loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
-  outline: "Контур", bounciness: "Упругость", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
-  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Цветов", scanlines: "Скан-линии", cc: "CC", channel: "Канал", floor: "Пол",
-  minFrequency: "Мин. частота", maxFrequency: "Макс. частота", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
+  play: "Воспроизведение", squash: "Сплющивание", loop: "Зацикливание", autoplay: "Автовоспроизведение", muted: "Без звука", front: "Спереди", useScene: "Вся сцена", backfaceCulling: "Скрытие граней",
+  outline: "Контур", wrap: "Замыкание", segments: "Сегменты", rotation: "Поворот", zoom: "Зум", blur: "Размытие",
+  falloff: "Спад", mode: "Режим", pixels: "Пиксели", colors: "Уровни на канал", scanlines: "Скан-линии", cc: "CC", channel: "Канал",
+  rate: "Частиц в секунду", lifetime: "Время жизни", spread: "Разброс направлений", gravity: "Гравитация Y", drag: "Замедление", turbulence: "Турбулентность", fadeOut: "Затухание прозрачности",
+  smooth: "Плавность", beatSensitivity: "Чувствительность ударов", beatDecay: "Затухание ударов",
+  bandPreset: "Пресет полосы", attack: "Атака", release: "Затухание", outMin: "Выход мин.", outMax: "Выход макс.", inMin: "Вход мин.", inMax: "Вход макс.", curve: "Кривая", clamp: "Ограничить",
+  waveform: "Форма волны", minFrequency: "Мин. частота", maxFrequency: "Макс. частота", gate: "Порог, %", variance: "Разброс", angle: "Угол", smoothing: "Сглаживание", mix: "Смешение",
 };
+
+
+const DOC_PAGES: Record<string, string> = {
+  "3D Rotate": "3d-rotate", "MIDI CC": "midi-cc", "ISF Parser": "isf-parser", "ISF Effect": "isf-effect-parser",
+};
+function docsUrl(type: string, family?: string): string {
+  const documented = new Set(["Circle", "Square", "Triangle", "Polygon", "Line", "Grid", "Image", "Video", "Type", "Signal", "Noise", "Cube", "Pyramid", "Sphere", "Plane", "Bouncing", "ISF Parser", "Wave", "Counter", "Number", "Color", "Point", "Mouse", "Audio", "MIDI CC", "Text", "Blur", "Chromatic", "Bloom", "Trail", "Mask", "Blend", "Kaleido", "Retro", "Displace", "3D Rotate", "ISF Effect", "Post", "Field"]);
+  const root = "https://codalin.gitbook.io/nodalin-docs";
+  if (!family || !documented.has(type)) return root;
+  return `${root}/nodes-reference/${family}/${DOC_PAGES[type] ?? type.toLowerCase().replace(/\s+/g, "-")}`;
+}
 
 function labelFor(name: string) {
   return PROP_LABEL_RU[name] ?? name.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
 }
 
-function MediaRow({ node, onUpdate, onToast }: Pick<PropertiesPanelProps, "node" | "onUpdate" | "onToast">) {
+function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }: Pick<PropertiesPanelProps, "node" | "onAttachMedia" | "onDetachMedia" | "onUpdate" | "mediaStatus">) {
   const isVideo = node.type === "Video";
+  const isAudio = isAudioNodeType(node.type);
+  const [audioStatus, setAudioStatus] = useState(() => fileAudioStatus(node.id));
+  useEffect(() => {
+    if (!isAudio) return;
+    const refresh = () => setAudioStatus(fileAudioStatus(node.id));
+    refresh();
+    return subscribeFileAudio(refresh);
+  }, [isAudio, node.id]);
   const src = typeof node.props.src === "string" ? node.props.src : "";
+  const status = !src ? (isAudio ? "живой вход" : isVideo ? "mp4 / webm" : "png / jpg / webp")
+    : isLocalMedia(src) && mediaStatus === "missing" ? "нет файла"
+    : isLocalMedia(src) && mediaStatus !== "ready" ? "загрузка файла…" : "файл подключён";
   return (
-    <div className="compact-media-row">
+    <>
+    <div className="compact-media-row" title="Файлы хранятся в этом браузере и могут быть удалены при очистке его данных. Откреплённые файлы пока не очищаются автоматически.">
       <span className="min-w-0 truncate text-[12px] text-white/65">
-        {isVideo ? "Видео" : "Изображение"}
-        <span className="ml-2 text-white/40">{src ? "файл подключён" : isVideo ? "mp4 / webm" : "png / jpg / webp"}</span>
+        {isAudio ? "Аудио" : isVideo ? "Видео" : "Изображение"}
+        <span className="ml-2 text-white/40" role={mediaStatus === "missing" ? "alert" : undefined} title={mediaStatus === "missing" ? "Файл недоступен — выберите его заново" : undefined}>{status}</span>
       </span>
       <div className="flex shrink-0 items-center gap-1">
         <label className="compact-action cursor-pointer">
@@ -63,26 +111,55 @@ function MediaRow({ node, onUpdate, onToast }: Pick<PropertiesPanelProps, "node"
           {src ? "Заменить" : "Выбрать файл"}
           <input
             type="file"
-            accept={isVideo ? "video/*" : "image/*"}
+            accept={isAudio ? "audio/*,.wav,.mp3,.flac,.ogg" : isVideo ? "video/*" : "image/*"}
             className="hidden"
-            aria-label={isVideo ? "Выбрать видеофайл" : "Выбрать изображение"}
+            aria-label={isAudio ? "Выбрать аудиофайл" : isVideo ? "Выбрать видеофайл" : "Выбрать изображение"}
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              onUpdate(node.id, "src", URL.createObjectURL(file));
-              onToast?.(`Файл «${file.name}» подключён к узлу`);
+              onAttachMedia(node.id, file);
               event.target.value = "";
             }}
           />
         </label>
         {src && (
-          <button type="button" onClick={() => onUpdate(node.id, "src", "")} className="compact-icon-button hover:text-[#ff9b9b]" title="Открепить медиа">
+          <button type="button" onClick={() => onDetachMedia(node.id)} className="compact-icon-button hover:text-[#ff9b9b]" title="Открепить медиа">
             <Icon name="trash" size={12} />
           </button>
         )}
       </div>
     </div>
+    {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
+      <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
+      {src && <button type="button" className="compact-action" onClick={() => {
+        if (node.props._audioMuted === true) { onUpdate(node.id, "_audioMuted", false); unlockFileAudio(); }
+        else if (audioStatus === "звук воспроизводится") onUpdate(node.id, "_audioMuted", true);
+        else unlockFileAudio();
+      }}>{node.props._audioMuted !== true && audioStatus === "звук воспроизводится" ? "Выключить звук" : "Включить звук"}</button>}
+    </div>}
+    {node.type === "Audio" && <AudioBandMeter node={node} />}
+    </>
   );
+}
+
+function AudioAnalyzerMeter({ node }: { node: GraphNode }) {
+  const canvas = useRef<HTMLCanvasElement>(null), root = useRef<HTMLDivElement>(null);
+  useEffect(() => canvas.current && root.current ? bindAudioAnalyzer(node.id, canvas.current, root.current) : undefined, [node.id]);
+  return <div ref={root} data-audio-analyzer className="border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">
+    <canvas ref={canvas} data-audio-spectrum width={280} height={64} aria-label="Спектр частот: низкие, середина, верха" className="mb-2 w-full rounded bg-black/30" />
+    {(NODE_MAP["Audio Analysis"].outputChannels ?? []).map((channel) => <div key={channel.id} data-analyzer-channel={channel.id} className="flex items-center gap-2 py-0.5">
+      <span className="w-16 shrink-0">{channel.label}</span><span className="h-1.5 flex-1 bg-white/10"><span data-channel-bar className="block h-full bg-[var(--accent)]" style={{ width: 0 }} /></span><span data-channel-value className="w-9 text-right">0%</span>
+    </div>)}
+  </div>;
+}
+
+function AudioBandMeter({ node }: { node: GraphNode }) {
+  const label = useRef<HTMLSpanElement>(null);
+  const bar = useRef<HTMLSpanElement>(null);
+  useEffect(() => label.current && bar.current ? bindAudioMeter(node.id, label.current, bar.current) : undefined, [node.id]);
+  return <div className="flex items-center gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50" title="Средняя амплитуда до усиления и порога">
+    <span>Уровень диапазона</span><span className="h-1 flex-1 bg-white/10"><span ref={bar} className="block h-full bg-[var(--accent)]" /></span><span ref={label} data-audio-band>0%</span>
+  </div>;
 }
 
 function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Record<string, PropValue>) => void }) {
@@ -171,32 +248,86 @@ function ColorWheel({ node, onChange }: { node: GraphNode; onChange: (patch: Rec
   );
 }
 
-function PropertyRow({ prop, value, connected, onChange, onDisconnect }: {
+function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDisconnect, onSwitchConnection, onSwitchChannel }: {
+  nodeId: string;
+  nodeType: string;
   prop: PropDef;
   value: PropValue;
   connected?: ConnectedInput;
   onChange: (value: PropValue) => void;
   onDisconnect: (connectionId: string) => void;
+  onSwitchConnection: (id: string, property: string) => void;
+  onSwitchChannel: (id: string, channel: string) => void;
 }) {
   const id = useId();
-  const label = labelFor(prop.name);
+  const liveText = useRef<HTMLSpanElement>(null);
+  const liveSlider = useRef<HTMLInputElement>(null);
+  const numberInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!connected || !liveText.current) return;
+    return bindLiveValue({ nodeId, property: prop.name, text: liveText.current, slider: liveSlider.current, figure: prop.type === "figure" });
+  }, [nodeId, prop.name, connected?.connectionId]);
+  const particleLabels: Record<string, string> = { radius: "Радиус частицы", speed: "Начальная скорость", angle: "Направление", imageWidth: "Ширина изображения", imageDepth: "Глубина по яркости", imageThickness: "Толщина облака", cloudRotX: "Поворот облака X", cloudRotY: "Поворот облака Y" };
+  const label = (nodeType === "Particles" ? particleLabels[prop.name] : undefined) ?? rotationLabel(prop.name, nodeType) ?? labelFor(prop.name);
+  const labelTitle = nodeType === "Particles" && prop.name === "fadeOut" ? "На протяжении какой части жизни частица исчезает: 0% — без затухания, 100% — всю жизнь"
+    : nodeType === "Particles" && prop.name === "drag" ? "0% — без сопротивления, 100% — сильное замедление"
+    : nodeType === "Particles" && prop.name === "imageDepth" ? "Глубина по яркости: знак меняет направление, чтобы увидеть глубину, поверните облако по X или Y"
+    : nodeType === "Particles" && prop.name === "imageThickness" ? "Случайная толщина по глубине; чтобы увидеть её, поверните облако по X или Y"
+    : nodeType === "Particles" && prop.name === "imageWidth" ? "Ширина области рождения частиц из изображения; высота сохраняет пропорции"
+    : `${label} (${prop.name})`;
+  const bounds = sliderBounds(nodeType, prop);
   const numberValue = typeof value === "number" ? value : Number(value) || 0;
+  const [numberDraft, setNumberDraft] = useState(String(numberValue));
+  const editingNumber = useRef(false);
+  const clampNumber = (number: number) => Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, number));
+  useEffect(() => {
+    if (!editingNumber.current) setNumberDraft(String(numberValue));
+  }, [numberValue]);
+  useEffect(() => {
+    if (prop.type !== "number") return;
+    const field = connected ? liveText.current : numberInput.current;
+    if (!field) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = typeof prop.step === "number" && prop.step > 0 ? prop.step : 1;
+      const next = Number((numberValue + (event.deltaY < 0 ? step : -step)).toPrecision(15));
+      const clamped = Math.min(prop.max ?? Infinity, Math.max(prop.min ?? -Infinity, next));
+      if (clamped !== numberValue) { onChange(clamped); setNumberDraft(String(clamped)); }
+    };
+    field.addEventListener("wheel", onWheel, { passive: false });
+    return () => field.removeEventListener("wheel", onWheel);
+  }, [connected, numberValue, onChange, prop.type, prop.step, prop.min, prop.max]);
+  const resetNumber = (event: React.MouseEvent) => {
+    if (prop.type !== "number") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const resetValue = numericResetValue(prop);
+    onChange(resetValue);
+    setNumberDraft(String(resetValue));
+  };
 
   return (
-    <div className={`compact-property-field${connected ? " is-connected" : ""}`} data-property={prop.name}>
+    <div className={`compact-property-field${connected ? " is-connected" : ""}${connected?.channelLabel ? " is-multichannel" : ""}`} data-property={prop.name}>
       <div className="compact-field-main">
-        <label htmlFor={id} className="compact-field-label" title={`${label} (${prop.name})`}>{label}</label>
+        <label htmlFor={id} className="compact-field-label" title={labelTitle}>{label}</label>
         {connected ? (
           <div className="compact-connected-input" title={`Управляется узлом «${connected.fromLabel}»`}>
-            <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--accent)]" />
             <span className="min-w-0 truncate">{connected.fromLabel}</span>
-            <button type="button" onClick={() => onDisconnect(connected.connectionId)} aria-label={`Отключить вход ${label}`} title="Отключить вход">
-              <Icon name="close" size={11} />
-            </button>
+            {connected.channelLabel && <span className="flex shrink-0 items-center gap-0.5" data-input-channel>
+              <button type="button" aria-label={`Предыдущий канал ${label}`} onClick={() => connected.previousChannel && onSwitchChannel(connected.connectionId, connected.previousChannel)}>‹</button>
+              <span>{connected.channelLabel}</span>
+              <button type="button" aria-label={`Следующий канал ${label}`} onClick={() => connected.nextChannel && onSwitchChannel(connected.connectionId, connected.nextChannel)}>›</button>
+            </span>}
+            <span ref={liveText} data-live-value={prop.name} onDoubleClick={resetNumber} title={prop.type === "number" ? "Двойной клик — сбросить базовое значение" : undefined} className="font-mono text-white/90">—</span>
+            {connected.previous && <button type="button" aria-label={`Предыдущее свойство связи ${label}`} title="Предыдущее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.previous!)}>‹</button>}
+            {connected.next && <button type="button" aria-label={`Следующее свойство связи ${label}`} title="Следующее свойство" onClick={() => onSwitchConnection(connected.connectionId, connected.next!)}>›</button>}
+            <button type="button" onClick={() => onDisconnect(connected.connectionId)} aria-label={`Отключить вход ${label}`} title="Отключить вход"><Icon name="close" size={11} /></button>
           </div>
         ) : prop.type === "number" ? (
           <div className="compact-number-control">
-            <input id={id} type="number" value={numberValue} step={prop.step ?? 1} onChange={(event) => onChange(Number(event.target.value))} />
+            <input ref={numberInput} id={id} type="number" value={numberDraft} min={prop.min} max={prop.max} step={prop.step ?? 1} title={`Двойной клик — сбросить до ${numericResetValue(prop)}`} onFocus={() => { editingNumber.current = true; }} onDoubleClick={resetNumber} onChange={(event) => { const draft = event.target.value; setNumberDraft(draft); if (draft !== "" && Number.isFinite(Number(draft))) onChange(clampNumber(Number(draft))); }} onBlur={() => { editingNumber.current = false; const next = numberDraft === "" ? numberValue : clampNumber(Number(numberDraft)); setNumberDraft(String(next)); if (next !== numberValue) onChange(next); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             {prop.unit && <span className="compact-field-unit">{prop.unit}</span>}
           </div>
         ) : prop.type === "color" ? (
@@ -212,21 +343,24 @@ function PropertyRow({ prop, value, connected, onChange, onDisconnect }: {
           </button>
         ) : prop.type === "text" && prop.options ? (
           <select id={id} value={String(value)} onChange={(event) => onChange(event.target.value)} className="compact-field-select">
-            {prop.options.map((option) => <option key={option} value={option}>{option}</option>)}
+            {prop.options.map((option) => <option key={option} value={option}>{prop.name === "bandPreset" ? ({ custom: "Свой", subbass: "Саб-бас (20–60 Гц)", bass: "Бас (60–250 Гц)", mid: "Середина (250–2000 Гц)", high: "Верха (2–12 кГц)", full: "Весь спектр" } as Record<string, string>)[option] ?? option : prop.name === "waveform" ? ({ sine: "Синус", triangle: "Треугольник", square: "Квадрат", sawtooth: "Пила" } as Record<string, string>)[option] ?? option : prop.name === "noiseMode" ? ({ monochrome: "Монохром", color: "Цвет", tint: "Тонировка" } as Record<string, string>)[option] ?? option : prop.name === "fitMode" ? ({ fit: "Вписать", stretch: "Растянуть", cover: "Заполнить с обрезкой", custom: "Свой размер" } as Record<string, string>)[option] ?? option : prop.name === "mode" && nodeType === "Mask" ? ({ alpha: "Альфа", luminance: "Яркость" } as Record<string, string>)[option] ?? option : option}</option>)}
           </select>
         ) : (
           <input id={id} type="text" value={String(value)} onChange={(event) => onChange(event.target.value)} className={`compact-field-text${prop.type === "point" ? " font-mono" : ""}`} />
         )}
       </div>
-      {!connected && prop.type === "number" && (
+      {prop.type === "number" && (
         <input
+          key={connected ? "live" : "manual"}
+          ref={connected ? liveSlider : undefined}
           type="range"
+          disabled={Boolean(connected)}
           aria-label={`${label}: ползунок`}
-          min={prop.min ?? 0}
-          max={prop.max ?? 100}
-          step={prop.step ?? 1}
-          value={Math.max(prop.min ?? 0, Math.min(prop.max ?? 100, numberValue))}
-          onChange={(event) => onChange(Number(event.target.value))}
+          min={bounds.min}
+          max={bounds.max}
+          step={bounds.step}
+          {...(connected ? { defaultValue: Math.max(bounds.min, Math.min(bounds.max, numberValue)) } : { value: Math.max(bounds.min, Math.min(bounds.max, numberValue)) })}
+          onChange={(event) => onChange(snapSliderZero(Number(event.target.value), prop, bounds))}
           className="compact-field-range"
         />
       )}
@@ -234,20 +368,17 @@ function PropertyRow({ prop, value, connected, onChange, onDisconnect }: {
   );
 }
 
-export function PropertiesPanel({ node, position, connectedInputs, onClose, onUpdate, onUpdateMany, onToggleBypass, onDuplicate, onDelete, onDisconnect, onToast }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
-  const props = def?.props.filter((prop) => !prop.hidden) ?? [];
+  const props = def?.props.filter((prop) => (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"))) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
-  const isMedia = node.type === "Image" || node.type === "Video";
+  const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
   const isColor = node.type === "Color";
   const availableWidth = viewport.width - 24;
-  const bodyBudget = Math.max(56, Math.min(264, viewport.height - Math.min(76, viewport.height * 0.2) - 88 - (isMedia ? 36 : 0)));
-  const maxColumns = Math.max(1, Math.min(3, Math.floor(availableWidth / 172)));
-  const columns = isColor ? 1 : Math.min(maxColumns, Math.max(props.length > 5 ? 2 : 1, Math.ceil(props.length / Math.max(1, Math.floor(bodyBudget / 44)))));
-  const rows = Math.max(1, Math.ceil(props.length / columns));
-  const rowHeight = Math.max(28, Math.min(44, Math.floor(bodyBudget / rows)));
-  const width = Math.min(availableWidth, isColor ? 436 : columns === 1 ? 320 : columns * 258);
+  const columns = 1;
+  const rowHeight = 46;
+  const width = Math.min(availableWidth, 320);
   const placement = usePanelPlacement(position, width, viewport);
   const [posOverride, setPosOverride] = useState<Vec2 | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -258,7 +389,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
   }, [node.id]);
 
   const beginMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (pinned || event.button !== 0) return;
     if ((event.target as HTMLElement).closest("input, button, select, textarea, a, label")) return;
     event.preventDefault();
     event.stopPropagation();
@@ -285,7 +416,22 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const style = posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style;
+  const style = pinned ? { right: 12, top: 76, width, maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const } : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
+
+  const measurePanel = () => {
+    const rect = placement.ref.current?.getBoundingClientRect();
+    if (rect) onPanelRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  };
+  useLayoutEffect(measurePanel);
+  useLayoutEffect(() => {
+    const el = placement.ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measurePanel);
+    observer.observe(el);
+    window.addEventListener("resize", measurePanel);
+    el.addEventListener("animationend", measurePanel);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measurePanel); el.removeEventListener("animationend", measurePanel); onPanelRect(null); };
+  }, [onPanelRect, placement.ref]);
 
   return (
     <div
@@ -293,7 +439,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
       data-properties
       data-property-columns={columns}
       data-density={rowHeight < 36 ? "dense" : "regular"}
-      className="glass-panel modal-in compact-properties fixed z-[65] rounded-xl"
+      className={`glass-panel ${pinned ? "inspector-slide-in" : "modal-in"} compact-properties fixed z-[65] rounded-xl`}
       style={style}
       role="dialog"
       aria-label={`Параметры узла «${def?.label ?? node.type}»`}
@@ -317,16 +463,27 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
           <h3 className="truncate text-[13px] font-medium text-white/90">{def?.label ?? node.type}</h3>
           <p className="truncate text-[10px] text-white/45">{FAMILY_RU[def?.family ?? "tools"]} · выход: {OUTPUT_RU[def?.outputs ?? "figure"]}</p>
         </div>
+        <button type="button" onClick={onTogglePin} className="compact-icon-button" title={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={13} /></button>
         {node.bypassed && <span className="font-mono text-[10px] text-[#ffce87]">БАЙПАС</span>}
-        <button type="button" onClick={() => onToggleBypass(node.id)} className="compact-icon-button" title={node.bypassed ? "Включить узел" : "Отключить узел"} aria-pressed={Boolean(node.bypassed)}>
-          <Icon name={node.bypassed ? "eyeOff" : "eye"} size={13} />
-        </button>
         <button type="button" onClick={onClose} className="compact-icon-button" aria-label="Закрыть параметры" title="Закрыть (Esc)">
           <Icon name="close" size={13} />
         </button>
       </div>
 
-      {isMedia && <MediaRow node={node} onUpdate={onUpdate} onToast={onToast} />}
+      <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
+      {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
+      {node.type === "Audio Analysis" && <>
+        <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
+          <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => onUpdate(node.id, "_audioSource", event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+            <option value="__live__">Живой вход</option>
+            {node.props.src && (node.props._audioSource === undefined || node.props._audioSource === "__legacy__") && <option value="__legacy__">Ранее выбранный файл</option>}
+            {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
+            {audioSources.map((source, index) => <option key={source.id} value={source.id}>{source.label || `Аудио ${index + 1}`}{source.bypassed ? " · выключен" : ""}</option>)}
+          </select>
+        </label>
+        <AudioAnalyzerMeter node={node} />
+      </>}
+      {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (
           <ColorWheel node={node} onChange={(patch) => {
@@ -334,9 +491,18 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
             else Object.entries(patch).forEach(([name, value]) => onUpdate(node.id, name, value));
           }} />
         )}
-        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
+        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: connectedInputs.some((input) => input.channelLabel) ? 64 : rowHeight }}>
           {props.map((prop) => (
-            <PropertyRow key={prop.name} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => onUpdate(node.id, prop.name, value)} onDisconnect={onDisconnect} />
+            <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => {
+              if (node.type === "Audio" && prop.name === "bandPreset" && typeof value === "string" && Object.prototype.hasOwnProperty.call(AUDIO_BANDS, value)) {
+                const band = AUDIO_BANDS[value as keyof typeof AUDIO_BANDS];
+                const patch = { bandPreset: value, minFrequency: band.minHz, maxFrequency: band.maxHz };
+                if (onUpdateMany) onUpdateMany(node.id, patch); else Object.entries(patch).forEach(([name, item]) => onUpdate(node.id, name, item));
+              } else if (node.type === "Audio" && (prop.name === "minFrequency" || prop.name === "maxFrequency")) {
+                const patch = { [prop.name]: value, bandPreset: "custom" };
+                if (onUpdateMany) onUpdateMany(node.id, patch); else Object.entries(patch).forEach(([name, item]) => onUpdate(node.id, name, item));
+              } else onUpdate(node.id, prop.name, value);
+            }} onDisconnect={onDisconnect} onSwitchConnection={onSwitchConnection} onSwitchChannel={onSwitchChannel} />
           ))}
         </div>
       </div>
@@ -347,9 +513,7 @@ export function PropertiesPanel({ node, position, connectedInputs, onClose, onUp
           <span className="truncate">{hiddenProps.length > 0 ? `Системных: ${hiddenProps.length}` : `Параметров: ${props.length}`}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" onClick={() => onDuplicate(node.id)} className="compact-action">
-            <Icon name="copy" size={11} />Дублировать
-          </button>
+          <a className="compact-action" href={docsUrl(node.type, def?.family)} target="_blank" rel="noreferrer">Читать в документации</a>
           <button type="button" onClick={() => onDelete(node.id)} className="compact-icon-button hover:text-[#ff9b9b]" title="Удалить узел">
             <Icon name="trash" size={12} />
           </button>

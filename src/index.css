@@ -303,7 +303,7 @@ input[type="range"] {
   stroke: transparent;
   stroke-width: 16;
   fill: none;
-  cursor: pointer;
+  cursor: default;
 }
 
 .wire-line {
@@ -322,7 +322,7 @@ input[type="range"] {
   opacity: 1;
 }
 
-[data-wire]:hover .wire-line { stroke-width: 2.2; opacity: 1; }
+[data-wire]:hover .wire-line, [data-wire][data-highlighted="true"] .wire-line, .panel-wire[data-highlighted="true"] .wire-line { stroke-width: 2.5; opacity: 1; filter: drop-shadow(0 0 4px rgba(163,240,176,.8)); }
 [data-node-id] { will-change: transform; }
 [data-available-nodes] input { font-size: 12px; }
 
@@ -384,7 +384,14 @@ input[type="range"] {
   to { transform: translate3d(-420px, -260px, 0) scale(0.92); }
 }
 
-/* Parameter controls use short, equal-height rows; more settings add columns, not a scrollbar. */
+@keyframes inspector-slide-in {
+  from { transform: translateX(100%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.inspector-slide-in { animation: inspector-slide-in 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .inspector-slide-in { animation: none; } }
+
+/* Compact single-column inspector scrolls when necessary. */
 .compact-properties {
   overflow: hidden;
 }
@@ -599,6 +606,21 @@ input[type="range"] {
   color: var(--muted);
 }
 
+.compact-property-field.is-multichannel .compact-field-main {
+  height: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.compact-property-field.is-multichannel .compact-connected-input {
+  max-width: 100%;
+  width: 100%;
+  gap: 2px;
+}
+
+.compact-property-field.is-multichannel .compact-connected-input button { width: 18px; }
+
 .compact-connected-input button:hover {
   color: #ffb0b0;
   background: rgba(255, 155, 155, 0.08);
@@ -773,3 +795,7 @@ input[type="range"] {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
   pointer-events: none;
 }
+
+/* Render controls remain available on hover even in browsers reporting no hover capability. */
+.render-hover-control { visibility: hidden; opacity: 0; }
+.render-window:hover .render-hover-control { visibility: visible; opacity: 1; }

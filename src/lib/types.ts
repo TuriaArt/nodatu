@@ -13,10 +13,17 @@ export interface PropDef {
   min?: number;
   max?: number;
   step?: number;
+  sliderMin?: number;
+  sliderMax?: number;
+  randomMin?: number;
+  randomMax?: number;
+  randomizable?: boolean;
   unit?: string;
   options?: string[];
   hidden?: boolean;
 }
+
+export interface OutputChannelDef { id: string; label: string; type: DataType }
 
 export interface NodeDef {
   type: string;
@@ -26,6 +33,7 @@ export interface NodeDef {
   shape: NodeShape;
   description: string;
   outputs: DataType;
+  outputChannels?: OutputChannelDef[];
   props: PropDef[];
   accent?: "green" | "purple" | "orange" | "grey" | "white";
   size?: number;
@@ -44,6 +52,8 @@ export interface GraphNode {
   fill?: NodeAccent;
   label?: string;
   bypassed?: boolean;
+  /** Per-node saved bypass state from before a group hide; survives frame removal. */
+  bypassBeforeGroup?: boolean;
   /** Expanded nodes render as a rounded card with icon + label (double-click toggles). */
   expanded?: boolean;
   props: Record<string, PropValue>;
@@ -54,15 +64,25 @@ export interface Connection {
   from: string;
   to: string;
   property: string;
+  channel?: string;
   accent?: "scene" | "post" | "data";
 }
+
+export interface GraphFrame { id: string; label: string; nodeIds: string[] }
+
+export interface GroupBypass { key: string; nodeIds: string[]; restoreIds: string[] }
 
 export interface Graph {
   nodes: GraphNode[];
   connections: Connection[];
+  frames?: GraphFrame[];
+  groupBypasses?: GroupBypass[];
 }
 
 export interface RenderSettings {
+  aspectRatio: import("./renderSettings").FrameRatio;
+  resolution: import("./renderSettings").FrameResolution;
+  displayMode: import("./renderSettings").DisplayMode;
   /** Global time multiplier for every time-based node. */
   speed: number;
   /** When true the render view keeps a transparent background (checkerboard). */

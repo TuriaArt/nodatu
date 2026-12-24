@@ -14,6 +14,7 @@ type IconName =
   | "plus"
   | "minus"
   | "grid"
+  | "particles"
   | "list"
   | "book"
   | "download"
@@ -28,6 +29,7 @@ type IconName =
   | "login"
   | "copy"
   | "trash"
+  | "pin"
   | "undo"
   | "redo"
   | "save"
@@ -141,6 +143,7 @@ const glyphs: Record<IconName, ReactNode> = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
+  particles: <><circle cx="6" cy="6" r="1.5" /><circle cx="16" cy="5" r="2" /><circle cx="11" cy="12" r="2.3" /><circle cx="19" cy="17" r="1.5" /><circle cx="5" cy="19" r="1.7" /></>,
   grid: (
     <>
       <rect x="3.5" y="3.5" width="7" height="7" rx="1.3" />
@@ -200,6 +203,7 @@ const glyphs: Record<IconName, ReactNode> = {
     </>
   ),
   trash: <path d="M4.5 6.5h15M9.5 3.5h5l1 3h-7l1-3ZM6.5 6.5l1 14h9l1-14M10 10.5v6M14 10.5v6" />,
+  pin: <path d="M9 3.5h6l-.5 5 3 3v2h-4.5V21l-1 1-1-1v-7.5H6.5v-2l3-3-.5-5Z" />,
   undo: <path d="M8.5 5.5 4 10l4.5 4.5M4 10h9.5a6.5 6.5 0 0 1 0 13H9" />,
   redo: <path d="M15.5 5.5 20 10l-4.5 4.5M20 10h-9.5a6.5 6.5 0 0 0 0 13H15" />,
   save: <path d="M4 4h13l3 3v13H4V4Zm3 0v6h9V4M8 20v-6h8v6" />,

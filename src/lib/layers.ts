@@ -25,11 +25,12 @@ export interface LayerChain {
   visible: boolean;
   opacity: number;
   blend: string;
+  order: number;
 }
 
 const finite = (value: unknown, fallback: number) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const opacityOf = (node: GraphNode) => Math.max(0, Math.min(100, finite(node.props._layerOpacity ?? 100, 100)));
-const orderOf = (node: GraphNode) => finite(node.props._layerOrder ?? node.props.zindex ?? 0, 0);
+const orderOf = (node: GraphNode) => finite(node.props._layerOrder ?? 0, 0);
 
 /** Output layers are listed front-to-back. Stream inputs belong to the selection, not the chain name. */
 export function buildLayerChains(graph: Graph): LayerChain[] {
@@ -60,6 +61,7 @@ export function buildLayerChains(graph: Graph): LayerChain[] {
         nodes: [...all].filter((id) => byId.has(id)),
         visible: root.props._layerVisible !== false,
         opacity: opacityOf(root),
+        order: orderOf(root),
         blend: String(root.props._layerBlend ?? (root.type === "Blend" ? root.props.blendMode : undefined) ?? "normal"),
       };
     });
@@ -70,9 +72,28 @@ export function reorderLayerGraph(graph: Graph, frontToBack: string[]): Graph {
   return {
     ...graph,
     nodes: graph.nodes.map((node) => order.has(node.id)
-      ? { ...node, props: { ...node.props, _layerOrder: order.get(node.id)!, zindex: order.get(node.id)! } }
+      ? { ...node, props: { ...node.props, _layerOrder: order.get(node.id)! } }
       : node),
   };
+}
+
+/** New independent output chains appear above every existing output chain. */
+export function promoteNewLayers(graph: Graph, newIds: readonly string[]): Graph {
+  const newSet = new Set(newIds);
+  const chains = buildLayerChains(graph);
+  const added = chains.filter((chain) => newSet.has(chain.id));
+  if (!added.length) return graph;
+  const existing = chains.filter((chain) => !newSet.has(chain.id));
+  let max = existing.length ? Math.max(...existing.map((chain) => chain.order)) : -1;
+  // Keep generated orders editable within the layer panel's ordinary range.
+  const reindex = max + added.length > 1000 || !Number.isSafeInteger(max + added.length);
+  const base = reindex ? reorderLayerGraph(graph, existing.map((chain) => chain.id)) : graph;
+  if (reindex) max = existing.length - 1;
+  // The list is front-to-back: preserve the relative order of a pasted group.
+  const orders = new Map(added.map((chain, i) => [chain.id, max + added.length - i]));
+  return { ...base, nodes: base.nodes.map((node) => orders.has(node.id)
+    ? { ...node, props: { ...node.props, _layerOrder: orders.get(node.id)!, _layerVisible: true } }
+    : node) };
 }
 
 /** Layer controls are applied at the render boundary, without changing node evaluation or effects. */

@@ -4,6 +4,8 @@ node_modules/
 # Сборка
 dist/
 build/
+src-tauri/target/
+src-tauri/gen/
 
 # Служебные файлы
 .DS_Store

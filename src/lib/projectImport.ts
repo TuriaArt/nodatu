@@ -1,3 +1,4 @@
+import { normalizeRenderSettings, FRAME_RATIOS, FRAME_RESOLUTIONS, DISPLAY_MODES, type FrameRatio, type FrameResolution, type DisplayMode } from "./renderSettings";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode, RenderSettings } from "./types";
 
@@ -43,6 +44,7 @@ function nodeError(node: unknown, nodes: Map<string, GraphNode>): string | null 
   if (node.size !== undefined && (!finiteNumber(node.size) || node.size <= 0)) return "некорректный размер";
   if (node.fill !== undefined && (typeof node.fill !== "string" || !fills.has(node.fill))) return "некорректный цвет";
   if (node.bypassed !== undefined && typeof node.bypassed !== "boolean") return "некорректный bypass";
+  if (node.bypassBeforeGroup !== undefined && typeof node.bypassBeforeGroup !== "boolean") return "некорректное прежнее состояние bypass";
   if (node.expanded !== undefined && typeof node.expanded !== "boolean") return "некорректное состояние карточки";
 
   const defs = NODE_MAP[node.type].props;
@@ -51,7 +53,7 @@ function nodeError(node: unknown, nodes: Map<string, GraphNode>): string | null 
     const def = defs.find((item) => item.name === name);
     if (def && typeof prop !== typeof def.default) return `неверный тип свойства ${name}`;
     if ((name === "_layerOpacity" || name === "_layerOrder") && !finiteNumber(prop)) return `неверный тип свойства ${name}`;
-    if (name === "_layerVisible" && typeof prop !== "boolean") return `неверный тип свойства ${name}`;
+    if ((name === "_layerVisible" || name === "_audioMuted") && typeof prop !== "boolean") return `неверный тип свойства ${name}`;
     if ((name === "_layerBlend" || name === "src") && typeof prop !== "string") return `неверный тип свойства ${name}`;
   }
   return null;
@@ -69,6 +71,11 @@ function connectionError(
     return "ссылка на отсутствующий узел";
   }
   if (!nonEmptyString(connection.property)) return "не указано свойство";
+  if (connection.channel !== undefined) {
+    const source = nodes.get(connection.from as string)!;
+    const channels = NODE_MAP[source.type]?.outputChannels;
+    if (!nonEmptyString(connection.channel) || !channels?.some((channel) => channel.id === connection.channel)) return "некорректный выходной канал";
+  }
   if (connection.accent !== undefined && (typeof connection.accent !== "string" || !accents.has(connection.accent))) return "некорректный тип линии";
   // Older exports (including the bundled starter graph) may contain properties
   // absent from today's node catalogue. Keep them when endpoints exist.
@@ -111,7 +118,41 @@ export function readGraph(value: unknown, recover: boolean): GraphResult {
     inputs.set(valid.to, occupied);
     connections.push(valid);
   }
-  return { ok: true, graph: { nodes: [...nodes.values()], connections }, skipped };
+  const frames: NonNullable<Graph["frames"]> = [];
+  const frameIds = new Set<string>();
+  if (value.frames !== undefined && !Array.isArray(value.frames)) return { ok: false, error: "Рамки должны быть массивом" };
+  for (const [index, frame] of (value.frames ?? []).entries()) {
+    if (!record(frame) || !nonEmptyString(frame.id) || frameIds.has(frame.id) || typeof frame.label !== "string" || !Array.isArray(frame.nodeIds) || frame.nodeIds.some((id: unknown) => !nonEmptyString(id) || !nodes.has(id)) || new Set(frame.nodeIds).size !== frame.nodeIds.length || !frame.nodeIds.length) {
+      if (!recover) return { ok: false, error: `Рамка ${index + 1}: некорректные данные или узлы` };
+      skipped += 1;
+      continue;
+    }
+    frameIds.add(frame.id);
+    frames.push({ id: frame.id, label: frame.label, nodeIds: frame.nodeIds as string[] });
+  }
+  const groupBypasses: NonNullable<Graph["groupBypasses"]> = [];
+  const groupKeys = new Set<string>();
+  if (value.groupBypasses !== undefined && !Array.isArray(value.groupBypasses)) return { ok: false, error: "Групповые состояния должны быть массивом" };
+  for (const [index, group] of (value.groupBypasses ?? []).entries()) {
+    if (!record(group) || !nonEmptyString(group.key) || groupKeys.has(group.key) || !Array.isArray(group.nodeIds) || !group.nodeIds.length || group.nodeIds.some((id: unknown) => !nonEmptyString(id) || !nodes.has(id)) || new Set(group.nodeIds).size !== group.nodeIds.length || !Array.isArray(group.restoreIds) || group.restoreIds.some((id: unknown) => !nonEmptyString(id) || !(group.nodeIds as unknown[]).includes(id)) || new Set(group.restoreIds).size !== group.restoreIds.length) {
+      if (!recover) return { ok: false, error: `Групповое состояние ${index + 1}: некорректные данные` };
+      skipped += 1;
+      continue;
+    }
+    groupKeys.add(group.key);
+    groupBypasses.push({ key: group.key, nodeIds: group.nodeIds as string[], restoreIds: group.restoreIds as string[] });
+  }
+  // Hydrate per-node bypassBeforeGroup for legacy saves that stored restore state only on groupBypasses.
+  if (groupBypasses.length) {
+    const legacyRestore = new Set(groupBypasses.flatMap((g) => g.restoreIds));
+    const legacyHeld = new Set(groupBypasses.flatMap((g) => g.nodeIds));
+    for (const [id, node] of nodes) {
+      if (node.bypassBeforeGroup === undefined && node.bypassed && legacyHeld.has(id)) {
+        nodes.set(id, { ...node, bypassBeforeGroup: !legacyRestore.has(id) });
+      }
+    }
+  }
+  return { ok: true, graph: { nodes: [...nodes.values()], connections, ...(value.frames !== undefined ? { frames } : {}), ...(value.groupBypasses !== undefined ? { groupBypasses } : {}) }, skipped };
 }
 
 /** Validate the complete file before any application state or storage is changed. */
@@ -125,11 +166,14 @@ export function validateProjectImport(value: unknown): ProjectImportResult {
   if (!record(value.settings) || !finiteNumber(value.settings.speed) || typeof value.settings.transparency !== "boolean") {
     return invalid("Некорректные настройки проекта");
   }
+  if ((value.settings.aspectRatio !== undefined && !FRAME_RATIOS.includes(value.settings.aspectRatio as FrameRatio)) ||
+      (value.settings.resolution !== undefined && !FRAME_RESOLUTIONS.includes(value.settings.resolution as FrameResolution)) ||
+      (value.settings.displayMode !== undefined && !DISPLAY_MODES.includes(value.settings.displayMode as DisplayMode))) return invalid("Некорректные настройки проекта");
   return {
     ok: true,
     project: {
       title: value.title,
-      settings: { speed: value.settings.speed, transparency: value.settings.transparency },
+      settings: normalizeRenderSettings(value.settings as Partial<RenderSettings>),
       graph: graph.graph,
     },
   };

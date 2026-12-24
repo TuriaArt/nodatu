@@ -1,3 +1,4 @@
+import { applyParamMetadata } from "./paramMetadata";
 import type { Connection, Graph, NodeDef, PropDef } from "./types";
 
 const n = (name: string, def: number, min = -1000, max = 1000, step = 1, unit?: string): PropDef => ({
@@ -26,12 +27,13 @@ const shapeProps = (sizeName: string, sizeDefault: number, extra: PropDef[] = []
   n(sizeName, sizeDefault, 0, 1200, 1, "px"),
   n("x", 0, -2000, 2000, 1, "px"),
   n("y", 0, -2000, 2000, 1, "px"),
-  n("z", 0, -2000, 2000, 1, "px"),
   deg("rot", 0),
   color(),
-  n("strokeWidth", 2, 0, 40, 0.5, "px"),
+  n("fillOpacity", 100, 0, 100, 1, "%"),
+  color("strokeColor", "#ffffff"),
+  n("strokeOpacity", 100, 0, 100, 1, "%"),
+  n("strokeWidth", 0, 0, 40, 0.5, "px"),
   n("opacity", 100, 0, 100, 1, "%"),
-  n("zindex", 0, -100, 100, 1),
   ...extra,
   { name: "input", type: "figure", default: "", hidden: true },
   { name: "origin", type: "point", default: "0, 0", hidden: true },
@@ -74,6 +76,17 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "grey",
   },
   {
+    type: "Remap",
+    label: "Диапазон",
+    family: "streams",
+    icon: "sliders",
+    shape: "circle",
+    outputs: "number",
+    description: "Переводит входное число из одного диапазона в другой с кривой, инверсией и сглаживанием.",
+    props: [n("input", 0, -10000, 10000, 1), n("inMin", 0, -10000, 10000, 1), n("inMax", 100, -10000, 10000, 1), n("outMin", 0, -10000, 10000, 1), n("outMax", 100, -10000, 10000, 1), n("curve", 1, 0.1, 5, 0.05), bool("invert", false), bool("clamp", true), n("smoothing", 0, 0, 2, 0.01, "с")],
+    accent: "grey",
+  },
+  {
     type: "Color",
     label: "Цвет",
     family: "streams",
@@ -85,6 +98,20 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "orange",
   },
   {
+    type: "Color Adjust",
+    label: "Коррекция цвета",
+    family: "streams",
+    icon: "color",
+    shape: "circle",
+    outputs: "color",
+    description: "Изменяет оттенок, насыщенность и яркость входящего цвета. При нулевых значениях цвет проходит без изменений.",
+    props: [
+      { name: "inputColor", type: "color", default: "#a3f0b0" },
+      deg("hueShift", 0), n("saturationShift", 0, -100, 100), n("lightnessShift", 0, -100, 100),
+    ],
+    accent: "orange",
+  },
+  {
     type: "Wave",
     label: "Волна",
     family: "streams",
@@ -93,6 +120,7 @@ export const NODE_DEFS: NodeDef[] = [
     outputs: "number",
     description: "Непрерывный поток колеблющихся значений — для плавной циклической анимации.",
     props: [
+      select("waveform", "sine", ["sine", "triangle", "square", "sawtooth"]),
       n("frequency", 0.4, 0.01, 20, 0.01, "hz"),
       n("amplitude", 100, 0, 4000, 1, "px"),
       n("offset", 0, -4000, 4000, 1, "px"),
@@ -129,9 +157,20 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "audio",
     shape: "circle",
     outputs: "number",
-    description: "Живой аудиовход, преобразованный в число, с анализатором частот.",
-    props: [n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("floor", 0, -100, 100)],
+    description: "Анализирует заданный диапазон частот живого входа или локального аудиофайла.",
+    props: [select("bandPreset", "custom", ["custom", "subbass", "bass", "mid", "high", "full"]), n("minFrequency", 20, 0, 20000, 1, "hz"), n("maxFrequency", 2000, 0, 20000, 1, "hz"), n("gain", 1, 0, 20, 0.1), n("gate", 0, 0, 100, 1, "%"), n("attack", 0.03, 0, 2, 0.01, "с"), n("release", 0.18, 0, 3, 0.01, "с"), n("outMin", 0, -4000, 4000, 1), n("outMax", 100, -4000, 4000, 1)],
     accent: "grey",
+  },
+  {
+    type: "Audio Analysis", label: "Аудио-анализатор", family: "streams", icon: "activity", shape: "circle", outputs: "number", accent: "grey",
+    description: "Раскладывает музыку на 7 каналов (низкие, середина, верха, бочка, снэйр, ритм, громкость) со спектром. Любой канал можно подключить к любому числу.",
+    outputChannels: [
+      { id: "kick", label: "Бочка", type: "number" }, { id: "snare", label: "Снэйр", type: "number" },
+      { id: "low", label: "Низкие", type: "number" }, { id: "mid", label: "Середина", type: "number" },
+      { id: "high", label: "Верха", type: "number" }, { id: "rhythm", label: "Ритм", type: "number" },
+      { id: "volume", label: "Громкость", type: "number" },
+    ],
+    props: [n("gain", 1, 0, 3, 0.05), n("smooth", 0.15, 0, 1, 0.01, "с"), n("beatSensitivity", 65, 0, 100, 1, "%"), n("beatDecay", 0.22, 0.05, 1.5, 0.01, "с")],
   },
   {
     type: "MIDI CC",
@@ -177,7 +216,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "rounded",
     outputs: "figure",
     description: "Рисует квадрат со скруглением углов. Надёжный строительный блок.",
-    props: shapeProps("side", 200, [n("corner", 0, 0, 400), deg("rotZ", 0)]),
+    props: shapeProps("side", 200, [n("corner", 0, 0, 400)]),
     accent: "green",
     size: 46,
   },
@@ -189,7 +228,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "triangle",
     outputs: "figure",
     description: "Рисует треугольник с управлением контуром, размером и поворотом.",
-    props: shapeProps("side", 180, [bool("outline", false)]),
+    props: shapeProps("side", 180),
     accent: "green",
   },
   {
@@ -210,8 +249,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "line",
     shape: "circle",
     outputs: "figure",
-    description: "Линия между двумя точками в пространстве.",
-    props: [n("length", 240, 0, 4000), n("x", 0, -2000, 2000), n("y", 0, -2000, 2000), deg("rot", 0), color(), n("strokeWidth", 2, 0, 60), n("zindex", 0)],
+    description: "Отрезок заданной длины, положения и поворота.",
+    props: [n("length", 240, 0, 4000), n("x", 0, -2000, 2000), n("y", 0, -2000, 2000), deg("rot", 0), color(), n("strokeWidth", 2, 0, 60)],
     accent: "green",
   },
   {
@@ -221,9 +260,14 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "grid",
     shape: "circle",
     outputs: "figure",
-    description: "Настраиваемая сетка фигур. Может быть источником для инстансинга.",
-    props: [n("columns", 8, 1, 64), n("rows", 8, 1, 64), n("spacing", 80, 0, 1000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), color(), n("zindex", 0)],
+    description: "Сетка точек для отображения и инстансинга.",
+    props: [n("columns", 8, 1, 64), n("rows", 8, 1, 64), n("spacing", 80, 0, 1000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), color()],
     accent: "green",
+  },
+  {
+    type: "Particles", label: "Частицы", family: "sources", icon: "particles", shape: "circle", outputs: "figure", accent: "green",
+    description: "Движущиеся частицы: из точки или из подключённого изображения. Цвет берётся из изображения; глубина и поворот создают объёмное облако. Не более 2000, CPU/Canvas.",
+    props: [n("rate", 60, 0, 1000, 1, "частиц/с"), n("lifetime", 3, .1, 20, .1, "с"), n("speed", 100, 0, 2000, 1, "px/с"), deg("angle", 90), n("spread", 90, 0, 360, 1, "°"), n("gravity", -30, -2000, 2000, 1, "px/с²"), n("drag", 0, 0, 100, 1, "%"), n("turbulence", 0, 0, 1000, 1, "px/с²"), n("fadeOut", 0, 0, 100, 1, "%"), n("radius", 4, 0, 100, .5, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), color(), n("opacity", 100, 0, 100, 1, "%"), n("seed", 1, 0, 9999), n("imageWidth", 600, 0, 4000, 1, "px"), n("imageDepth", 0, -2000, 2000, 1, "px"), n("imageThickness", 0, 0, 2000, 1, "px"), deg("cloudRotX", 0), deg("cloudRotY", 0), { name: "input", type: "figure", default: "", hidden: true }],
   },
   {
     type: "Image",
@@ -232,8 +276,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "image",
     shape: "circle",
     outputs: "figure",
-    description: "Показывает выбранный файл изображения.",
-    props: [n("width", 400, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100), n("zindex", 0)],
+    description: "Показывает изображение, вписывая его в кадр или используя выбранный размер.",
+    props: [select("fitMode", "fit", ["fit", "stretch", "cover", "custom"]), n("width", 800, 0, 4000), n("height", 450, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), deg("rot", 0), n("opacity", 100, 0, 100)],
     accent: "green",
   },
   {
@@ -243,16 +287,14 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "video",
     shape: "circle",
     outputs: "figure",
-    description: "Показывает видеофайл, всегда без звука и подчиняется общей паузе.",
+    description: "Показывает видеофайл без звука. Воспроизведение подчиняется общей паузе.",
     props: [
       n("width", 560, 0, 4000),
       n("x", 0, -4000, 4000),
       n("y", 0, -4000, 4000),
-      bool("autoplay", true),
-      bool("muted", true),
+      bool("play", true),
       bool("loop", true),
       n("opacity", 100, 0, 100),
-      n("zindex", 0),
     ],
     accent: "green",
   },
@@ -263,8 +305,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "type",
     shape: "circle",
     outputs: "figure",
-    description: "Текст с настройкой размера, цвета и положения.",
-    props: [{ name: "value", type: "text", default: "NodaTU" }, n("size", 120, 1, 800), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color(), n("zindex", 0)],
+    description: "Текстовое изображение с настройкой размера, цвета и положения; не геометрия.",
+    props: [{ name: "value", type: "text", default: "NodaTU" }, n("size", 120, 1, 800), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color()],
     accent: "green",
   },
   {
@@ -275,18 +317,18 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Самоанимирующийся генератор сигнала для текстур и обратной связи.",
-    props: [n("frequency", 2, 0, 40, 0.1), n("amplitude", 200, 0, 4000), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color(), n("zindex", 0)],
+    props: [n("frequency", 2, 0, 40, 0.1), n("amplitude", 200, 0, 4000), n("speed", 3, -10, 10, 0.1), n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), color()],
     accent: "green",
   },
   {
     type: "Noise",
-    label: "Шум",
+    label: "Плавный шум",
     family: "sources",
     icon: "noise",
     shape: "circle",
     outputs: "figure",
-    description: "Процедурный шум как фигура — меняйте масштаб для органики.",
-    props: [n("scale", 40, 0, 1000), n("detail", 4, 1, 12), n("speed", 0.4, 0, 10, 0.1), color(), n("opacity", 100, 0, 100), n("zindex", 0)],
+    description: "Плавный интерполированный шум. Скорость движения — расширение NodaTU.",
+    props: [n("width", 240, 0, 4000, 1, "px"), n("height", 136, 0, 4000, 1, "px"), n("x", 0, -4000, 4000, 1, "px"), n("y", 0, -4000, 4000, 1, "px"), n("period", 80, 4, 1000, 1, "px"), n("harmonics", 2, 0, 8), n("roughness", 0.5, 0, 1, 0.01), n("amplitude", 1, 0, 2, 0.01), n("offset", 0.5, 0, 1, 0.01), n("exponent", 1, 0.1, 4, 0.1), select("noiseMode", "monochrome", ["monochrome", "color", "tint"]), color(), n("speed", 0.4, -10, 10, 0.1), n("seed", 0, 0, 9999), n("opacity", 100, 0, 100)],
     accent: "green",
   },
   {
@@ -297,7 +339,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасный куб с перспективной проекцией и поддержкой инстансинга.",
-    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 24), deg("rotY", 36), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -308,7 +350,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная пирамида с перспективной проекцией.",
-    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 40), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -319,7 +361,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "3D-каркасная сфера. Вершины могут становиться инстансами других фигур.",
-    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 20), deg("rotY", 30), deg("fov", 60), color(), bool("backfaceCulling", true), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("size", 200, 0, 2000), n("detail", 6, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -330,7 +372,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Подразделённая 3D-плоскость: поле или поверхность для инстансинга.",
-    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 1, 32), deg("rotX", 60), deg("rotY", 0), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
+    props: [n("width", 800, 0, 8000), n("height", 800, 0, 8000), n("detail", 8, 2, 24), n("x", 0, -3000, 3000), n("y", 0, -3000, 3000), n("z", 0, -3000, 3000), deg("rotX", 90), deg("rotY", 0), deg("rotZ", 0), n("fov", 60, 10, 170), color(), n("strokeWidth", 2, 0, 40, 0.5, "px"), n("opacity", 100, 0, 100, 1, "%")],
     accent: "green",
   },
   {
@@ -341,18 +383,18 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Фигура, которая сама скачет по окну превью.",
-    props: [n("radius", 60, 0, 1000), n("speed", 4, 0, 100, 0.1), n("bounciness", 80, 0, 100), color()],
+    props: [n("radius", 60, 0, 1000), n("speed", 4, 0, 100, 0.1), n("squash", 80, 0, 100), color()],
     accent: "green",
   },
   {
     type: "ISF Parser",
-    label: "ISF-парсер",
+    label: "ISF-парсер (заглушка)",
     family: "sources",
     icon: "isf",
     shape: "circle",
     outputs: "figure",
-    description: "Ждёт ISF-шейдер: пока показывает рамку вместо визуала.",
-    props: [n("mix", 50, 0, 100), color(), n("zindex", 0)],
+    description: "Заглушка: загрузка и выполнение ISF-шейдеров пока не реализованы.",
+    props: [],
     accent: "green",
   },
 
@@ -365,7 +407,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "rounded",
     outputs: "figure",
     description: "Гауссово размытие входящей цепочки.",
-    props: [n("amount", 8, 0, 100, 0.5), bool("useScene", false)],
+    props: [n("amount", 8, 0, 100, 0.5)],
     accent: "green",
   },
   {
@@ -376,7 +418,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Разделяет RGB-каналы для хроматической аберрации.",
-    props: [n("amount", 6, 0, 80, 0.5), deg("angle", 0), n("falloff", 50, 0, 100)],
+    props: [n("amount", 6, 0, 80, 0.5), deg("angle", 0)],
     accent: "green",
   },
   {
@@ -387,7 +429,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Мягкое свечение вокруг ярких участков изображения.",
-    props: [n("radius", 30, 0, 100), n("intensity", 60, 0, 200), n("threshold", 40, 0, 100)],
+    props: [n("radius", 30, 0, 100), n("intensity", 60, 0, 200), n("sensitivity", 40, 0, 100)],
     accent: "green",
   },
   {
@@ -409,7 +451,7 @@ export const NODE_DEFS: NodeDef[] = [
     shape: "circle",
     outputs: "figure",
     description: "Обрезает фигуру второй фигурой-маской.",
-    props: [select("mode", "luminance", ["luminance", "alpha", "invert"]), bool("invert", false)],
+    props: [select("mode", "alpha", ["alpha", "luminance"]), bool("invert", false), { name: "mask", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
@@ -419,8 +461,8 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "blend",
     shape: "circle",
     outputs: "figure",
-    description: "Композитит две фигуры по выбранному режиму смешивания.",
-    props: [select("blendMode", "screen", ["normal", "multiply", "colorburn", "screen", "add", "overlay", "dissolve", "difference"]), pct("opacity", 100)],
+    description: "Смешивает основное изображение со вторым входом.",
+    props: [select("blendMode", "screen", ["normal", "multiply", "colorburn", "screen", "add", "overlay", "difference"]), pct("opacity", 100), { name: "overlay", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
@@ -452,30 +494,30 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "displace",
     shape: "circle",
     outputs: "figure",
-    description: "Сдвигает строки входа дрейфующей волной.",
-    props: [n("amount", 20, 0, 400), n("detail", 4, 1, 16), color("color")],
+    description: "Смещает изображение по красному и зелёному каналам отдельной карты. Серый 128 — без смещения.",
+    props: [n("amountX", 20, -400, 400), n("amountY", 0, -400, 400), { name: "map", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
   {
     type: "3D Rotate",
-    label: "3D-вращение",
+    label: "Наклон изображения",
     family: "effects",
     icon: "rotate3d",
     shape: "circle",
     outputs: "figure",
-    description: "Вращает вход в 3D-пространстве с перспективой.",
-    props: [deg("rotX", 20), deg("rotY", 30), deg("rotZ", 0), n("z", 0, -3000, 3000), n("zoom", 100, 10, 400), n("fov", 60, 10, 170)],
+    description: "Плоская деформация изображения без настоящей 3D-перспективы.",
+    props: [deg("rotX", 0), deg("rotY", 0), deg("rotZ", 0), n("zoom", 100, 10, 400)],
     accent: "green",
   },
   {
     type: "ISF Effect",
-    label: "ISF-эффект",
+    label: "ISF-эффект (заглушка)",
     family: "effects",
     icon: "isf",
     shape: "circle",
     outputs: "figure",
-    description: "Пропускает вход без изменений, пока не загружен ISF-шейдер.",
-    props: [n("mix", 50, 0, 100), n("amount", 1, 0, 20, 0.1)],
+    description: "Заглушка: ISF-шейдеры пока не поддерживаются, вход проходит без изменений.",
+    props: [],
     accent: "green",
   },
 
@@ -508,6 +550,17 @@ export const NODE_DEFS: NodeDef[] = [
     accent: "green",
   },
   {
+    type: "Geometry Transform",
+    label: "Преобразование геометрии",
+    family: "tools",
+    icon: "move",
+    shape: "hex",
+    outputs: "figure",
+    description: "Сдвигает, масштабирует и поворачивает геометрию инстансов, не превращая её в изображение.",
+    props: [n("x", 0, -4000, 4000), n("y", 0, -4000, 4000), n("scale", 100, 0, 400, 1, "%"), deg("rot", 0)],
+    accent: "green",
+  },
+  {
     type: "Instancing",
     label: "Инстансинг",
     family: "tools",
@@ -523,8 +576,9 @@ export const NODE_DEFS: NodeDef[] = [
 // Every effect and tool can receive an incoming figure. The property is hidden
 // from the Properties menu but is available to automatic connection routing.
 for (const def of NODE_DEFS) {
-  if ((def.family === "effects" || def.family === "tools") && !def.props.some((prop) => prop.type === "figure")) {
-    def.props = [...def.props, { name: "input", type: "figure", default: "", hidden: true }];
+  def.props = def.props.map((prop) => applyParamMetadata(def.type, prop));
+  if ((def.family === "effects" || def.family === "tools") && !def.props.some((prop) => prop.name === "input" && prop.type === "figure")) {
+    def.props = [{ name: "input", type: "figure", default: "", hidden: true }, ...def.props];
   }
 }
 
@@ -561,7 +615,7 @@ export function compatibleProps(fromType: string, toType: string): PropDef[] {
   const from = NODE_MAP[fromType];
   const to = NODE_MAP[toType];
   if (!from || !to) return [];
-  return to.props.filter((prop) => prop.type === from.outputs);
+  return to.props.filter((prop) => prop.type === from.outputs && !(toType === "Particles" && prop.name === "input" && fromType !== "Image"));
 }
 
 /** Compatible properties not occupied by a different connection to the same node. */
@@ -582,4 +636,13 @@ export function adjacentConnectionProperty(graph: Graph, connection: Connection,
   if (index < 0) return available.length ? available[direction === 1 ? 0 : available.length - 1].name : null;
   if (available.length < 2) return null;
   return available[(index + direction + available.length) % available.length].name;
+}
+
+/** Cycle source channels independently of target properties. */
+export function adjacentOutputChannel(graph: Graph, connection: Connection, direction: -1 | 1): string | null {
+  const from = graph.nodes.find((node) => node.id === connection.from);
+  const channels = from ? NODE_MAP[from.type]?.outputChannels : undefined;
+  if (!channels?.length) return null;
+  const index = Math.max(0, channels.findIndex((channel) => channel.id === (connection.channel ?? channels[0].id)));
+  return channels[(index + direction + channels.length) % channels.length].id;
 }

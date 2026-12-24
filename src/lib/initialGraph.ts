@@ -1,4 +1,5 @@
 import type { Connection, Graph, GraphNode, RenderSettings } from "./types";
+import { DEFAULT_RENDER_SETTINGS } from "./renderSettings";
 import { defaultProps } from "./nodes";
 
 const node = (partial: Partial<GraphNode> & Pick<GraphNode, "id" | "type" | "x" | "y">): GraphNode => {
@@ -32,10 +33,10 @@ export const INITIAL_NODES: GraphNode[] = [
     size: 56,
     fill: "green",
     icon: "sphere",
-    props: { size: 210, detail: 6, rotX: 18, opacity: 22, color: "#a3f0b0", strokeWidth: 1 },
+    props: { size: 210, detail: 6, rotX: 0, opacity: 22, color: "#a3f0b0", strokeWidth: 1 },
   }),
   node({ id: "n-circle", type: "Circle", x: 490, y: 420, size: 56, fill: "green", icon: "dot", props: { radius: 6, color: "#a3f0b0" } }),
-  node({ id: "n-bloom", type: "Bloom", x: 656, y: 508, size: 56, icon: "bloom", props: { radius: 40, intensity: 70, threshold: 30 } }),
+  node({ id: "n-bloom", type: "Bloom", x: 656, y: 508, size: 56, icon: "bloom", props: { radius: 40, intensity: 70, sensitivity: 30 } }),
   node({
     id: "n-post",
     type: "Post",
@@ -64,10 +65,7 @@ export const INITIAL_GRAPH: Graph = {
   connections: INITIAL_CONNECTIONS,
 };
 
-export const DEFAULT_RENDER: RenderSettings = {
-  speed: 1,
-  transparency: false,
-};
+export const DEFAULT_RENDER: RenderSettings = DEFAULT_RENDER_SETTINGS;
 
 export interface Template {
   id: string;
@@ -92,7 +90,7 @@ export const TEMPLATES: Template[] = [
     name: "Magnetic Bloom",
     author: "studio.noir",
     meta: "slow feedback patch",
-    settings: { speed: 1.6, transparency: false },
+    settings: { ...DEFAULT_RENDER, speed: 1.6 },
     tint: "from-[#0b2a1c] via-[#24123a] to-[#05080a]",
   },
   {
@@ -100,7 +98,7 @@ export const TEMPLATES: Template[] = [
     name: "Slow Orbit",
     author: "rheality",
     meta: "half-speed drift",
-    settings: { speed: 0.5, transparency: false },
+    settings: { ...DEFAULT_RENDER, speed: 0.5 },
     tint: "from-[#2a1140] via-[#101a2e] to-[#070809]",
   },
   {
@@ -108,7 +106,7 @@ export const TEMPLATES: Template[] = [
     name: "Signal Garden",
     author: "mira.wav",
     meta: "transparent overlay export",
-    settings: { speed: 1.1, transparency: true },
+    settings: { ...DEFAULT_RENDER, speed: 1.1, transparency: true },
     tint: "from-[#1a2c10] via-[#122a28] to-[#060a08]",
   },
 ];
