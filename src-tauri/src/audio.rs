@@ -391,22 +391,75 @@ fn build_process_map() -> HashMap<u32, (u32, String)> {
 }
 
 #[cfg(target_os = "windows")]
-fn is_excluded_shell_exe(exe_name: &str) -> bool {
-    const EXCLUDED: &[&str] = &[
-        "explorer.exe",
-        "textinputhost.exe",
-        "applicationframehost.exe",
-        "searchhost.exe",
-        "shellexperiencehost.exe",
-        "startmenuexperiencehost.exe",
-        "systemsettings.exe",
-        "lockapp.exe",
-        "nvidia overlay.exe",
-        "widgetservice.exe",
-        "searchapp.exe",
+fn is_known_audio_app_exe(exe_name: &str) -> bool {
+    const EXACT_EXES: &[&str] = &[
+        "fl.exe",
+        "browser.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "opera.exe",
+        "brave.exe",
+        "vivaldi.exe",
+        "waterfox.exe",
+        "zen.exe",
+        "telegram.exe",
+        "discord.exe",
+        "zoom.exe",
+        "skype.exe",
+        "teams.exe",
+        "vk.exe",
+    ];
+    const STEMS: &[&str] = &[
+        // DAWs & audio production
+        "bitwig",
+        "fl64",
+        "ableton",
+        "reaper",
+        "cubase",
+        "nuendo",
+        "studio one",
+        "audacity",
+        "waveform",
+        "reason",
+        "renoise",
+        "lmms",
+        "cakewalk",
+        "mpc",
+        "maschine",
+        "kontakt",
+        "rekordbox",
+        "serato",
+        "traktor",
+        "virtualdj",
+        "soundpad",
+        "obs64",
+        "obs32",
+        // Media players
+        "aimp",
+        "vlc",
+        "foobar2000",
+        "spotify",
+        "musicbee",
+        "winamp",
+        "itunes",
+        "applemusic",
+        "potplayer",
+        "mpc-hc",
+        "mpc-be",
+        "mpv",
+        "wmplayer",
+        "yandexmusic",
     ];
     let lower = exe_name.to_ascii_lowercase();
-    EXCLUDED.iter().any(|&item| item == lower)
+    if lower.starts_with("bitwigpluginhost") || lower.starts_with("bitwigstudioapp") {
+        return false;
+    }
+    if EXACT_EXES.iter().any(|&item| item == lower) {
+        return true;
+    }
+    let stem = strip_exe_suffix(&lower);
+    STEMS.iter().any(|&needle| stem.contains(needle))
 }
 
 #[cfg(target_os = "windows")]
@@ -431,26 +484,21 @@ fn resolve_root_pid(proc_map: &HashMap<u32, (u32, String)>, start_pid: u32, exe_
 }
 
 #[cfg(target_os = "windows")]
-fn list_application_devices() -> Vec<AudioDeviceInfo> {
+fn collect_window_titles(proc_map: &HashMap<u32, (u32, String)>) -> HashMap<u32, String> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible,
     };
 
-    struct EnumState {
-        self_pid: u32,
-        proc_map: HashMap<u32, (u32, String)>,
-        apps: HashMap<u32, (String, String)>, // root_pid -> (exe_name, title)
+    struct TitleState<'a> {
+        proc_map: &'a HashMap<u32, (u32, String)>,
+        titles: HashMap<u32, String>,
     }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
-        let state = &mut *(lparam as *mut EnumState);
+        let state = &mut *(lparam as *mut TitleState<'_>);
         if IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
-        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        if (ex_style & WS_EX_TOOLWINDOW) != 0 {
             return 1;
         }
         let title_len = GetWindowTextLengthW(hwnd);
@@ -462,55 +510,218 @@ fn list_application_devices() -> Vec<AudioDeviceInfo> {
         if written <= 0 {
             return 1;
         }
-        let title = String::from_utf16_lossy(&buf[..written as usize]).trim().to_string();
+        let title = String::from_utf16_lossy(&buf[..written as usize])
+            .trim()
+            .to_string();
         if title.is_empty() {
             return 1;
         }
 
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == 0 || pid == state.self_pid {
+        if pid == 0 {
             return 1;
         }
-
-        let Some((_, exe_name)) = state.proc_map.get(&pid) else {
-            return 1;
-        };
-        if is_excluded_shell_exe(exe_name) {
-            return 1;
+        // Keep the first non-empty visible window title (including WS_EX_TOOLWINDOW skins like AIMP).
+        state.titles.entry(pid).or_insert_with(|| title.clone());
+        if let Some((_, exe_name)) = state.proc_map.get(&pid) {
+            let root_pid = resolve_root_pid(state.proc_map, pid, exe_name);
+            state.titles.entry(root_pid).or_insert(title);
         }
-
-        let root_pid = resolve_root_pid(&state.proc_map, pid, exe_name);
-        if root_pid == state.self_pid {
-            return 1;
-        }
-        state.apps.entry(root_pid).or_insert_with(|| (exe_name.clone(), title));
         1
     }
 
-    let mut state = EnumState {
-        self_pid: std::process::id(),
-        proc_map: build_process_map(),
-        apps: HashMap::new(),
+    let mut state = TitleState {
+        proc_map,
+        titles: HashMap::new(),
     };
-
     unsafe {
-        EnumWindows(Some(enum_proc), &mut state as *mut EnumState as LPARAM);
+        EnumWindows(Some(enum_proc), &mut state as *mut TitleState<'_> as LPARAM);
+    }
+    state.titles
+}
+
+#[cfg(target_os = "windows")]
+fn list_application_devices() -> Vec<AudioDeviceInfo> {
+    use wasapi::{initialize_mta, DeviceEnumerator, Direction, SessionState};
+
+    struct AppCandidate {
+        exe_name: String,
+        title: String,
+        is_active: bool,
+        has_session: bool,
     }
 
-    let mut list: Vec<AudioDeviceInfo> = state
-        .apps
+    let self_pid = std::process::id();
+    let proc_map = build_process_map();
+    let titles = collect_window_titles(&proc_map);
+    let mut apps: HashMap<u32, AppCandidate> = HashMap::new();
+
+    // Source A: Windows Volume Mixer audio sessions across active render endpoints.
+    let _ = initialize_mta();
+    if let Ok(enumerator) = DeviceEnumerator::new() {
+        if let Ok(collection) = enumerator.get_device_collection(Direction::Render) {
+            for device in (&collection).into_iter().flatten() {
+                let Ok(session_mgr) = device.get_iaudiosessionmanager() else {
+                    continue;
+                };
+                let Ok(session_enum) = session_mgr.get_audiosessionenumerator() else {
+                    continue;
+                };
+                let Ok(count) = session_enum.get_count() else {
+                    continue;
+                };
+                for idx in 0..count {
+                    let Ok(session) = session_enum.get_session(idx) else {
+                        continue;
+                    };
+                    let Ok(state) = session.get_state() else {
+                        continue;
+                    };
+                    if state == SessionState::Expired {
+                        continue;
+                    }
+                    let Ok(pid) = session.get_process_id() else {
+                        continue;
+                    };
+                    if pid == 0 || pid == self_pid {
+                        continue;
+                    }
+                    let Some((_, exe_name)) = proc_map.get(&pid) else {
+                        continue;
+                    };
+                    if exe_name.eq_ignore_ascii_case("audiodg.exe") {
+                        continue;
+                    }
+                    let root_pid = resolve_root_pid(&proc_map, pid, exe_name);
+                    if root_pid == self_pid {
+                        continue;
+                    }
+
+                    let session_name = session
+                        .get_display_name()
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty() && !s.starts_with('@'));
+                    let window_title = titles
+                        .get(&root_pid)
+                        .or_else(|| titles.get(&pid))
+                        .cloned();
+                    let best_title = window_title.or(session_name).unwrap_or_default();
+                    let is_active = state == SessionState::Active;
+
+                    apps.entry(root_pid)
+                        .and_modify(|entry| {
+                            entry.is_active |= is_active;
+                            entry.has_session = true;
+                            if entry.title.is_empty() && !best_title.is_empty() {
+                                entry.title = best_title.clone();
+                            }
+                        })
+                        .or_insert_with(|| AppCandidate {
+                            exe_name: exe_name.clone(),
+                            title: best_title,
+                            is_active,
+                            has_session: true,
+                        });
+                }
+            }
+        }
+    }
+
+    // Source B: Known DAWs, media players, browsers, and comms apps (even before playback starts).
+    let has_bitwig_session = apps
+        .values()
+        .any(|c| c.exe_name.to_ascii_lowercase().starts_with("bitwig"));
+    for (&pid, &(_, ref exe_name)) in &proc_map {
+        if pid == self_pid || !is_known_audio_app_exe(exe_name) {
+            continue;
+        }
+        if has_bitwig_session && exe_name.to_ascii_lowercase().starts_with("bitwig") {
+            continue;
+        }
+        let root_pid = resolve_root_pid(&proc_map, pid, exe_name);
+        if root_pid == self_pid {
+            continue;
+        }
+        if apps.contains_key(&root_pid) {
+            continue;
+        }
+        let title = titles
+            .get(&root_pid)
+            .or_else(|| titles.get(&pid))
+            .cloned()
+            .unwrap_or_default();
+        apps.insert(
+            root_pid,
+            AppCandidate {
+                exe_name: exe_name.clone(),
+                title,
+                is_active: false,
+                has_session: false,
+            },
+        );
+    }
+
+    let bitwig_gui_title = proc_map.iter().find_map(|(&pid, &(_, ref exe_name))| {
+        let lower = exe_name.to_ascii_lowercase();
+        if lower == "bitwigstudioapp.exe" || lower == "bitwig studio.exe" {
+            titles.get(&pid).cloned()
+        } else {
+            None
+        }
+    });
+
+    let mut ranked: Vec<(bool, bool, String, AudioDeviceInfo)> = apps
         .into_iter()
-        .map(|(root_pid, (exe_name, title))| AudioDeviceInfo {
-            id: format!("app:{root_pid}:{exe_name}"),
-            label: format_app_label(&exe_name, &title),
-            kind: "application".to_string(),
-            is_default: false,
+        .map(|(root_pid, candidate)| {
+            let lower_exe = candidate.exe_name.to_ascii_lowercase();
+            let base_label = if lower_exe.starts_with("bitwigaudioengine") {
+                let raw_title = if !candidate.title.is_empty() {
+                    Some(candidate.title.as_str())
+                } else {
+                    bitwig_gui_title.as_deref()
+                };
+                if let Some(t) = raw_title {
+                    let trimmed = t.trim();
+                    let project = trimmed
+                        .strip_prefix("Bitwig Studio - ")
+                        .or_else(|| trimmed.strip_prefix("Bitwig Studio — "))
+                        .unwrap_or(trimmed);
+                    format_app_label("Bitwig Studio.exe", project)
+                } else {
+                    "Bitwig Studio".to_string()
+                }
+            } else {
+                format_app_label(&candidate.exe_name, &candidate.title)
+            };
+            let label = if candidate.is_active {
+                format!("● {base_label} · играет")
+            } else {
+                base_label.clone()
+            };
+            let sort_key = base_label.to_lowercase();
+            (
+                candidate.is_active,
+                candidate.has_session,
+                sort_key,
+                AudioDeviceInfo {
+                    id: format!("app:{root_pid}:{}", candidate.exe_name),
+                    label,
+                    kind: "application".to_string(),
+                    is_default: false,
+                },
+            )
         })
         .collect();
 
-    list.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
-    list
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    ranked.into_iter().map(|(_, _, _, info)| info).collect()
 }
 
 #[cfg(not(target_os = "windows"))]
