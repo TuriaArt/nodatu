@@ -1,6 +1,7 @@
 import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels";
 import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
+import { blendFigureConnections, isFigureInputProperty } from "./blendInputs";
 import { NODE_MAP } from "./nodes";
 import { parseOscChannels } from "./oscChannels";
 import type { Connection, Graph, GraphNode } from "./types";
@@ -190,6 +191,7 @@ export interface EffectFigure extends FigureBase {
   effect: string;
   child: Figure | null;
   auxiliary: Figure | null;
+  extraChildren?: Figure[];
   params: Record<string, number>;
   text: Record<string, string>;
   time: number;
@@ -313,7 +315,7 @@ const blendOf = (name: unknown): GlobalCompositeOperation => BLEND_OPS[str(name,
 export function isOutputChainEnd(graph: Graph, node: GraphNode): boolean {
   const def = NODE_MAP[node.type];
   if (!def || def.outputs !== "figure") return false;
-  return !graph.connections.some((c) => c.from === node.id && (c.property === "input" || c.property === "mask" || c.property === "overlay" || c.property === "map"));
+  return !graph.connections.some((c) => c.from === node.id && isFigureInputProperty(c.property));
 }
 
 export interface OutputChain {
@@ -782,6 +784,15 @@ export class GraphEvaluator {
     return v.type === "figure" ? v.value : null;
   }
 
+  private blendChildrenOf(node: GraphNode): Figure[] {
+    const figures: Figure[] = [];
+    for (const c of blendFigureConnections(this.incoming.get(node.id) ?? [], node.id)) {
+      const v = this.evalNode(c.from);
+      if (v.type === "figure" && v.value) figures.push(v.value);
+    }
+    return figures;
+  }
+
   private instancePoints(node: GraphNode): PointValue[] | null {
     const c = this.connectionTo(node.id, "instance");
     if (!c) return null;
@@ -793,7 +804,7 @@ export class GraphEvaluator {
     const def = NODE_MAP[node.type];
     if (!def) return null;
     const isSource = def.family === "sources";
-    if (node.bypassed) return isSource ? null : this.childOf(node);
+    if (node.bypassed) return isSource ? null : (node.type === "Blend" ? this.blendChildrenOf(node)[0] ?? null : this.childOf(node));
     const p = this.props(node);
     const base: FigureBase = {
       id: node.id,
@@ -1018,8 +1029,6 @@ export class GraphEvaluator {
       }
       default: {
         if (def.family !== "effects" && def.family !== "tools") return null;
-        const child = this.childOf(node);
-        if (node.type !== "Post" && !child) return null;
         const params: Record<string, number> = {};
         const text: Record<string, string> = {};
         for (const prop of def.props) {
@@ -1029,9 +1038,28 @@ export class GraphEvaluator {
           else if (typeof v === "string") text[prop.name] = v;
           else if (typeof v === "boolean") params[prop.name] = v ? 1 : 0;
         }
-        const auxiliaryProperty = node.type === "Mask" ? "mask" : node.type === "Blend" ? "overlay" : node.type === "Displace" ? "map" : "";
+        if (node.type === "Blend") {
+          const blendLayers = this.blendChildrenOf(node);
+          if (!blendLayers.length) return null;
+          fig = {
+            ...base,
+            opacity: 1,
+            kind: "effect",
+            effect: node.type,
+            child: blendLayers[0],
+            auxiliary: blendLayers[1] ?? null,
+            ...(blendLayers.length > 2 ? { extraChildren: blendLayers.slice(2) } : {}),
+            params,
+            text,
+            time: this.frame.time,
+          };
+          break;
+        }
+        const child = this.childOf(node);
+        if (node.type !== "Post" && !child) return null;
+        const auxiliaryProperty = node.type === "Mask" ? "mask" : node.type === "Displace" ? "map" : "";
         const auxiliary = auxiliaryProperty ? this.childOf(node, auxiliaryProperty) : null;
-        fig = { ...base, opacity: node.type === "Blend" ? 1 : base.opacity, kind: "effect", effect: node.type, child, auxiliary, params, text, time: this.frame.time };
+        fig = { ...base, kind: "effect", effect: node.type, child, auxiliary, params, text, time: this.frame.time };
       }
     }
 
@@ -1366,13 +1394,20 @@ export class SceneRenderer {
       case "Blend": {
         const l = L();
         if (!l) return;
-        if (!f.auxiliary) { this.blit(ctx, l); return; }
-        const upper = this.renderLayer(f.auxiliary, W, H, frame);
+        const uppers = [...(f.auxiliary ? [f.auxiliary] : []), ...(f.extraChildren ?? [])];
+        if (!uppers.length) { this.blit(ctx, l); return; }
         const result = this.layer(W, H);
         result.g.drawImage(l, 0, 0);
-        result.g.globalCompositeOperation = blendOf(T.blendMode);
-        result.g.globalAlpha = clamp(P.opacity ?? 100, 0, 100) / 100;
-        result.g.drawImage(upper, 0, 0);
+        const mode = blendOf(T.blendMode);
+        const alpha = clamp(P.opacity ?? 100, 0, 100) / 100;
+        for (const extra of uppers) {
+          const mark = this.poolIndex;
+          const upper = this.renderLayer(extra, W, H, frame);
+          result.g.globalCompositeOperation = mode;
+          result.g.globalAlpha = alpha;
+          result.g.drawImage(upper, 0, 0);
+          this.poolIndex = mark;
+        }
         this.blit(ctx, result.c);
         return;
       }

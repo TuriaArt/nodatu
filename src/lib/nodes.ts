@@ -1,4 +1,5 @@
 import { applyParamMetadata } from "./paramMetadata";
+import { blendCandidateInputDefs, blendInputPropDef, isBlendInputProperty } from "./blendInputs";
 import { oscHubChannels } from "./oscChannels";
 import type { OscEntry } from "./stores";
 import type { Connection, Graph, GraphNode, NodeDef, OutputChannelDef, PropDef } from "./types";
@@ -514,7 +515,7 @@ export const NODE_DEFS: NodeDef[] = [
     icon: "blend",
     shape: "circle",
     outputs: "figure",
-    description: "Смешивает основное изображение со вторым входом.",
+    description: "Смешивает два и более изображений. Новые входы добавляются автоматически при подключении.",
     props: [select("blendMode", "screen", ["normal", "multiply", "colorburn", "screen", "add", "overlay", "difference"]), pct("opacity", 100), { name: "overlay", type: "figure", default: "", hidden: true }],
     accent: "green",
   },
@@ -671,6 +672,27 @@ export function compatibleProps(fromType: string, toType: string): PropDef[] {
   return to.props.filter((prop) => prop.type === from.outputs && !(toType === "Particles" && prop.name === "input" && fromType !== "Image"));
 }
 
+/** Resolve static property defs plus dynamic Blend figure input slots (input3, input4, ...). */
+export function findTargetProp(node: Pick<GraphNode, "type">, property: string): PropDef | undefined {
+  const def = NODE_MAP[node.type];
+  if (!def) return undefined;
+  return def.props.find((prop) => prop.name === property)
+    ?? (node.type === "Blend" && isBlendInputProperty(property) ? blendInputPropDef(property) : undefined);
+}
+
+/** Graph-aware compatible inputs (expands dynamic figure inputs for Blend without altering static catalog). */
+export function compatiblePropsForNode(
+  graph: Graph,
+  fromType: string,
+  toNode: Pick<GraphNode, "id" | "type">,
+  excludeConnectionId?: string,
+): PropDef[] {
+  if (toNode.type === "Blend" && NODE_MAP[fromType]?.outputs === "figure") {
+    return blendCandidateInputDefs(graph.connections, toNode.id, excludeConnectionId);
+  }
+  return compatibleProps(fromType, toNode.type);
+}
+
 /** Compatible properties not occupied by a different connection to the same node. */
 export function availableConnectionProps(graph: Graph, connection: Connection): PropDef[] {
   const from = graph.nodes.find((node) => node.id === connection.from);
@@ -679,7 +701,7 @@ export function availableConnectionProps(graph: Graph, connection: Connection): 
   const occupied = new Set(graph.connections
     .filter((item) => item.to === connection.to && item.id !== connection.id)
     .map((item) => item.property));
-  return compatibleProps(from.type, to.type).filter((prop) => !occupied.has(prop.name));
+  return compatiblePropsForNode(graph, from.type, to, connection.id).filter((prop) => !occupied.has(prop.name));
 }
 
 /** Wrap in either direction, skipping occupied inputs. Null means no alternative. */

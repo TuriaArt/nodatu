@@ -1,4 +1,4 @@
-import { NODE_DEFS, NODE_MAP, compatibleProps } from "./nodes";
+import { NODE_DEFS, NODE_MAP, compatibleProps, compatiblePropsForNode } from "./nodes";
 import type { Connection, Graph, GraphNode, NodeDef } from "./types";
 
 export interface WireInsertionOption { def: NodeDef; input: string }
@@ -25,10 +25,10 @@ export function recordWireInsertion(type: string): void {
 export function wireInsertionOptions(graph: Graph, connection: Connection): WireInsertionOption[] {
   const from = graph.nodes.find((node) => node.id === connection.from);
   const to = graph.nodes.find((node) => node.id === connection.to);
-  if (!from || !to || !compatibleProps(from.type, to.type).some((prop) => prop.name === connection.property)) return [];
+  if (!from || !to || !compatiblePropsForNode(graph, from.type, to, connection.id).some((prop) => prop.name === connection.property)) return [];
   const usage = readUsage();
   return NODE_DEFS.flatMap((def) => {
-    if (!compatibleProps(def.type, to.type).some((prop) => prop.name === connection.property)) return [];
+    if (!compatiblePropsForNode(graph, def.type, to, connection.id).some((prop) => prop.name === connection.property)) return [];
     const inputs = compatibleProps(from.type, def.type);
     const preferred = preferredInputs[def.type] ?? (def.family === "sources" && NODE_MAP[from.type]?.outputs === "figure" ? "instance" : "input");
     const input = inputs.find((prop) => prop.name === preferred) ?? inputs[0];

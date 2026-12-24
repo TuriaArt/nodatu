@@ -5,11 +5,12 @@ import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps, isMultiOutputNode, nodeOutputChannels } from "../lib/nodes";
+import { blendInputLabel, blendVisibleInputDefs, isBlendInputProperty, nextBlendInputProperty } from "../lib/blendInputs";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps, compatiblePropsForNode, isMultiOutputNode, nodeOutputChannels } from "../lib/nodes";
 import { oscStore, subscribeOsc } from "../lib/stores";
 import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
-import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
+import type { Connection, Graph, GraphNode, PropDef, Vec2, ViewState } from "../lib/types";
 import { Icon } from "./Icons";
 
 export interface PendingLink {
@@ -97,6 +98,27 @@ const PROP_RU: Record<string, string> = {
   rate: "частиц/с", lifetime: "время жизни", spread: "разброс", gravity: "гравитация", drag: "замедление", turbulence: "турбулентность", fadeOut: "затухание",
   channel: "канал", minFrequency: "мин. частота", maxFrequency: "макс. частота", variance: "разброс",
 };
+
+function portLabel(property: string, nodeType: string): string {
+  if (nodeType === "Blend") {
+    const label = blendInputLabel(property);
+    if (label) return label;
+  }
+  return rotationLabel(property, nodeType) ?? PROP_RU[property] ?? property;
+}
+
+function visiblePortsForNode(
+  node: Pick<GraphNode, "id" | "type">,
+  connections: readonly Connection[],
+  revealNumeric: boolean,
+): PropDef[] {
+  const def = NODE_MAP[node.type];
+  const connected = new Set(connections.filter((connection) => connection.to === node.id).map((connection) => connection.property));
+  const numeric = (def?.props.filter((prop) => prop.type === "number") ?? [])
+    .filter((prop) => revealNumeric || connected.has(prop.name));
+  const blendPorts = node.type === "Blend" ? blendVisibleInputDefs(connections, node.id) : [];
+  return [...blendPorts, ...numeric];
+}
 
 export function nodeSize(_node: GraphNode) {
   return NODE_COMPACT;
@@ -436,10 +458,10 @@ export function GraphNodeCard({
   const canLink = def?.outputs !== undefined;
   const showTools = hot || selected;
   const expanded = Boolean(node.expanded);
-  const numeric = def?.props.filter((prop) => prop.type === "number") ?? [];
   const connected = new Set(connections.filter((connection) => connection.to === node.id).map((connection) => connection.property));
   const revealPorts = isTarget && NODE_MAP[linkFrom?.type ?? ""]?.outputs === "number";
-  const visiblePorts = numeric.filter((prop) => revealPorts || connected.has(prop.name));
+  const revealBlendTarget = isTarget && node.type === "Blend" && NODE_MAP[linkFrom?.type ?? ""]?.outputs === "figure";
+  const visiblePorts = visiblePortsForNode(node, connections, revealPorts);
 
   return (
     <div
@@ -597,14 +619,33 @@ export function GraphNodeCard({
 
       {visiblePorts.length > 0 && (
         <div data-param-ports className="absolute z-20" style={{ left: -5 / annotationScale, top: box.h, transform: `scale(${1 / annotationScale})`, transformOrigin: "top left" }}>
-          {visiblePorts.map((prop) => (
-            <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
-              title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
-              className="flex h-5 w-max items-center gap-1.5 whitespace-nowrap rounded bg-[#101313]/95 pr-2 text-[11px] font-medium text-white/95">
-              <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/65"}`} />
-              <span>{rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}</span>
-            </div>
-          ))}
+          {visiblePorts.map((prop) => {
+            const isConnected = connected.has(prop.name);
+            const isBlendAdd = node.type === "Blend" && isBlendInputProperty(prop.name) && !isConnected;
+            const caption = portLabel(prop.name, node.type);
+            return (
+              <div key={prop.name} data-param-port={prop.name} data-connected={isConnected ? "true" : "false"} data-blend-add-port={isBlendAdd ? "true" : undefined}
+                title={`${caption}${isConnected ? " · подключено" : isBlendAdd ? " · перетяните фигуру сюда" : ""}`}
+                className={`flex h-5 w-max items-center gap-1.5 whitespace-nowrap rounded pr-2 text-[11px] font-medium ${
+                  isBlendAdd
+                    ? revealBlendTarget
+                      ? "bg-[#142318]/95 text-[var(--accent)] ring-1 ring-[var(--accent)]/65"
+                      : "bg-[#101313]/95 text-white/80"
+                    : "bg-[#101313]/95 text-white/95"
+                }`}>
+                {isBlendAdd ? (
+                  <span className={`grid h-3 w-3 place-items-center rounded-full border text-[9px] font-bold leading-none ${
+                    revealBlendTarget
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-[#080a09]"
+                      : "border-white/55 bg-[#101313] text-white/85"
+                  }`}>+</span>
+                ) : (
+                  <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${isConnected ? "bg-[var(--accent)]" : "bg-white/65"}`} />
+                )}
+                <span>{caption}</span>
+              </div>
+            );
+          })}
         </div>
       )}
       <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/20 bg-[#101313]/95 px-2 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
@@ -753,10 +794,8 @@ export function GraphEditor({
   const shownPorts = useMemo(() => {
     const result = new Map<string, string[]>();
     for (const node of graph.nodes) {
-      const numeric = NODE_MAP[node.type]?.props.filter((prop) => prop.type === "number") ?? [];
-      const connected = new Set(graph.connections.filter((connection) => connection.to === node.id).map((connection) => connection.property));
       const reveal = hoveredTarget === node.id && NODE_MAP[activeFrom?.type ?? ""]?.outputs === "number";
-      result.set(node.id, numeric.filter((prop) => reveal || connected.has(prop.name)).map((prop) => prop.name));
+      result.set(node.id, visiblePortsForNode(node, graph.connections, reveal).map((prop) => prop.name));
     }
     return result;
   }, [graph.nodes, graph.connections, hoveredTarget, activeFrom]);
@@ -822,10 +861,13 @@ export function GraphEditor({
   const finishTarget = (fromId: string, toId: string, clientX: number, clientY: number, target: Element | null, channel?: string) => {
     const from = nodeById.get(fromId), to = nodeById.get(toId), root = rootRef.current;
     if (!from || !to || !root) return;
-    const options = compatibleProps(from.type, to.type);
+    const options = compatiblePropsForNode(graph, from.type, to);
     const port = target?.closest<HTMLElement>("[data-param-port]")?.dataset.paramPort;
     if (port && options.some((prop) => prop.name === port)) {
       onAddConnection(fromId, toId, port, channel);
+      onPendingLinkChange(null);
+    } else if (to.type === "Blend" && NODE_MAP[from.type]?.outputs === "figure") {
+      onAddConnection(fromId, toId, nextBlendInputProperty(graph.connections, toId), channel);
       onPendingLinkChange(null);
     } else if (options.length === 1) {
       onAddConnection(fromId, toId, options[0].name, channel);
@@ -1049,11 +1091,15 @@ export function GraphEditor({
   };
 
   const wireMenuConnection = wireMenu ? graph.connections.find((c) => c.id === wireMenu.id) : null;
-  const wireMenuProps = wireMenuConnection
-    ? compatibleProps(nodeById.get(wireMenuConnection.from)?.type ?? "", nodeById.get(wireMenuConnection.to)?.type ?? "")
+  const wireMenuFrom = wireMenuConnection ? nodeById.get(wireMenuConnection.from) : undefined;
+  const wireMenuTo = wireMenuConnection ? nodeById.get(wireMenuConnection.to) : undefined;
+  const wireMenuProps = wireMenuConnection && wireMenuFrom && wireMenuTo
+    ? compatiblePropsForNode(graph, wireMenuFrom.type, wireMenuTo, wireMenuConnection.id)
     : [];
-  const targetMenuProps = targetMenu
-    ? compatibleProps(nodeById.get(targetMenu.from)?.type ?? "", nodeById.get(targetMenu.to)?.type ?? "")
+  const targetMenuFrom = targetMenu ? nodeById.get(targetMenu.from) : undefined;
+  const targetMenuTo = targetMenu ? nodeById.get(targetMenu.to) : undefined;
+  const targetMenuProps = targetMenu && targetMenuFrom && targetMenuTo
+    ? compatiblePropsForNode(graph, targetMenuFrom.type, targetMenuTo)
     : [];
 
   const displayMembers = (ids: string[]) => graph.nodes
@@ -1242,7 +1288,7 @@ export function GraphEditor({
               data-wire-label={connection.id}
               role="group"
               tabIndex={0}
-              aria-label={`Связь: ${rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}`}
+              aria-label={`Связь: ${portLabel(connection.property, to.type)}`}
               onPointerDown={(event) => { lastWirePointer.current = event.pointerType; if (event.button !== 1) event.stopPropagation(); }}
               onPointerMove={(event) => hoverConnection(connection.id, event)}
               onPointerLeave={(event) => leaveConnection(connection.id, event)}
@@ -1267,7 +1313,7 @@ export function GraphEditor({
               {previous !== null && (
                 <button type="button" aria-label="Предыдущее свойство связи" title="Предыдущее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, previous)}>←</button>
               )}
-              <span data-wire-property className="px-0.5">{rotationLabel(connection.property, nodeById.get(connection.to)?.type ?? "") ?? PROP_RU[connection.property] ?? connection.property}</span>
+              <span data-wire-property className="px-0.5">{portLabel(connection.property, to.type)}</span>
               {next !== null && (
                 <button type="button" aria-label="Следующее свойство связи" title="Следующее свойство" className={arrowClass} onClick={() => onSetConnectionProperty(connection.id, next)}>→</button>
               )}
@@ -1430,7 +1476,7 @@ export function GraphEditor({
                   occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:bg-white/[0.07] hover:text-white"
                 }`}
               >
-                <span className="font-mono">{prop.name}</span>
+                <span className="font-mono">{portLabel(prop.name, wireMenuTo?.type ?? "")}</span>
                 {wireMenuConnection.property === prop.name ? (
                   <Icon name="check" size={11} className="text-[var(--accent)]" />
                 ) : occupied ? (
@@ -1479,7 +1525,7 @@ export function GraphEditor({
                   onClick={() => { onAddConnection(targetMenu.from, targetMenu.to, prop.name, targetMenu.channel); onPendingLinkChange(null); setTargetMenu(null); }}
                   className={`flex min-w-0 items-center justify-between gap-1 rounded-md px-1 text-left hover:bg-white/[0.07] ${occupied ? "cursor-not-allowed text-white/25" : "text-white/80 hover:text-white"}`}
                   style={{ fontSize: compact ? 9 : 12 }} title={occupied ? `${prop.name} · занято` : prop.name}>
-                  <span className="min-w-0 truncate">{rotationLabel(prop.name, nodeById.get(targetMenu.to)?.type ?? "") ?? PROP_RU[prop.name] ?? prop.name}</span>
+                  <span className="min-w-0 truncate">{portLabel(prop.name, targetMenuTo?.type ?? "")}</span>
                   {!compact && <span className="shrink-0 font-mono text-[10px] text-white/30">{occupied ? "занято" : prop.type}</span>}
                 </button>;
               })}

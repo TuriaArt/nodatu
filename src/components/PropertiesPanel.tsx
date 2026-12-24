@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { usePanelPlacement, useViewportSize } from "../hooks/useFloatingPanel";
+import { blendInputIndex, isBlendInputProperty } from "../lib/blendInputs";
 import { NODE_MAP } from "../lib/nodes";
 import { isAudioNodeType } from "../lib/audioSnapshot";
 import { AUDIO_BANDS } from "../lib/audioAnalysis";
@@ -60,6 +61,7 @@ interface PropertiesPanelProps {
   onTogglePin: () => void;
   onSwitchConnection: (id: string, property: string) => void;
   onSwitchChannel: (id: string, channel: string) => void;
+  onReorderBlendInputs?: (nodeId: string, orderedConnectionIds: string[]) => void;
   onPanelRect: (rect: { left: number; top: number; width: number; height: number } | null) => void;
 }
 
@@ -500,6 +502,96 @@ function OscHubInspector({
   );
 }
 
+function BlendInputsInspector({
+  nodeId,
+  connectedInputs,
+  onDisconnect,
+  onReorder,
+}: {
+  nodeId: string;
+  connectedInputs: ConnectedInput[];
+  onDisconnect: (connectionId: string) => void;
+  onReorder?: (nodeId: string, orderedConnectionIds: string[]) => void;
+}) {
+  const figureInputs = connectedInputs
+    .filter((input) => isBlendInputProperty(input.property))
+    .sort((a, b) => (blendInputIndex(a.property) ?? 0) - (blendInputIndex(b.property) ?? 0));
+  const usedIndices = new Set(figureInputs.map((input) => blendInputIndex(input.property)).filter((index): index is number => index !== null));
+  let nextIndex = 1;
+  while (usedIndices.has(nextIndex)) nextIndex += 1;
+
+  const move = (index: number, delta: -1 | 1) => {
+    if (!onReorder) return;
+    const target = index + delta;
+    if (target < 0 || target >= figureInputs.length) return;
+    const ordered = figureInputs.map((input) => input.connectionId);
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    onReorder(nodeId, ordered);
+  };
+
+  return (
+    <div className="space-y-2 border-t border-white/[0.08] px-3 py-2.5 text-[12px] text-white/85" data-blend-inputs-inspector>
+      <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wider text-white/75">
+        <span>Входы изображений ({figureInputs.length})</span>
+        <span className="font-normal normal-case tracking-normal text-white/55">снизу вверх</span>
+      </div>
+      {figureInputs.length > 0 && (
+        <div className="space-y-1.5">
+          {figureInputs.map((input, index) => {
+            const slot = blendInputIndex(input.property) ?? index + 1;
+            return (
+              <div key={input.connectionId} data-blend-input-row={input.property} className="flex items-center gap-2 rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-1.5">
+                <span className="shrink-0 font-mono text-[11px] font-medium text-[var(--accent)]">Вход {slot}</span>
+                {index === 0 && (
+                  <span className="shrink-0 rounded border border-white/15 bg-white/[0.07] px-1.5 py-0.5 text-[10px] text-white/80">база</span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-white" title={input.fromLabel}>{input.fromLabel}</span>
+                {figureInputs.length > 1 && onReorder && (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={index === 0}
+                      onClick={() => move(index, -1)}
+                      aria-label={`Переместить Вход ${slot} ниже`}
+                      title="Ниже (ближе к базе)"
+                      className="grid h-5 w-5 place-items-center rounded text-[11px] text-white/80 hover:bg-white/12 disabled:opacity-25 disabled:hover:bg-transparent"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index === figureInputs.length - 1}
+                      onClick={() => move(index, 1)}
+                      aria-label={`Переместить Вход ${slot} выше`}
+                      title="Выше (поверх других)"
+                      className="grid h-5 w-5 place-items-center rounded text-[11px] text-white/80 hover:bg-white/12 disabled:opacity-25 disabled:hover:bg-transparent"
+                    >
+                      ↓
+                    </button>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDisconnect(input.connectionId)}
+                  aria-label={`Отключить Вход ${slot}`}
+                  title={`Отключить Вход ${slot}`}
+                  className="grid h-5 w-5 shrink-0 place-items-center rounded text-white/70 hover:bg-white/12 hover:text-[#ff9b9b]"
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex items-center gap-2 rounded-md border border-dashed border-white/20 bg-white/[0.03] px-2.5 py-2 text-[11px] text-white/75" data-blend-next-slot={nextIndex}>
+        <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-white/40 text-[11px] font-semibold leading-none text-white/85">+</span>
+        <span className="min-w-0 flex-1">Вход {nextIndex} · перетяните шнур фигуры на узел</span>
+      </div>
+    </div>
+  );
+}
+
 const MULTIPLY_PRESETS = [0.01, 0.1, 1, 10, 100, 360];
 
 function MultiplyQuickPresets({
@@ -786,10 +878,15 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   );
 }
 
-export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onPanelRect }: PropertiesPanelProps) {
+export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onReorderBlendInputs, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
-  const props = def?.props.filter((prop) => (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"))) ?? [];
+  const isBlend = node.type === "Blend";
+  const blendFigureCount = isBlend ? connectedInputs.filter((input) => isBlendInputProperty(input.property)).length : 0;
+  const props = def?.props.filter((prop) => {
+    if (isBlend && isBlendInputProperty(prop.name)) return false;
+    return (!prop.hidden || connectedInputs.some((input) => input.property === prop.name)) && !(node.type === "Image" && node.props.fitMode !== "custom" && (prop.name === "width" || prop.name === "height"));
+  }) ?? [];
   const hiddenProps = def?.props.filter((prop) => prop.hidden) ?? [];
   const isMedia = node.type === "Image" || node.type === "Video" || node.type === "Audio";
   const isColor = node.type === "Color";
@@ -924,6 +1021,14 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           onSelectMultiplier={(value) => onUpdate(node.id, "multiplier", value)}
         />
       )}
+      {isBlend && (
+        <BlendInputsInspector
+          nodeId={node.id}
+          connectedInputs={connectedInputs}
+          onDisconnect={onDisconnect}
+          onReorder={onReorderBlendInputs}
+        />
+      )}
       {node.type === "Audio Analysis" && <>
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
           <span className="flex min-w-0 items-center gap-1">
@@ -1013,7 +1118,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
       <div className="compact-properties-footer">
         <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-white/40" title={hiddenProps.length ? `Системные свойства задаются связями: ${hiddenProps.map((prop) => prop.name).join(", ")}` : node.id}>
           {hiddenProps.length > 0 && <Icon name="info" size={12} className="shrink-0" />}
-          <span className="truncate">{hiddenProps.length > 0 ? `Системных: ${hiddenProps.length}` : `Параметров: ${props.length}`}</span>
+          <span className="truncate">{isBlend ? `Входов: ${blendFigureCount}` : hiddenProps.length > 0 ? `Системных: ${hiddenProps.length}` : `Параметров: ${props.length}`}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
           <a className="compact-action" href={docsUrl(node.type, def?.family)} target="_blank" rel="noreferrer">Читать в документации</a>

@@ -88,4 +88,47 @@ describe("dynamic numeric ports", () => {
     expect(end(geometries.get("a")!.path)).toEqual([402, 378]);
     expect(end(geometries.get("b")!.path)).toEqual([402, 398]);
   });
+
+  it("grows Blend figure input ports dynamically and anchors each wire to its own slot", () => {
+    const blend: GraphNode = { id: "blend", type: "Blend", x: 500, y: 300, shape: "circle", props: {} };
+    const fig: GraphNode = { id: "fig", type: "Circle", x: 100, y: 300, shape: "circle", props: {} };
+    const make = (connections: Connection[], isTarget = false) => (
+      <GraphNodeCard node={blend} selected={false} linkFrom={isTarget ? fig : null} isTarget={isTarget} connections={connections} {...handlers} />
+    );
+    const w = (id: string, property: string): Connection => ({ id, from: fig.id, to: blend.id, property, accent: "scene" });
+    const portsOf = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-param-port]")].map((el) => [
+      el.dataset.paramPort,
+      el.dataset.connected,
+      el.dataset.blendAddPort ?? "false",
+    ]);
+
+    const { container, rerender } = render(make([]));
+    expect(portsOf(container)).toEqual([["input", "false", "true"]]);
+
+    rerender(make([w("c1", "input")], true));
+    expect(portsOf(container)).toEqual([
+      ["input", "true", "false"],
+      ["overlay", "false", "true"],
+    ]);
+
+    rerender(make([w("c1", "input"), w("c2", "overlay")]));
+    expect(portsOf(container)).toEqual([
+      ["input", "true", "false"],
+      ["overlay", "true", "false"],
+      ["input3", "false", "true"],
+    ]);
+
+    const wires = [w("c1", "input"), w("c2", "overlay"), w("c3", "input3")];
+    rerender(make(wires));
+    expect(portsOf(container)).toEqual([
+      ["input", "true", "false"],
+      ["overlay", "true", "false"],
+      ["input3", "true", "false"],
+      ["input4", "false", "true"],
+    ]);
+
+    const geometries = getWireGeometries(wires, new Map([[fig.id, fig], [blend.id, blend]]), undefined, new Map([[blend.id, ["input", "overlay", "input3", "input4"]]]));
+    const endY = (path: string) => path.match(/-?\d+(?:\.\d+)?/g)!.map(Number).slice(-1)[0];
+    expect(wires.map((item) => endY(geometries.get(item.id)!.path))).toEqual([338, 358, 378]);
+  });
 });

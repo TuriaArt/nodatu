@@ -31,7 +31,8 @@ import { AudioModal } from "./components/AudioInputModal";
 import { OscModal } from "./components/OscModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps, isMultiOutputNode, nodeOutputChannels } from "./lib/nodes";
+import { blendInputLabel, blendInputName, blendVisibleInputDefs } from "./lib/blendInputs";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatiblePropsForNode, defaultProps, findTargetProp, isMultiOutputNode, nodeOutputChannels } from "./lib/nodes";
 import { parseOscChannels } from "./lib/oscChannels";
 import { autoStartOscIfEnabled, oscStore } from "./lib/stores";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
@@ -472,7 +473,8 @@ export default function App() {
         top: Math.min(...content.nodes.map((node) => node.y - nodeBox(node).h / 2)) - 90,
         bottom: Math.max(...content.nodes.map((node) => {
           const connected = new Set(content.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
-          const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+          const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length
+          + (node.type === "Blend" ? blendVisibleInputDefs(graph.connections, node.id).length : 0);
           return node.y + nodeBox(node).h / 2 + Math.max(90, (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
         })),
       };
@@ -509,7 +511,7 @@ export default function App() {
   };
 
   const connectionFor = (from: GraphNode, to: GraphNode, property?: string, channel?: string): Connection | null => {
-    const options = compatibleProps(from.type, to.type);
+    const options = compatiblePropsForNode(graph, from.type, to);
     const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
     const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
     if (!prop) return null;
@@ -535,7 +537,8 @@ export default function App() {
       return;
     }
     commit({ ...graph, connections: [...graph.connections, connection] });
-    toast(`Связь: ${NODE_MAP[from.type]?.label ?? from.type} → ${connection.property}`);
+    const targetLabel = to.type === "Blend" ? blendInputLabel(connection.property) ?? connection.property : connection.property;
+    toast(`Связь: ${NODE_MAP[from.type]?.label ?? from.type} → ${targetLabel}`);
   };
 
   const setPending = (pending: PendingLink | null) => {
@@ -645,7 +648,21 @@ export default function App() {
     if (!connection) return;
     if (property === connection.property || !availableConnectionProps(graph, connection).some((prop) => prop.name === property)) return;
     commit({ ...graph, connections: graph.connections.map((item) => (item.id === id ? { ...item, property } : item)) });
-    toast(`Связь управляет: ${property}`);
+    const to = graph.nodes.find((node) => node.id === connection.to);
+    const targetLabel = to?.type === "Blend" ? blendInputLabel(property) ?? property : property;
+    toast(`Связь управляет: ${targetLabel}`);
+  };
+
+  const reorderBlendInputs = (nodeId: string, orderedConnectionIds: string[]) => {
+    const slotById = new Map(orderedConnectionIds.map((id, index) => [id, blendInputName(index + 1)]));
+    commit({
+      ...graph,
+      connections: graph.connections.map((item) =>
+        item.to === nodeId && slotById.has(item.id)
+          ? { ...item, property: slotById.get(item.id)! }
+          : item,
+      ),
+    });
   };
 
   const setConnectionChannel = (id: string, channel: string) => {
@@ -653,7 +670,7 @@ export default function App() {
     const from = connection && graph.nodes.find((node) => node.id === connection.from);
     const target = connection && graph.nodes.find((node) => node.id === connection.to);
     const output = from && nodeOutputChannels(from).find((item) => item.id === channel);
-    const input = target && NODE_MAP[target.type]?.props.find((item) => item.name === connection?.property);
+    const input = target && findTargetProp(target, connection.property);
     if (!connection || !output || !input || output.type !== input.type || connection.channel === channel) return;
     commit({ ...graph, connections: graph.connections.map((item) => item.id === id ? { ...item, channel } : item) });
   };
@@ -734,7 +751,8 @@ export default function App() {
       const bottom = Math.max(...members.map((node) => {
         const bodyBottom = node.y + nodeBox(node).h / 2;
         const connected = new Set(graph.connections.filter((wire) => wire.to === node.id).map((wire) => wire.property));
-        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length;
+        const ports = (NODE_MAP[node.type]?.props ?? []).filter((prop) => prop.type === "number" && connected.has(prop.name)).length
+          + (node.type === "Blend" ? blendVisibleInputDefs(graph.connections, node.id).length : 0);
         return Math.max(bodyBottom + 28, bodyBottom + (ports * 20 + 26) / nodeAnnotationScale(node, scale) + 7);
       }));
       dy = bottom - top + 16;
@@ -1325,6 +1343,7 @@ export default function App() {
           onTogglePin={() => setInspectorPinned((value) => !value)}
           onSwitchConnection={setConnectionProperty}
           onSwitchChannel={setConnectionChannel}
+          onReorderBlendInputs={reorderBlendInputs}
           onPanelRect={updatePropertiesRect}
         />
       )}

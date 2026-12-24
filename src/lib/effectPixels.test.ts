@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { blendCandidateInputDefs, blendVisibleInputDefs, nextBlendInputProperty } from "./blendInputs";
 import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels";
-import { GraphEvaluator, isOutputChainEnd } from "./engine";
-import { compatibleProps, defaultProps } from "./nodes";
+import { GraphEvaluator, SceneRenderer, isOutputChainEnd, type EffectFigure } from "./engine";
+import { buildLayerChains, compositeLayers } from "./layers";
+import { replaceGraphNode } from "./nodeReplacement";
+import { availableConnectionProps, compatibleProps, compatiblePropsForNode, defaultProps } from "./nodes";
+import { readGraph } from "./projectImport";
+import { insertIntoWire, wireInsertionOptions } from "./wireInsertion";
 import type { Graph } from "./types";
 
 describe("image effects", () => {
@@ -41,5 +46,178 @@ describe("image effects", () => {
     expect(graph.nodes.map((n) => isOutputChainEnd(graph, n))).toEqual([false, false, true]);
     const output = new GraphEvaluator().evaluate(graph, { time: 0, width: 400, height: 300, pointer: { x: 0, y: 0 }, playing: true });
     expect(output).toHaveLength(1); expect(output[0]).toMatchObject({ kind: "effect", child: { id: "a" }, auxiliary: { id: "b" } });
+  });
+
+  it("supports unlimited dynamic Blend inputs, round-trips saves, and keeps extra sources out of top-level layers", () => {
+    const graph: Graph = {
+      nodes: [
+        { id: "a", type: "Circle", shape: "circle", x: 0, y: 0, props: defaultProps("Circle") },
+        { id: "b", type: "Square", shape: "circle", x: 0, y: 0, props: defaultProps("Square") },
+        { id: "c", type: "Triangle", shape: "circle", x: 0, y: 0, props: defaultProps("Triangle") },
+        { id: "d", type: "Polygon", shape: "circle", x: 0, y: 0, props: defaultProps("Polygon") },
+        { id: "fx", type: "Blend", shape: "circle", x: 0, y: 0, props: defaultProps("Blend") },
+      ],
+      connections: [
+        { id: "c1", from: "a", to: "fx", property: "input" },
+        { id: "c2", from: "b", to: "fx", property: "overlay" },
+        { id: "c3", from: "c", to: "fx", property: "input3" },
+        { id: "c4", from: "d", to: "fx", property: "input4" },
+      ],
+    };
+
+    expect(graph.nodes.map((n) => isOutputChainEnd(graph, n))).toEqual([false, false, false, false, true]);
+    expect(nextBlendInputProperty(graph.connections, "fx")).toBe("input5");
+    expect(blendVisibleInputDefs(graph.connections, "fx").map((p) => p.name)).toEqual(["input", "overlay", "input3", "input4", "input5"]);
+    expect(compatiblePropsForNode(graph, "Circle", graph.nodes[4]).map((p) => p.name)).toEqual(["input", "overlay", "input3", "input4", "input5"]);
+    // Inspecting the last connected wire must not endlessly inflate slots beyond input4.
+    expect(availableConnectionProps(graph, graph.connections[3]).map((p) => p.name)).toEqual(["input4"]);
+    expect(blendCandidateInputDefs(graph.connections, "fx", "c4").map((p) => p.name)).toEqual(["input", "overlay", "input3", "input4"]);
+
+    const parsed = readGraph(graph, false);
+    expect(parsed.ok).toBe(true);
+
+    const output = new GraphEvaluator().evaluate(graph, { time: 0, width: 400, height: 300, pointer: { x: 0, y: 0 }, playing: true });
+    expect(output).toHaveLength(1);
+    expect(output[0]).toMatchObject({
+      kind: "effect",
+      effect: "Blend",
+      child: { id: "a" },
+      auxiliary: { id: "b" },
+      extraChildren: [{ id: "c" }, { id: "d" }],
+    });
+
+    const chains = buildLayerChains(graph);
+    expect(chains).toHaveLength(1);
+    expect(chains[0].nodes.sort()).toEqual(["a", "b", "c", "d", "fx"]);
+
+    // Wire insertion and node replacement preserve dynamic input3/input4 slots.
+    const blur = { id: "blur1", type: "Blur", shape: "rounded" as const, x: 0, y: 0, props: defaultProps("Blur") };
+    expect(wireInsertionOptions(graph, graph.connections[2]).some((opt) => opt.def.type === "Blur")).toBe(true);
+    const inserted = insertIntoWire(graph, "c3", blur);
+    expect(inserted?.connections.some((c) => c.from === "blur1" && c.to === "fx" && c.property === "input3")).toBe(true);
+
+    const square = { id: "c-sq", type: "Square", shape: "circle" as const, x: 0, y: 0, props: defaultProps("Square") };
+    const replaced = replaceGraphNode(graph, "c", square);
+    expect(replaced?.detached).toBe(0);
+    expect(replaced?.graph.connections.some((c) => c.from === "c-sq" && c.to === "fx" && c.property === "input3")).toBe(true);
+  });
+
+  it("handles disconnected Blend slot 1 cleanly in evaluation, bypass, and layer compositing", () => {
+    const graph: Graph = {
+      nodes: [
+        { id: "b", type: "Square", shape: "circle", x: 0, y: 0, props: defaultProps("Square") },
+        { id: "c", type: "Triangle", shape: "circle", x: 0, y: 0, props: defaultProps("Triangle") },
+        { id: "fx", type: "Blend", shape: "circle", x: 0, y: 0, props: defaultProps("Blend") },
+      ],
+      connections: [
+        { id: "c2", from: "b", to: "fx", property: "overlay" },
+        { id: "c3", from: "c", to: "fx", property: "input3" },
+      ],
+    };
+    const frame = { time: 0, width: 400, height: 300, pointer: { x: 0, y: 0 }, playing: true };
+    const evaluated = new GraphEvaluator().evaluate(graph, frame);
+    expect(evaluated).toHaveLength(1);
+    expect(evaluated[0]).toMatchObject({ kind: "effect", child: { id: "b" }, auxiliary: { id: "c" } });
+
+    const bypassed: Graph = {
+      ...graph,
+      nodes: graph.nodes.map((node) => (node.id === "fx" ? { ...node, bypassed: true } : node)),
+    };
+    const bypassedFigures = new GraphEvaluator().evaluate(bypassed, frame);
+    expect(bypassedFigures).toHaveLength(1);
+    expect(bypassedFigures[0].id).toBe("b");
+    expect(compositeLayers(bypassed, bypassedFigures)).toHaveLength(1);
+  });
+
+  it("composites all Blend layers in order (including nested Blend) with configured mode and opacity", () => {
+    type DrawOp = { op: string; alpha: number; tags: string[] };
+    const canvasTags = new WeakMap<object, string[]>();
+    const drawOps: DrawOp[] = [];
+    const makeCanvas = () => {
+      const canvas: Record<string, unknown> = { width: 0, height: 0 };
+      const tags: string[] = [];
+      canvasTags.set(canvas, tags);
+      const ctx = {
+        canvas,
+        globalCompositeOperation: "source-over",
+        globalAlpha: 1,
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        filter: "none",
+        setTransform: () => undefined,
+        clearRect: () => { tags.length = 0; },
+        save: () => undefined,
+        restore: () => undefined,
+        translate: () => undefined,
+        rotate: () => undefined,
+        scale: () => undefined,
+        beginPath: () => undefined,
+        arc: () => undefined,
+        rect: () => undefined,
+        roundRect: () => undefined,
+        moveTo: () => undefined,
+        lineTo: () => undefined,
+        closePath: () => undefined,
+        fill: () => { tags.push(`fill:${ctx.fillStyle}`); },
+        stroke: () => undefined,
+        fillRect: () => undefined,
+        drawImage: (source: object) => {
+          const sourceTags = canvasTags.get(source) ?? [];
+          tags.push(...sourceTags);
+          drawOps.push({ op: ctx.globalCompositeOperation, alpha: ctx.globalAlpha, tags: [...sourceTags] });
+        },
+      };
+      canvas.getContext = () => ctx;
+      return canvas;
+    };
+
+    const prevDocument = globalThis.document;
+    vi.stubGlobal("document", { createElement: (tag: string) => (tag === "canvas" ? makeCanvas() : {}) });
+    try {
+      const graph: Graph = {
+        nodes: [
+          { id: "a", type: "Circle", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Circle"), color: "#110000" } },
+          { id: "b", type: "Circle", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Circle"), color: "#220000" } },
+          { id: "c", type: "Circle", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Circle"), color: "#330000" } },
+          { id: "inner", type: "Blend", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Blend"), blendMode: "add", opacity: 50 } },
+          { id: "d", type: "Circle", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Circle"), color: "#440000" } },
+          { id: "outer", type: "Blend", shape: "circle", x: 0, y: 0, props: { ...defaultProps("Blend"), blendMode: "screen", opacity: 75 } },
+        ],
+        connections: [
+          { id: "i1", from: "a", to: "inner", property: "input" },
+          { id: "i2", from: "b", to: "inner", property: "overlay" },
+          { id: "o1", from: "inner", to: "outer", property: "input" },
+          { id: "o2", from: "c", to: "outer", property: "overlay" },
+          { id: "o3", from: "d", to: "outer", property: "input3" },
+        ],
+      };
+      const frame = { time: 0, width: 100, height: 100, pointer: { x: 0, y: 0 }, playing: true };
+      const figures = new GraphEvaluator().evaluate(graph, frame);
+      expect(figures).toHaveLength(1);
+      expect((figures[0] as EffectFigure).extraChildren?.map((child) => child.id)).toEqual(["d"]);
+      expect(((figures[0] as EffectFigure).child as EffectFigure).extraChildren).toBeUndefined();
+      const target = makeCanvas() as unknown as HTMLCanvasElement;
+      const renderer = new SceneRenderer();
+      renderer.render(target.getContext("2d")!, graph, figures, frame, true);
+
+      const innerMix = drawOps.find((d) => d.op === "lighter" && d.alpha === 0.5);
+      expect(innerMix?.tags).toEqual(["fill:rgb(34, 0, 0)"]);
+      const outerMixes = drawOps.filter((d) => d.op === "screen" && d.alpha === 0.75);
+      expect(outerMixes.map((d) => d.tags)).toEqual([
+        ["fill:rgb(51, 0, 0)"],
+        ["fill:rgb(68, 0, 0)"],
+      ]);
+      const finalBlit = drawOps[drawOps.length - 1];
+      expect(finalBlit.tags).toEqual([
+        "fill:rgb(17, 0, 0)",
+        "fill:rgb(34, 0, 0)",
+        "fill:rgb(51, 0, 0)",
+        "fill:rgb(68, 0, 0)",
+      ]);
+    } finally {
+      if (prevDocument === undefined) vi.unstubAllGlobals();
+      else vi.stubGlobal("document", prevDocument);
+    }
   });
 });

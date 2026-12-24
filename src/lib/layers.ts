@@ -1,7 +1,8 @@
+import { blendFigureConnections, isFigureInputProperty } from "./blendInputs";
 import { getOutputChains, isOutputChainEnd } from "./engine";
 import type { Figure, FrameContext, SceneRenderer } from "./engine";
 import { NODE_MAP } from "./nodes";
-import type { Graph, GraphNode } from "./types";
+import type { Connection, Graph, GraphNode } from "./types";
 
 export const LAYER_BLENDS: { value: string; operation: GlobalCompositeOperation }[] = [
   { value: "normal", operation: "source-over" },
@@ -52,7 +53,9 @@ export function buildLayerChains(graph: Graph): LayerChain[] {
       while (current && !seen.has(current.id)) {
         seen.add(current.id);
         names.unshift(NODE_MAP[current.type]?.label ?? current.type);
-        const input = graph.connections.find((connection) => connection.to === current!.id && connection.property === "input");
+        const input: Connection | undefined = current.type === "Blend"
+          ? blendFigureConnections(graph.connections, current.id)[0]
+          : graph.connections.find((connection) => connection.to === current!.id && connection.property === "input");
         current = input ? byId.get(input.from) : undefined;
       }
       return {
@@ -110,10 +113,14 @@ export function compositeLayers(graph: Graph, figures: Figure[]): CompositeLayer
   const ancestry = new Map<string, Set<string>>();
   for (const root of roots) {
     const ids = new Set<string>();
-    let id: string | undefined = root.id;
-    while (id && !ids.has(id)) {
+    const stack = [root.id];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (ids.has(id)) continue;
       ids.add(id);
-      id = graph.connections.find((connection) => connection.to === id && connection.property === "input")?.from;
+      for (const connection of graph.connections) {
+        if (connection.to === id && isFigureInputProperty(connection.property)) stack.push(connection.from);
+      }
     }
     ancestry.set(root.id, ids);
   }
