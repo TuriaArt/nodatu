@@ -18,6 +18,8 @@ interface NodeLibraryProps {
   compat?: DataType | null;
   compatLabel?: string | null;
   onCancelCompat?: () => void;
+  docked?: boolean;
+  onToggleDocked?: () => void;
 }
 
 const TABS = [
@@ -48,10 +50,24 @@ const TYPE_RU: Record<string, string> = {
 
 const SIZE_KEY = "nodatu-library-size-v2";
 const FRAME_KEY = "nodatu-library-frame-v1";
+const DOCK_WIDTH_KEY = "nodatu-library-dock-w-v1";
 const MIN_W = 380;
 const MIN_H = 240;
 const DEFAULT_W = 700;
 const DEFAULT_H = 400;
+const DOCK_MIN_W = 260;
+const DOCK_MAX_W = 520;
+const DOCK_DEFAULT_W = 300;
+
+function readDockWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(DOCK_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= DOCK_MIN_W && raw <= DOCK_MAX_W) return Math.round(raw);
+  } catch {
+    /* ignore */
+  }
+  return DOCK_DEFAULT_W;
+}
 
 interface LibraryFrame {
   x: number;
@@ -109,7 +125,7 @@ function readFrame(): LibraryFrame {
   return fitFrame({ x: 12, y: viewport.height - h - 12, w, h }, viewport, false);
 }
 
-export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat }: NodeLibraryProps) {
+export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, replacementMode = false, replacementSource, compat = null, compatLabel, onCancelCompat, docked = false, onToggleDocked }: NodeLibraryProps) {
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -117,12 +133,24 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
   const [collapsed, setCollapsed] = useState(false);
   const [hovered, setHovered] = useState<NodeDef | null>(null);
   const [frame, setFrame] = useState(readFrame);
+  const [dockWidth, setDockWidth] = useState(readDockWidth);
   const [dragging, setDragging] = useState(false);
   const viewport = useViewportSize();
   const gesture = useRef<LibraryGesture | null>(null);
+  const dockResize = useRef<{ pointerId: number; startX: number; startW: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const layout = fitFrame(frame, viewport, collapsed);
+  const isCollapsed = !docked && collapsed;
+  const activeWidth = docked ? dockWidth : layout.w;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [dockWidth]);
 
   useEffect(() => {
     setFrame((current) => {
@@ -241,75 +269,129 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
+  const beginDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dockResize.current = { pointerId: event.pointerId, startX: event.clientX, startW: dockWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dockResize.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    const maxAllowed = Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, viewport.width - 360));
+    setDockWidth(Math.max(DOCK_MIN_W, Math.min(maxAllowed, Math.round(start.startW + event.clientX - start.startX))));
+  };
+
+  const endDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dockResize.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
   if (!open) return null;
+
+  const gridCols = docked
+    ? dockWidth < 330 ? 3 : dockWidth < 430 ? 4 : 5
+    : layout.w < 480 ? 4 : layout.w < 640 ? 5 : layout.w < 900 ? 6 : layout.w < 1200 ? 7 : 8;
+
+  const searchInput = (
+    <div className={docked ? "relative w-full" : "relative"}>
+      <Icon name="search" size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-white/35" />
+      <input
+        ref={inputRef}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !compat) {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+        placeholder="Поиск узлов..."
+        aria-label="Поиск узлов по названию и описанию"
+        className="h-8 rounded-[6px] border border-white/[0.12] bg-black/30 pl-7 pr-2 text-[12px] text-white/90 outline-none transition placeholder:text-white/45 focus:border-[var(--accent)]/50"
+        style={{ width: docked ? "100%" : activeWidth < 480 ? 112 : 200 }}
+      />
+    </div>
+  );
 
   return (
     <div
-      className="fixed z-[60]"
-      style={{ left: layout.x, top: layout.y, width: layout.w }}
+      className={docked ? "relative z-30 flex h-full shrink-0 flex-col pb-2 pl-2 pt-[70px]" : "fixed z-[60]"}
+      style={docked ? { width: dockWidth } : { left: layout.x, top: layout.y, width: layout.w }}
       onKeyDown={onKeyDown}
       data-node-library
-      data-collapsed={collapsed}
+      data-docked={docked ? "true" : "false"}
+      data-collapsed={isCollapsed}
     >
-      <div className="glass-panel modal-in relative flex flex-col overflow-hidden rounded-2xl" style={{ height: collapsed ? 46 : layout.h }}>
+      <div
+        className={docked
+          ? "glass-panel relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl"
+          : "glass-panel modal-in relative flex flex-col overflow-hidden rounded-2xl"}
+        style={docked ? undefined : { height: isCollapsed ? 46 : layout.h }}
+      >
         <div
           data-library-drag
-          className={`flex h-[46px] touch-none shrink-0 select-none items-center justify-between gap-2 border-b border-white/[0.1] bg-white/[0.03] px-3 ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
-          title="Перетащите заголовок, чтобы переместить библиотеку"
-          onPointerDown={(event) => beginGesture(event, "move")}
-          onPointerMove={moveGesture}
-          onPointerUp={endGesture}
-          onPointerCancel={endGesture}
-          onLostPointerCapture={() => { gesture.current = null; setDragging(false); }}
+          className={`flex h-[46px] touch-none shrink-0 select-none items-center justify-between gap-2 border-b border-white/[0.1] bg-white/[0.03] px-3 ${
+            docked ? "" : dragging ? "cursor-grabbing" : "cursor-grab"
+          }`}
+          title={docked ? "Библиотека закреплена слева" : "Перетащите заголовок, чтобы переместить библиотеку"}
+          onPointerDown={docked ? undefined : (event) => beginGesture(event, "move")}
+          onPointerMove={docked ? undefined : moveGesture}
+          onPointerUp={docked ? undefined : endGesture}
+          onPointerCancel={docked ? undefined : endGesture}
+          onLostPointerCapture={docked ? undefined : () => { gesture.current = null; setDragging(false); }}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Icon name="grip" size={12} className="shrink-0 text-white/35" />
+            {!docked && <Icon name="grip" size={12} className="shrink-0 text-white/35" />}
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]" />
-            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/90">{replacementMode ? "Заменить узел" : "Библиотека узлов"}</span>
-            <span className="font-mono text-[11px] text-white/40">{filtered.length}</span>
+            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/95">{replacementMode ? "Заменить узел" : "Библиотека узлов"}</span>
+            <span className="font-mono text-[11px] text-white/55">{filtered.length}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            {!collapsed && (
-              <div className="relative">
-                <Icon name="search" size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-white/35" />
-                <input
-                  ref={inputRef}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape" && !compat) {
-                      event.stopPropagation();
-                      onClose();
-                    }
-                  }}
-                  placeholder="Введите и нажмите ↵"
-                  aria-label="Поиск узлов по названию и описанию"
-                  className="h-7 rounded-[6px] border border-white/[0.1] bg-black/25 pl-7 pr-2 text-[12px] text-white/85 outline-none transition placeholder:text-white/35 focus:border-[var(--accent)]/40"
-                  style={{ width: layout.w < 480 ? 112 : 200 }}
-                />
-              </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {!docked && !isCollapsed && searchInput}
+            {onToggleDocked && (
+              <button
+                type="button"
+                onClick={onToggleDocked}
+                aria-label={docked ? "Открепить библиотеку" : "Закрепить библиотеку слева"}
+                title={docked ? "Переключить в плавающее окно" : "Закрепить сбоку слева"}
+                aria-pressed={docked}
+                className={`grid h-7 w-7 place-items-center rounded-md transition hover:bg-white/[0.08] hover:text-white ${docked ? "text-[var(--accent)]" : "text-white/55"}`}
+              >
+                <Icon name="panel" size={13} />
+              </button>
             )}
-            <button
-              type="button"
-              onClick={() => setCollapsed((value) => !value)}
-              aria-label={collapsed ? "Развернуть библиотеку узлов" : "Свернуть библиотеку узлов"}
-              title={collapsed ? "Развернуть" : "Свернуть"}
-              className="grid h-7 w-7 place-items-center rounded-md text-white/45 transition hover:bg-white/[0.08] hover:text-white"
-            >
-              <Icon name="chevronDown" size={13} className={collapsed ? "" : "rotate-180"} />
-            </button>
+            {!docked && (
+              <button
+                type="button"
+                onClick={() => setCollapsed((value) => !value)}
+                aria-label={collapsed ? "Развернуть библиотеку узлов" : "Свернуть библиотеку узлов"}
+                title={collapsed ? "Развернуть" : "Свернуть"}
+                className="grid h-7 w-7 place-items-center rounded-md text-white/55 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Icon name="chevronDown" size={13} className={collapsed ? "" : "rotate-180"} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Закрыть библиотеку"
-              className="grid h-7 w-7 place-items-center rounded-md text-white/45 transition hover:bg-white/[0.08] hover:text-white"
+              className="grid h-7 w-7 place-items-center rounded-md text-white/55 transition hover:bg-white/[0.08] hover:text-white"
             >
               <Icon name="close" size={13} />
             </button>
           </div>
         </div>
 
-        {!collapsed && (
+        {docked && (
+          <div className="shrink-0 border-b border-white/[0.08] px-2.5 py-2">
+            {searchInput}
+          </div>
+        )}
+
+        {!isCollapsed && (
           <>
             {compat && (
               <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-[var(--accent)]/[0.06] px-3">
@@ -378,7 +460,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                   </button>
                 </div>
               ) : viewMode === "grid" ? (
-                <div className="grid gap-x-1.5 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${layout.w < 480 ? 4 : layout.w < 640 ? 5 : layout.w < 900 ? 6 : layout.w < 1200 ? 7 : 8}, minmax(0, 1fr))` }}>
+                <div className="grid gap-x-1.5 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}>
                   {filtered.map((def, index) => (
                     <button
                       key={def.type}
@@ -459,14 +541,25 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
         )}
       </div>
 
-      {!collapsed && (
+      {docked ? (
+        <div
+          data-library-dock-resize
+          role="presentation"
+          onPointerDown={beginDockResize}
+          onPointerMove={moveDockResize}
+          onPointerUp={endDockResize}
+          onPointerCancel={endDockResize}
+          title="Потяните, чтобы изменить ширину библиотеки"
+          className="absolute bottom-2 right-0 top-[70px] w-2 cursor-ew-resize"
+        />
+      ) : !collapsed ? (
         <ResizeHandles
           testPrefix="library-resize"
           onBegin={(dir, event) => beginGesture(event, dir)}
           onMove={moveGesture}
           onEnd={endGesture}
         />
-      )}
+      ) : null}
     </div>
   );
 }

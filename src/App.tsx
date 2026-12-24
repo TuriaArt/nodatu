@@ -215,6 +215,21 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [libraryDocked, setLibraryDocked] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("nodatu-library-docked-v1");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("nodatu-library-docked-v1", String(libraryDocked));
+    } catch {
+      /* ignore */
+    }
+  }, [libraryDocked]);
   const [replaceNodeId, setReplaceNodeId] = useState<string | null>(null);
   const [libraryAnchor, setLibraryAnchor] = useState<Vec2 | null>(null);
   useEffect(() => { if (!libraryOpen) setLibraryAnchor(null); }, [libraryOpen]);
@@ -528,8 +543,9 @@ export default function App() {
   }, []);
 
   const zoomBy = (direction: 1 | -1) => {
-    const cx = window.innerWidth / 2;
-    const cy = window.innerHeight / 2;
+    const rect = document.querySelector<HTMLElement>("[data-graph-canvas]")?.getBoundingClientRect();
+    const cx = (rect && rect.width > 0 ? rect.width : window.innerWidth) / 2;
+    const cy = (rect && rect.height > 0 ? rect.height : window.innerHeight) / 2;
     setView((current) => {
       const scale = stepGraphZoom(current.scale, direction);
       const worldX = (cx - current.x) / current.scale;
@@ -1156,15 +1172,63 @@ export default function App() {
     setPropertiesRect((previous) => previous && rect && previous.left === rect.left && previous.top === rect.top && previous.width === rect.width && previous.height === rect.height ? previous : rect);
   }, []);
 
-  const inspectedPosition = inspected ? { x: inspected.x * view.scale + view.x, y: inspected.y * view.scale + view.y } : { x: 0, y: 0 };
+  const canvasRect = typeof document !== "undefined" ? document.querySelector<HTMLElement>("[data-graph-canvas]")?.getBoundingClientRect() : undefined;
+  const canvasLeft = canvasRect?.left ?? 0;
+  const canvasTop = canvasRect?.top ?? 0;
+  const inspectedPosition = inspected
+    ? { x: canvasLeft + inspected.x * view.scale + view.x, y: canvasTop + inspected.y * view.scale + view.y }
+    : { x: 0, y: 0 };
   const renderVisible = hasRenderableOutput(graph) || Boolean(
     (graph.groupBypasses?.length || graph.nodes.some((node) => node.bypassed && node.bypassBeforeGroup === false))
     && graph.nodes.some((node) => NODE_MAP[node.type]?.family === "sources" && NODE_MAP[node.type]?.outputs === "figure")
   );
 
+  const libraryElement = libraryOpen && !pendingLink && (
+    <NodeLibrary
+      open={libraryOpen}
+      docked={libraryDocked}
+      onToggleDocked={() => setLibraryDocked((value) => !value)}
+      onClose={() => {
+        setLibraryOpen(false);
+        setReplaceNodeId(null);
+        setPending(null);
+      }}
+      onAdd={(type) => addNode(type)}
+      onPinMode={libraryAnchor ? openPinnedLibrary : undefined}
+      focusSignal={libraryFocus}
+      replacementMode={Boolean(replaceNodeId)}
+      replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
+    />
+  );
+
+  const propertiesElement = inspected && inspectorVisible && (
+    <PropertiesPanel
+      node={inspected}
+      audioSources={graph.nodes.filter((item) => item.type === "Audio")}
+      position={inspectedPosition}
+      connectedInputs={connectedInputs}
+      onClose={() => { if (inspectorPinned) setInspectorVisible(false); else setInspectId(null); }}
+      onUpdate={updateNodeProp}
+      onUpdateMany={updateNodeProps}
+      onDelete={(id) => deleteNodes([id])}
+      onDisconnect={disconnect}
+      onAttachMedia={attachMedia}
+      onDetachMedia={detachMedia}
+      mediaStatus={typeof inspected.props.src === "string" ? mediaStatuses[inspected.props.src] : undefined}
+      pinned={inspectorPinned}
+      onTogglePin={() => setInspectorPinned((value) => !value)}
+      onSwitchConnection={setConnectionProperty}
+      onSwitchChannel={setConnectionChannel}
+      onReorderBlendInputs={reorderBlendInputs}
+      onPanelRect={updatePropertiesRect}
+    />
+  );
+
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
+    <div className="relative flex h-full w-full overflow-hidden bg-[#08090a] text-white" data-app>
       <input ref={importInputRef} type="file" accept=".nod,.json,application/json" onChange={onImportFile} data-project-import hidden />
+      {libraryDocked && libraryElement}
+      <div className="relative min-w-0 flex-1 overflow-hidden" data-workspace-center>
       <GraphEditor
         graph={graph}
         view={view}
@@ -1245,6 +1309,20 @@ export default function App() {
         </div>
       )}
 
+      {inspectorPinned && !inspectorVisible && inspected && (
+        <button type="button" onClick={() => setInspectorVisible(true)} className="absolute right-0 top-24 z-30 rounded-l-md border border-white/20 bg-[#141716] p-2 text-white/75" aria-label="Открыть инспектор">Инспектор</button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setModal("feedback")}
+        className="absolute bottom-1 left-4 z-30 font-mono text-[10px] tracking-[0.06em] text-white/25 transition hover:text-white/70"
+      >
+        Есть отзыв?_
+      </button>
+      </div>
+      {inspectorPinned && propertiesElement}
+
       <TopBar
         title={title}
         onTitleChange={setTitle}
@@ -1323,65 +1401,19 @@ export default function App() {
         onToast={toast}
       />
 
-      {libraryOpen && !pendingLink && (
-        <NodeLibrary
-          open={libraryOpen}
-          onClose={() => {
-            setLibraryOpen(false);
-            setReplaceNodeId(null);
-            setPending(null);
-          }}
-          onAdd={(type) => addNode(type)}
-          onPinMode={libraryAnchor ? openPinnedLibrary : undefined}
-          focusSignal={libraryFocus}
-          replacementMode={Boolean(replaceNodeId)}
-          replacementSource={replaceNodeId ? NODE_MAP[graph.nodes.find((node) => node.id === replaceNodeId)?.type ?? ""] : undefined}
-        />
-      )}
+      {!libraryDocked && libraryElement}
 
       {pendingLink && (() => {
         const fromNode = graph.nodes.find((node) => node.id === pendingLink.from);
         if (!fromNode) return null;
         const anchor = {
-          x: pendingLink.point.x * view.scale + view.x + 24,
-          y: pendingLink.point.y * view.scale + view.y + 24,
+          x: canvasLeft + pendingLink.point.x * view.scale + view.x + 24,
+          y: canvasTop + pendingLink.point.y * view.scale + view.y + 24,
         };
         return <AvailableNodes fromNode={fromNode} graph={graph} direction={pendingLink.direction ?? "output"} anchor={anchor} onClose={() => setPending(null)} onAdd={(type) => addNode(type)} />;
       })()}
 
-
-      <button
-        type="button"
-        onClick={() => setModal("feedback")}
-        className="fixed bottom-1 left-4 z-30 font-mono text-[10px] tracking-[0.06em] text-white/25 transition hover:text-white/70"
-      >
-        Есть отзыв?_
-      </button>
-
-      {inspected && inspectorVisible && (
-        <PropertiesPanel
-          node={inspected}
-          audioSources={graph.nodes.filter((item) => item.type === "Audio")}
-          position={inspectedPosition}
-          connectedInputs={connectedInputs}
-          onClose={() => { if (inspectorPinned) setInspectorVisible(false); else setInspectId(null); }}
-          onUpdate={updateNodeProp}
-          onUpdateMany={updateNodeProps}
-          onDelete={(id) => deleteNodes([id])}
-          onDisconnect={disconnect}
-          onAttachMedia={attachMedia}
-          onDetachMedia={detachMedia}
-          mediaStatus={typeof inspected.props.src === "string" ? mediaStatuses[inspected.props.src] : undefined}
-          pinned={inspectorPinned}
-          onTogglePin={() => setInspectorPinned((value) => !value)}
-          onSwitchConnection={setConnectionProperty}
-          onSwitchChannel={setConnectionChannel}
-          onReorderBlendInputs={reorderBlendInputs}
-          onPanelRect={updatePropertiesRect}
-        />
-      )}
-
-      {inspectorPinned && !inspectorVisible && inspected && <button type="button" onClick={() => setInspectorVisible(true)} className="fixed right-0 top-24 z-[65] rounded-l-md border border-white/20 bg-[#141716] p-2 text-white/75" aria-label="Открыть инспектор">Инспектор</button>}
+      {!inspectorPinned && propertiesElement}
 
       <DocsModal open={modal === "learn"} onClose={() => setModal(null)} />
       <ShortcutsModal open={modal === "shortcuts"} onClose={() => setModal(null)} />

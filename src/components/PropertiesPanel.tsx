@@ -878,9 +878,33 @@ function PropertyRow({ nodeId, nodeType, prop, value, connected, onChange, onDis
   );
 }
 
+const INSPECTOR_DOCK_W_KEY = "nodatu-inspector-dock-w-v1";
+const INSPECTOR_DOCK_MIN_W = 300;
+const INSPECTOR_DOCK_MAX_W = 480;
+const INSPECTOR_DOCK_DEFAULT_W = 364;
+
+function readInspectorDockWidth(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(INSPECTOR_DOCK_W_KEY));
+    if (Number.isFinite(raw) && raw >= INSPECTOR_DOCK_MIN_W && raw <= INSPECTOR_DOCK_MAX_W) return Math.round(raw);
+  } catch {
+    /* ignore */
+  }
+  return INSPECTOR_DOCK_DEFAULT_W;
+}
+
 export function PropertiesPanel({ node, audioSources, position, connectedInputs, onClose, onUpdate, onUpdateMany, onDelete, onDisconnect, onAttachMedia, onDetachMedia, mediaStatus, pinned, onTogglePin, onSwitchConnection, onSwitchChannel, onReorderBlendInputs, onPanelRect }: PropertiesPanelProps) {
   const def = NODE_MAP[node.type];
   const viewport = useViewportSize();
+  const [dockWidth, setDockWidth] = useState(readInspectorDockWidth);
+  const dockResizeRef = useRef<{ pointerId: number; startX: number; startW: number } | null>(null);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(INSPECTOR_DOCK_W_KEY, String(dockWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [dockWidth]);
   const isBlend = node.type === "Blend";
   const blendFigureCount = isBlend ? connectedInputs.filter((input) => isBlendInputProperty(input.property)).length : 0;
   const props = def?.props.filter((prop) => {
@@ -931,14 +955,40 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const style = pinned ? { right: 12, top: 76, width, maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const } : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
+  const style = pinned ? undefined : { ...(posOverride ? { left: posOverride.x, top: posOverride.y, width } : placement.style), maxHeight: "calc(100vh - 88px)", overflowY: "auto" as const };
+
+  const beginDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dockResizeRef.current = { pointerId: event.pointerId, startX: event.clientX, startW: dockWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dockResizeRef.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    const maxAllowed = Math.min(INSPECTOR_DOCK_MAX_W, Math.max(INSPECTOR_DOCK_MIN_W, viewport.width - 360));
+    setDockWidth(Math.max(INSPECTOR_DOCK_MIN_W, Math.min(maxAllowed, Math.round(start.startW - (event.clientX - start.startX)))));
+  };
+  const endDockResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dockResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
 
   const measurePanel = () => {
+    if (pinned) {
+      onPanelRect(null);
+      return;
+    }
     const rect = placement.ref.current?.getBoundingClientRect();
     if (rect) onPanelRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
   };
   useLayoutEffect(measurePanel);
   useLayoutEffect(() => {
+    if (pinned) {
+      onPanelRect(null);
+      return;
+    }
     const el = placement.ref.current;
     if (!el) return;
     const observer = new ResizeObserver(measurePanel);
@@ -946,7 +996,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
     window.addEventListener("resize", measurePanel);
     el.addEventListener("animationend", measurePanel);
     return () => { observer.disconnect(); window.removeEventListener("resize", measurePanel); el.removeEventListener("animationend", measurePanel); onPanelRect(null); };
-  }, [onPanelRect, placement.ref]);
+  }, [onPanelRect, pinned, placement.ref]);
 
   const isAudio = isAudioNodeType(node.type);
   const { devices: liveDevices, refresh: refreshLiveDevices } = useLiveAudioDevices(isAudio);
@@ -963,13 +1013,16 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
     }
   };
 
-  return (
+  const panelCard = (
     <div
       ref={placement.ref}
       data-properties
+      data-docked={pinned ? "true" : "false"}
       data-property-columns={columns}
       data-density={rowHeight < 36 ? "dense" : "regular"}
-      className={`glass-panel ${pinned ? "inspector-slide-in" : "modal-in"} compact-properties fixed z-[65] rounded-xl`}
+      className={pinned
+        ? "glass-panel compact-properties relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl"
+        : "glass-panel modal-in compact-properties fixed z-[65] rounded-xl"}
       style={style}
       role="dialog"
       aria-label={`Параметры узла «${def?.label ?? node.type}»`}
@@ -983,8 +1036,8 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
         onPointerMove={movePanel}
         onPointerUp={endMove}
         onPointerCancel={endMove}
-        title="Перетащите, чтобы переместить панель"
-        className={`compact-properties-header touch-none select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+        title={pinned ? "Инспектор закреплён справа" : "Перетащите, чтобы переместить панель"}
+        className={`compact-properties-header shrink-0 touch-none select-none ${pinned ? "" : dragging ? "cursor-grabbing" : "cursor-grab"}`}
       >
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-white/20 bg-black/20">
           <Icon name={def?.icon ?? "circle"} size={14} className="text-white/80" />
@@ -993,12 +1046,14 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           <h3 className="truncate text-[14px] font-semibold text-white">{def?.label ?? node.type}</h3>
           <p className="truncate text-[11px] text-white/75">{FAMILY_RU[def?.family ?? "tools"]} · выход: {OUTPUT_RU[def?.outputs ?? "figure"]}</p>
         </div>
-        <button type="button" onClick={onTogglePin} className="compact-icon-button" title={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={14} /></button>
+        <button type="button" onClick={onTogglePin} className={`compact-icon-button ${pinned ? "!text-[var(--accent)]" : ""}`} title={pinned ? "Открепить инспектор (плавающее окно)" : "Закрепить инспектор справа"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={14} /></button>
         {node.bypassed && <span className="font-mono text-[11px] font-medium text-[#ffce87]">БАЙПАС</span>}
         <button type="button" onClick={onClose} className="compact-icon-button" aria-label="Закрыть параметры" title="Закрыть (Esc)">
           <Icon name="close" size={14} />
         </button>
       </div>
+
+      <div className={pinned ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
 
       <p className="px-3 py-2 text-[12px] leading-snug text-white/80">{def?.description}</p>
       {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
@@ -1115,7 +1170,9 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
         </div>
       </div>
 
-      <div className="compact-properties-footer">
+      </div>
+
+      <div className="compact-properties-footer shrink-0">
         <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-white/40" title={hiddenProps.length ? `Системные свойства задаются связями: ${hiddenProps.map((prop) => prop.name).join(", ")}` : node.id}>
           {hiddenProps.length > 0 && <Icon name="info" size={12} className="shrink-0" />}
           <span className="truncate">{isBlend ? `Входов: ${blendFigureCount}` : hiddenProps.length > 0 ? `Системных: ${hiddenProps.length}` : `Параметров: ${props.length}`}</span>
@@ -1127,6 +1184,23 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           </button>
         </div>
       </div>
+    </div>
+  );
+
+  if (!pinned) return panelCard;
+  return (
+    <div className="relative z-30 flex h-full shrink-0 flex-col pb-2 pr-2 pt-[70px]" style={{ width: dockWidth }}>
+      <div
+        data-inspector-dock-resize
+        role="presentation"
+        onPointerDown={beginDockResize}
+        onPointerMove={moveDockResize}
+        onPointerUp={endDockResize}
+        onPointerCancel={endDockResize}
+        title="Потяните, чтобы изменить ширину инспектора"
+        className="absolute bottom-2 left-0 top-[70px] w-2 cursor-ew-resize"
+      />
+      {panelCard}
     </div>
   );
 }
