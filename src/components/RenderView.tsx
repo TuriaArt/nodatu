@@ -95,10 +95,18 @@ export function RenderView({
   const pipRef = useRef<{ win: Window; stream: MediaStream; video: HTMLVideoElement } | null>(null);
   const tauriPreviewRef = useRef<{
     channel: BroadcastChannel;
+    pc: RTCPeerConnection | null;
+    stream: MediaStream | null;
     rafId: number;
     pollId: number;
+    fallbackTimer: number;
+    pendingIce: RTCIceCandidateInit[];
     active: boolean;
+    rtcConnected: boolean;
+    fallbackActive: boolean;
     inFlight: boolean;
+    inFlightSince: number;
+    scratchCanvas: HTMLCanvasElement | null;
   } | null>(null);
   const pipRequest = useRef(0);
   const pipPending = useRef(false);
@@ -114,6 +122,18 @@ export function RenderView({
       tauriPreviewRef.current = null;
       if (tauriPreview.rafId) cancelAnimationFrame(tauriPreview.rafId);
       if (tauriPreview.pollId) window.clearInterval(tauriPreview.pollId);
+      if (tauriPreview.fallbackTimer) window.clearTimeout(tauriPreview.fallbackTimer);
+      if (tauriPreview.pc) {
+        tauriPreview.pc.onicecandidate = null;
+        tauriPreview.pc.onconnectionstatechange = null;
+        tauriPreview.pc.close();
+        tauriPreview.pc = null;
+      }
+      if (tauriPreview.stream) {
+        tauriPreview.stream.getTracks().forEach((track) => track.stop());
+        tauriPreview.stream = null;
+      }
+      tauriPreview.scratchCanvas = null;
       tauriPreview.channel.close();
       if (isTauri()) void tauriInvoke("close_preview_window").catch(() => undefined);
     }
@@ -130,64 +150,252 @@ export function RenderView({
   useEffect(() => () => { closePip(); }, [closePip]);
   useEffect(() => {
     if (pipRef.current) pipRef.current.video.style.objectFit = settings.displayMode === "fit" ? "contain" : settings.displayMode === "fill" ? "cover" : "none";
-  }, [settings.displayMode]);
+    const tauriPreview = tauriPreviewRef.current;
+    if (tauriPreview?.active) {
+      try {
+        tauriPreview.channel.postMessage({
+          type: "settings",
+          displayMode: settings.displayMode,
+          transparent: settings.transparency,
+        } satisfies PreviewChannelMessage);
+      } catch {
+        // Ignore closed channel
+      }
+    }
+  }, [settings.displayMode, settings.transparency]);
 
   const startTauriPreview = useCallback(async () => {
     const request = ++pipRequest.current;
     const w = Math.max(640, Math.round(boxRef.current.w * 2));
     const h = Math.max(360, Math.round(boxRef.current.h * 2));
     const channel = new BroadcastChannel(PREVIEW_CHANNEL_NAME);
-    const session = {
+    const session: NonNullable<typeof tauriPreviewRef.current> = {
       channel,
+      pc: null,
+      stream: null,
       rafId: 0,
       pollId: 0,
+      fallbackTimer: 0,
+      pendingIce: [],
       active: true,
+      rtcConnected: false,
+      fallbackActive: false,
       inFlight: false,
+      inFlightSince: 0,
+      scratchCanvas: null,
     };
     tauriPreviewRef.current = session;
 
     let lastSent = 0;
-    const sendFrame = () => {
-      if (!session.active || session.inFlight) return;
+    const stopFallback = () => {
+      session.fallbackActive = false;
+      if (session.rafId) {
+        cancelAnimationFrame(session.rafId);
+        session.rafId = 0;
+      }
+      session.inFlight = false;
+    };
+
+    const stopRtc = () => {
+      session.rtcConnected = false;
+      if (session.fallbackTimer) {
+        window.clearTimeout(session.fallbackTimer);
+        session.fallbackTimer = 0;
+      }
+      if (session.pc) {
+        session.pc.onicecandidate = null;
+        session.pc.onconnectionstatechange = null;
+        session.pc.close();
+        session.pc = null;
+      }
+      if (session.stream) {
+        session.stream.getTracks().forEach((track) => track.stop());
+        session.stream = null;
+      }
+      session.pendingIce = [];
+    };
+
+    const sendFallbackFrame = () => {
+      if (!session.active || !session.fallbackActive || session.rtcConnected) return;
+      const now = performance.now();
+      // Watchdog prevents permanent stalls if an ack is dropped or delayed.
+      if (session.inFlight && now - session.inFlightSince < 220) return;
       const canvas = renderRef.current?.getCanvas();
-      if (!canvas) return;
+      if (!canvas || !canvas.width || !canvas.height) return;
+
+      const maxDim = 960;
+      const scale = Math.min(1, maxDim / Math.max(canvas.width, canvas.height));
+      const tw = Math.max(1, Math.round(canvas.width * scale));
+      const th = Math.max(1, Math.round(canvas.height * scale));
+      let scratch = session.scratchCanvas;
+      if (!scratch) {
+        scratch = document.createElement("canvas");
+        session.scratchCanvas = scratch;
+      }
+      if (scratch.width !== tw || scratch.height !== th) {
+        scratch.width = tw;
+        scratch.height = th;
+      }
+      const sctx = scratch.getContext("2d");
+      if (!sctx) return;
+      sctx.clearRect(0, 0, tw, th);
+      sctx.drawImage(canvas, 0, 0, tw, th);
+
       const currentSettings = settingsRef.current;
       const mime = currentSettings.transparency ? "image/webp" : "image/jpeg";
-      const quality = currentSettings.transparency ? 0.88 : 0.86;
+      const quality = currentSettings.transparency ? 0.78 : 0.72;
       session.inFlight = true;
-      canvas.toBlob(
+      session.inFlightSince = now;
+
+      scratch.toBlob(
         (blob) => {
-          if (!session.active || !blob) {
+          if (!session.active || !session.fallbackActive || session.rtcConnected || !blob) {
             session.inFlight = false;
             return;
           }
-          const msg: PreviewChannelMessage = {
-            type: "frame",
-            blob,
-            width: canvas.width,
-            height: canvas.height,
-            displayMode: currentSettings.displayMode,
-            transparent: currentSettings.transparency,
-          };
-          try {
-            channel.postMessage(msg);
-          } catch {
-            session.inFlight = false;
-          }
+          void blob
+            .arrayBuffer()
+            .then((buffer) => {
+              if (!session.active || !session.fallbackActive || session.rtcConnected) {
+                session.inFlight = false;
+                return;
+              }
+              const msg: PreviewChannelMessage = {
+                type: "frame",
+                buffer,
+                mime,
+                width: tw,
+                height: th,
+                displayMode: currentSettings.displayMode,
+                transparent: currentSettings.transparency,
+              };
+              try {
+                channel.postMessage(msg);
+              } catch {
+                session.inFlight = false;
+              }
+            })
+            .catch(() => {
+              session.inFlight = false;
+            });
         },
         mime,
         quality,
       );
     };
 
-    const loop = (now: number) => {
-      if (!session.active) return;
-      // Target up to ~30 fps adaptive streaming with ack backpressure.
-      if (!session.inFlight && now - lastSent >= 32) {
-        lastSent = now;
-        sendFrame();
+    const fallbackLoop = (now: number) => {
+      if (!session.active || !session.fallbackActive || session.rtcConnected) {
+        session.rafId = 0;
+        return;
       }
-      session.rafId = requestAnimationFrame(loop);
+      if (now - lastSent >= 16) {
+        lastSent = now;
+        sendFallbackFrame();
+      }
+      session.rafId = requestAnimationFrame(fallbackLoop);
+    };
+
+    const startFallback = () => {
+      if (!session.active || session.rtcConnected || session.fallbackActive) return;
+      session.fallbackActive = true;
+      lastSent = 0;
+      sendFallbackFrame();
+      if (!session.rafId) session.rafId = requestAnimationFrame(fallbackLoop);
+    };
+
+    const startRtcOffer = async () => {
+      const canvas = renderRef.current?.getCanvas();
+      if (
+        !session.active ||
+        !canvas ||
+        typeof RTCPeerConnection === "undefined" ||
+        typeof canvas.captureStream !== "function"
+      ) {
+        startFallback();
+        return;
+      }
+
+      stopRtc();
+      try {
+        const stream = canvas.captureStream(60);
+        const track = stream.getVideoTracks()[0];
+        if (!track) {
+          stream.getTracks().forEach((t) => t.stop());
+          startFallback();
+          return;
+        }
+        if ("contentHint" in track) {
+          try {
+            track.contentHint = "motion";
+          } catch {
+            // Optional hint
+          }
+        }
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        session.stream = stream;
+        session.pc = pc;
+        const sender = pc.addTrack(track, stream);
+
+        pc.onicecandidate = (event) => {
+          if (!session.active || session.pc !== pc || !event.candidate) return;
+          try {
+            channel.postMessage({
+              type: "rtc-ice",
+              from: "sender",
+              candidate: event.candidate.toJSON(),
+            } satisfies PreviewChannelMessage);
+          } catch {
+            // Ignore closed channel
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (!session.active || session.pc !== pc) return;
+          if (pc.connectionState === "connected") {
+            session.rtcConnected = true;
+            if (session.fallbackTimer) {
+              window.clearTimeout(session.fallbackTimer);
+              session.fallbackTimer = 0;
+            }
+            stopFallback();
+            try {
+              const params = sender.getParameters();
+              if (params.encodings && params.encodings.length > 0) {
+                params.encodings[0].maxBitrate = 16_000_000;
+                params.encodings[0].maxFramerate = 60;
+                void sender.setParameters(params).catch(() => undefined);
+              }
+            } catch {
+              // Optional bitrate tuning
+            }
+            renderRef.current?.refresh();
+          } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+            session.rtcConnected = false;
+            startFallback();
+          }
+        };
+
+        const offer = await pc.createOffer();
+        if (!session.active || session.pc !== pc || !offer.sdp) return;
+        await pc.setLocalDescription(offer);
+        if (!session.active || session.pc !== pc) return;
+        const currentSettings = settingsRef.current;
+        channel.postMessage({
+          type: "rtc-offer",
+          sdp: offer.sdp,
+          displayMode: currentSettings.displayMode,
+          transparent: currentSettings.transparency,
+        } satisfies PreviewChannelMessage);
+        renderRef.current?.refresh();
+
+        session.fallbackTimer = window.setTimeout(() => {
+          if (session.active && !session.rtcConnected) startFallback();
+        }, 1200);
+      } catch {
+        stopRtc();
+        startFallback();
+      }
     };
 
     channel.onmessage = (event: MessageEvent<PreviewChannelMessage>) => {
@@ -196,9 +404,29 @@ export function RenderView({
       if (msg.type === "ack") {
         session.inFlight = false;
       } else if (msg.type === "ready") {
-        session.inFlight = false;
         renderRef.current?.refresh();
-        sendFrame();
+        void startRtcOffer();
+      } else if (msg.type === "rtc-answer") {
+        const pc = session.pc;
+        if (!pc) return;
+        void pc
+          .setRemoteDescription({ type: "answer", sdp: msg.sdp })
+          .then(async () => {
+            if (!session.active || session.pc !== pc) return;
+            for (const candidate of session.pendingIce.splice(0)) {
+              await pc.addIceCandidate(candidate).catch(() => undefined);
+            }
+          })
+          .catch(() => {
+            if (session.active && !session.rtcConnected) startFallback();
+          });
+      } else if (msg.type === "rtc-ice" && msg.from === "receiver") {
+        const pc = session.pc;
+        if (pc && pc.remoteDescription) {
+          void pc.addIceCandidate(msg.candidate).catch(() => undefined);
+        } else {
+          session.pendingIce.push(msg.candidate);
+        }
       } else if (msg.type === "closing") {
         closePip();
       }
@@ -209,7 +437,6 @@ export function RenderView({
       if (request !== pipRequest.current || !session.active) return;
       setPipOpen(true);
       renderRef.current?.refresh();
-      session.rafId = requestAnimationFrame(loop);
       session.pollId = window.setInterval(async () => {
         if (!session.active) return;
         try {
@@ -624,29 +851,7 @@ export function RenderView({
 
 
   if (!visible && !inspectionActive) return null;
-  if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0, pointerEvents: "none" }}>{renderer("h-full w-full")}</div>;
-
-  if (pipOpen) {
-    return (
-      <div ref={hostRef} className="pointer-events-none absolute inset-0 z-20" data-render-view>
-        <div aria-hidden="true" style={{ position: "fixed", width: dimensions.width, height: dimensions.height, opacity: 0, pointerEvents: "none" }}>
-          {renderer("h-full w-full")}
-        </div>
-        <div className="pointer-events-auto fixed bottom-4 right-4 z-30 flex items-center gap-2 rounded-xl border border-white/15 bg-[#0e1110]/90 px-3 py-2 text-[12px] text-white/80 shadow-2xl backdrop-blur">
-          <span className="h-2 w-2 rounded-full bg-[var(--accent)] soft-pulse" />
-          <span>Просмотр вынесен</span>
-          <button
-            type="button"
-            onClick={() => closePip()}
-            className="ml-1 flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-white transition hover:bg-white/20"
-          >
-            <Icon name="monitor" size={12} />
-            Вернуть
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0.01, pointerEvents: "none" }}>{renderer("h-full w-full")}</div>;
 
   const handles = (Object.keys(HANDLE_STYLE) as Direction[]).map((direction) => (
     <div
@@ -663,42 +868,60 @@ export function RenderView({
   return (
     <div ref={hostRef} className="pointer-events-none absolute inset-0 z-20" data-render-view>
       <div
-        className="render-window group pointer-events-auto absolute"
-        onPointerLeave={() => setSettingsOpen(false)}
-        style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+        className={pipOpen ? "" : "render-window group pointer-events-auto absolute"}
+        onPointerLeave={pipOpen ? undefined : () => setSettingsOpen(false)}
+        style={
+          pipOpen
+            ? {
+                position: "fixed",
+                left: 0,
+                top: 0,
+                width: 2,
+                height: 2,
+                opacity: 0.01,
+                pointerEvents: "none",
+                overflow: "hidden",
+              }
+            : { left: box.x, top: box.y, width: box.w, height: box.h }
+        }
       >
         <div
-          className="absolute inset-0 overflow-hidden rounded-[18px] border border-white/[0.16] bg-[#050607] shadow-[0_40px_100px_-24px_rgba(0,0,0,0.95),0_0_0_1px_rgba(0,0,0,0.6)]"
+          className={
+            pipOpen
+              ? "h-full w-full"
+              : "absolute inset-0 overflow-hidden rounded-[18px] border border-white/[0.16] bg-[#050607] shadow-[0_40px_100px_-24px_rgba(0,0,0,0.95),0_0_0_1px_rgba(0,0,0,0.6)]"
+          }
           style={
-            settings.transparency
+            !pipOpen && settings.transparency
               ? { backgroundImage: CHECKER, backgroundSize: "24px 24px", backgroundPosition: "0 0, 0 12px, 12px -12px, -12px 0" }
               : undefined
           }
         >
-          {renderer(`h-full w-full ${pipOpen ? "opacity-0" : ""}`)}
+          {renderer("h-full w-full")}
 
-          {feedback}
+          {!pipOpen && feedback}
 
-          <div
-            onPointerDown={(event) => beginDrag(event, "move")}
-            title="Перетащите окно рендера"
-            className="render-hover-control absolute left-1/2 top-1 z-30 flex h-4 w-12 -translate-x-1/2 cursor-grab items-center justify-center transition active:cursor-grabbing"
-          >
-            <span className="h-0.5 w-8 rounded-full bg-white/55" />
-          </div>
+          {!pipOpen && (
+            <>
+              <div
+                onPointerDown={(event) => beginDrag(event, "move")}
+                title="Перетащите окно рендера"
+                className="render-hover-control absolute left-1/2 top-1 z-30 flex h-4 w-12 -translate-x-1/2 cursor-grab items-center justify-center transition active:cursor-grabbing"
+              >
+                <span className="h-0.5 w-8 rounded-full bg-white/55" />
+              </div>
 
-          <div className="render-hover-control pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end bg-gradient-to-b from-black/60 to-transparent p-2.5 pt-9 transition-opacity">
+              <div className="render-hover-control pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end bg-gradient-to-b from-black/60 to-transparent p-2.5 pt-9 transition-opacity">
+                <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/50 p-1 backdrop-blur">{controlButtons}</div>
+              </div>
 
-            <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/50 p-1 backdrop-blur">{controlButtons}</div>
-          </div>
-
-            {settingsOpen && settingsCard}
-
-
+              {settingsOpen && settingsCard}
+            </>
+          )}
         </div>
 
-        {handles}
-        {(Object.keys(HANDLE_STYLE) as Direction[])
+        {!pipOpen && handles}
+        {!pipOpen && (Object.keys(HANDLE_STYLE) as Direction[])
           .filter((direction) => direction.length === 2)
           .map((direction) => (
             <span
@@ -712,6 +935,21 @@ export function RenderView({
             </span>
           ))}
       </div>
+
+      {pipOpen && (
+        <div className="pointer-events-auto fixed bottom-4 right-4 z-30 flex items-center gap-2 rounded-xl border border-white/15 bg-[#0e1110]/90 px-3 py-2 text-[12px] text-white/90 shadow-2xl backdrop-blur">
+          <span className="h-2 w-2 rounded-full bg-[var(--accent)] soft-pulse" />
+          <span>Просмотр вынесен</span>
+          <button
+            type="button"
+            onClick={() => closePip()}
+            className="ml-1 flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-white transition hover:bg-white/20"
+          >
+            <Icon name="monitor" size={12} />
+            Вернуть
+          </button>
+        </div>
+      )}
     </div>
   );
 }
