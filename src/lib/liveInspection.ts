@@ -2,7 +2,7 @@ import { colorCss, type GraphEvaluator, type FrameContext } from "./engine";
 import type { Graph } from "./types";
 import { waveSample } from "./wave";
 import { NODE_MAP } from "./nodes";
-import { liveAudioLevel } from "./stores";
+import { isLiveDeviceId, liveAudioLevel } from "./stores";
 import { fileAudioLevel } from "./audioFiles";
 
 type Binding = { nodeId: string; property: string; text: HTMLElement; slider?: HTMLInputElement | null; figure?: boolean };
@@ -105,7 +105,11 @@ export function inspectFrame(evaluator: GraphEvaluator, graph: Graph, frame: Fra
     const node = graph.nodes.find((item) => item.id === meter.nodeId);
     if (!node) continue;
     const { minHz: min, maxHz: max } = evaluator.inspectAudioBand(meter.nodeId);
-    const level = node.props._localAudio ? fileAudioLevel(node.id, min, max) : liveAudioLevel(min, max);
+    const level = node.props._localAudio
+      ? fileAudioLevel(node.id, min, max)
+      : isLiveDeviceId(node.props._audioSource)
+        ? liveAudioLevel(min, max, node.props._audioSource)
+        : liveAudioLevel(min, max);
     meter.label.textContent = `${Math.round(level * 100)}%`;
     meter.bar.style.width = `${level * 100}%`;
   }

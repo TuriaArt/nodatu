@@ -3,7 +3,7 @@ import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
 import type { Connection, Graph, GraphNode } from "./types";
-import { liveAudioLevel, liveAudioSnapshot, midiStore } from "./stores";
+import { isLiveDeviceId, liveAudioLevel, liveAudioSnapshot, midiStore } from "./stores";
 import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import { audioOutput, audioTarget, resolveAudioBand, smoothEnvelope, type EnvelopeState } from "./audioAnalysis";
 import { analyzeAudio, type AnalyzerState, type AnalyzerValues } from "./audioAnalyzer";
@@ -653,11 +653,17 @@ export class GraphEvaluator {
       }
       case "Audio Analysis": {
         const selected = typeof node.props._audioSource === "string" ? node.props._audioSource : "";
-        const source = selected && selected !== "__live__" && selected !== "__legacy__" ? this.byId.get(selected) : undefined;
-        const snapshot = source?.type === "Audio" && !source.bypassed
-          ? (source.props._localAudio === true ? fileAudioSnapshot(source.id) : liveAudioSnapshot())
-          : selected && selected !== "__live__" && selected !== "__legacy__" ? null
-          : selected !== "__live__" && node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
+        const source = selected && selected !== "__live__" && selected !== "__legacy__" && !isLiveDeviceId(selected) ? this.byId.get(selected) : undefined;
+        const snapshot = isLiveDeviceId(selected)
+          ? liveAudioSnapshot(selected)
+          : source?.type === "Audio" && !source.bypassed
+            ? (source.props._localAudio === true
+                ? fileAudioSnapshot(source.id)
+                : isLiveDeviceId(source.props._audioSource)
+                  ? liveAudioSnapshot(source.props._audioSource)
+                  : liveAudioSnapshot())
+            : selected && selected !== "__live__" && selected !== "__legacy__" ? null
+            : selected !== "__live__" && node.props._localAudio === true ? fileAudioSnapshot(node.id) : liveAudioSnapshot();
         const result = analyzeAudio(snapshot, { gain: num(p.gain, 1), smooth: num(p.smooth, 0.15), beatSensitivity: num(p.beatSensitivity, 65), beatDecay: num(p.beatDecay, 0.22) }, t, this.analyzerStates.get(node.id));
         this.analyzerStates.set(node.id, result.state);
         this.analyzerValues.set(node.id, result.values);
@@ -668,7 +674,9 @@ export class GraphEvaluator {
         const { minHz, maxHz } = resolveAudioBand(str(p.bandPreset, "custom"), num(p.minFrequency, 20), num(p.maxFrequency, 2000), Boolean(this.connectionTo(node.id, "minFrequency")), Boolean(this.connectionTo(node.id, "maxFrequency")));
         const level = node.props._localAudio === true
           ? fileAudioLevel(node.id, minHz, maxHz)
-          : liveAudioLevel(minHz, maxHz);
+          : isLiveDeviceId(node.props._audioSource)
+            ? liveAudioLevel(minHz, maxHz, node.props._audioSource)
+            : liveAudioLevel(minHz, maxHz);
         const target = audioTarget(level, num(p.gain, 1), num(p.gate));
         const state = smoothEnvelope(target, t, this.audioEnvelope.get(node.id), num(p.attack, 0.03), num(p.release, 0.18));
         this.audioEnvelope.set(node.id, state);

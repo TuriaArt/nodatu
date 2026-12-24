@@ -8,6 +8,8 @@ import { sliderBounds } from "../lib/paramRegistry";
 import { numericResetValue, snapSliderZero } from "../lib/numericControls";
 import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
+import { isLiveDeviceId, isNativeAudioActive, listLiveAudioDevices, startNativeAudio, type AudioDeviceInfo } from "../lib/stores";
+import { isTauri } from "../lib/tauriBridge";
 import { bindAudioAnalyzer, bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
 import type { MediaStatus } from "../hooks/useMediaAssets";
@@ -130,7 +132,7 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }:
       </div>
     </div>
     {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
-      <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
+      <span>{src ? (audioStatus || "файл выбран") : "Выберите системный звук или микрофон"}</span>
       {src && <button type="button" className="compact-action" onClick={() => {
         if (node.props._audioMuted === true) { onUpdate(node.id, "_audioMuted", false); unlockFileAudio(); }
         else if (audioStatus === "звук воспроизводится") onUpdate(node.id, "_audioMuted", true);
@@ -151,6 +153,19 @@ function AudioAnalyzerMeter({ node }: { node: GraphNode }) {
       <span className="w-16 shrink-0">{channel.label}</span><span className="h-1.5 flex-1 bg-white/10"><span data-channel-bar className="block h-full bg-[var(--accent)]" style={{ width: 0 }} /></span><span data-channel-value className="w-9 text-right">0%</span>
     </div>)}
   </div>;
+}
+
+function useLiveAudioDevices(active: boolean) {
+  const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  useEffect(() => {
+    if (!active || !isTauri()) return;
+    let cancelled = false;
+    void listLiveAudioDevices().then((list) => {
+      if (!cancelled) setDevices(list);
+    });
+    return () => { cancelled = true; };
+  }, [active]);
+  return devices;
 }
 
 function AudioBandMeter({ node }: { node: GraphNode }) {
@@ -433,6 +448,15 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
     return () => { observer.disconnect(); window.removeEventListener("resize", measurePanel); el.removeEventListener("animationend", measurePanel); onPanelRect(null); };
   }, [onPanelRect, placement.ref]);
 
+  const isAudio = isAudioNodeType(node.type);
+  const liveDevices = useLiveAudioDevices(isAudio);
+  const selectLiveSource = (value: string) => {
+    onUpdate(node.id, "_audioSource", value);
+    if (isLiveDeviceId(value) && isTauri() && !isNativeAudioActive(value)) {
+      void startNativeAudio(value).catch(() => undefined);
+    }
+  };
+
   return (
     <div
       ref={placement.ref}
@@ -474,15 +498,38 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
       {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
       {node.type === "Audio Analysis" && <>
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
-          <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => onUpdate(node.id, "_audioSource", event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+          <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
             <option value="__live__">Живой вход</option>
+            {liveDevices.length > 0 && (
+              <optgroup label="Системный звук (WASAPI)">
+                {liveDevices.filter((d) => d.kind === "system").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+              </optgroup>
+            )}
+            {liveDevices.length > 0 && (
+              <optgroup label="Микрофоны и входы">
+                {liveDevices.filter((d) => d.kind === "microphone").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+              </optgroup>
+            )}
             {node.props.src && (node.props._audioSource === undefined || node.props._audioSource === "__legacy__") && <option value="__legacy__">Ранее выбранный файл</option>}
-            {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
+            {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !isLiveDeviceId(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
             {audioSources.map((source, index) => <option key={source.id} value={source.id}>{source.label || `Аудио ${index + 1}`}{source.bypassed ? " · выключен" : ""}</option>)}
           </select>
         </label>
         <AudioAnalyzerMeter node={node} />
       </>}
+      {node.type === "Audio" && !node.props._localAudio && liveDevices.length > 0 && (
+        <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Живой вход
+          <select aria-label="Живой источник звука" value={isLiveDeviceId(node.props._audioSource) ? node.props._audioSource : "__live__"} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+            <option value="__live__">По умолчанию</option>
+            <optgroup label="Системный звук (WASAPI)">
+              {liveDevices.filter((d) => d.kind === "system").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+            </optgroup>
+            <optgroup label="Микрофоны и входы">
+              {liveDevices.filter((d) => d.kind === "microphone").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+            </optgroup>
+          </select>
+        </label>
+      )}
       {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}
       <div className={isColor ? "compact-color-layout" : undefined}>
         {isColor && (

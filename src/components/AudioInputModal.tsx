@@ -1,6 +1,19 @@
 import { useEffect, useState } from "react";
-import { audioStore, disableAudio, enableAudio, subscribeAudio } from "../lib/stores";
-import type { AudioInputSource } from "../lib/stores";
+import {
+  audioStore,
+  disableAudio,
+  enableAudio,
+  getNativeAudioSources,
+  isNativeAudioActive,
+  listLiveAudioDevices,
+  startNativeAudio,
+  stopNativeAudio,
+  subscribeAudio,
+  type AudioDeviceInfo,
+  type AudioInputSource,
+  type LiveAudioSourceState,
+} from "../lib/stores";
+import { isTauri } from "../lib/tauriBridge";
 import { ModalFrame, ModalHead, primaryButton } from "./Modals";
 import { Icon } from "./Icons";
 
@@ -11,24 +24,180 @@ const snapshot = () => ({
   error: audioStore.error,
   bands: Array.from(audioStore.bands),
   level: audioStore.level,
+  nativeSources: getNativeAudioSources(),
 });
+
+function NativeAudioDeviceRow({
+  device,
+  activeState,
+  onToggle,
+  busy,
+}: {
+  device: AudioDeviceInfo;
+  activeState?: LiveAudioSourceState;
+  onToggle: () => void;
+  busy: boolean;
+}) {
+  const active = Boolean(activeState);
+  const level = activeState?.level ?? 0;
+  return (
+    <div className={`rounded-lg border p-2.5 transition ${active ? "border-[var(--accent)]/40 bg-[var(--accent)]/[0.06]" : "border-white/[0.08] bg-black/20"}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon name={device.kind === "system" ? "monitor" : "audio"} size={14} className={active ? "shrink-0 text-[var(--accent)]" : "shrink-0 text-white/45"} />
+          <span className="truncate text-[12px] text-white/85" title={device.label}>{device.label}</span>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onToggle}
+          className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${active ? "bg-[var(--accent)]/20 text-[var(--accent)] hover:bg-[var(--accent)]/30" : "bg-white/[0.08] text-white/80 hover:bg-white/[0.14]"}`}
+        >
+          {busy ? "…" : active ? "Отключить" : "Подключить"}
+        </button>
+      </div>
+      {active && (
+        <div className="mt-2 flex items-center gap-2">
+          <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+            <span className="block h-full bg-[var(--accent)] transition-[width] duration-75" style={{ width: `${Math.min(100, level * 100)}%` }} />
+          </span>
+          <span className="w-9 text-right font-mono text-[10px] text-white/70">{level.toFixed(2)}</span>
+        </div>
+      )}
+      {activeState?.error && <p className="mt-1.5 text-[11px] text-[#ffb0b0]">{activeState.error}</p>}
+    </div>
+  );
+}
 
 export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose: () => void; onToast: (message: string) => void }) {
   const [state, setState] = useState(snapshot);
   const [source, setSource] = useState<AudioInputSource>(audioStore.source ?? "microphone");
   const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const nativeMode = isTauri();
+
+  const loadDevices = async () => {
+    if (!nativeMode) return;
+    setLoadingDevices(true);
+    try {
+      const list = await listLiveAudioDevices();
+      setDevices(list);
+    } finally {
+      setLoadingDevices(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
     const refresh = () => setState(snapshot());
     refresh();
     if (audioStore.source) setSource(audioStore.source);
+    if (nativeMode) {
+      void loadDevices();
+    }
     const unsubscribe = subscribeAudio(refresh);
     const timer = window.setInterval(refresh, 90);
     return () => { unsubscribe(); window.clearInterval(timer); };
-  }, [open]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeMode, open]);
 
   if (!open) return null;
+
+  if (nativeMode) {
+    const systemDevices = devices.filter((d) => d.kind === "system");
+    const micDevices = devices.filter((d) => d.kind === "microphone");
+    const activeMap = new Map(state.nativeSources.map((s) => [s.id, s]));
+
+    const toggleDevice = async (device: AudioDeviceInfo) => {
+      setBusyId(device.id);
+      try {
+        if (isNativeAudioActive(device.id)) {
+          await stopNativeAudio(device.id);
+          onToast(`Отключено: ${device.label}`);
+        } else {
+          await startNativeAudio(device.id);
+          onToast(`Подключено: ${device.label}`);
+        }
+      } catch (error) {
+        onToast(error instanceof Error ? error.message : "Не удалось переключить аудиоустройство");
+      } finally {
+        setBusyId(null);
+      }
+    };
+
+    return (
+      <ModalFrame onClose={onClose} width="max-w-[540px]">
+        <div data-audio-input data-audio-status={state.nativeSources.length > 0 ? "connected" : "disconnected"} data-audio-active={state.source ?? ""}>
+          <ModalHead title="Аудиовходы (WASAPI)" subtitle="Параллельный захват системного звука и микрофонов" icon="volume" onClose={onClose} />
+          <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4">
+            <p className="text-[12px] leading-snug text-white/60">
+              Можно включить <strong>несколько источников одновременно</strong> — например, системный звук (WASAPI Loopback: Bitwig, FL Studio ASIO, браузер) и микрофон. Конкретный источник также выбирается прямо внутри каждого узла «Аудио» или «Анализ аудио».
+            </p>
+
+            {systemDevices.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Системный звук (Loopback)</p>
+                {systemDevices.map((device) => (
+                  <NativeAudioDeviceRow
+                    key={device.id}
+                    device={device}
+                    activeState={activeMap.get(device.id)}
+                    busy={busyId === device.id}
+                    onToggle={() => void toggleDevice(device)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {micDevices.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Микрофоны и входы</p>
+                {micDevices.map((device) => (
+                  <NativeAudioDeviceRow
+                    key={device.id}
+                    device={device}
+                    activeState={activeMap.get(device.id)}
+                    busy={busyId === device.id}
+                    onToggle={() => void toggleDevice(device)}
+                  />
+                ))}
+              </div>
+            )}
+
+            {loadingDevices && devices.length === 0 && (
+              <p className="text-[12px] text-white/55">Загрузка аудиоустройств Windows…</p>
+            )}
+
+            {state.error && (
+              <p role="alert" className="text-[12px] text-[#ffb0b0]">{state.error}</p>
+            )}
+
+            {!loadingDevices && devices.length === 0 && !state.error && (
+              <p className="text-[12px] text-[#ffcf8f]">Не найдены аудиоустройства Windows.</p>
+            )}
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="font-mono text-[11px] text-white/45">
+                Активно источников: {state.nativeSources.length}
+              </span>
+              <button
+                type="button"
+                disabled={loadingDevices}
+                onClick={() => void loadDevices()}
+                className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-white/70 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+              >
+                <Icon name="refresh" size={12} />
+                {loadingDevices ? "Загрузка…" : "Обновить список"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </ModalFrame>
+    );
+  }
+
   const systemSupported = typeof navigator.mediaDevices?.getDisplayMedia === "function";
   const supported = source === "system" ? systemSupported : typeof navigator.mediaDevices?.getUserMedia === "function";
   const isSelectedActive = state.enabled && state.source === source;

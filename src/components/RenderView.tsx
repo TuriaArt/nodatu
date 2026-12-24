@@ -6,6 +6,8 @@ import { DEFAULT_RENDER_SETTINGS, DISPLAY_MODES, FRAME_RATIOS, FRAME_RESOLUTIONS
 import { GraphRenderer, type RenderHandle } from "./GraphRenderer";
 import { Icon } from "./Icons";
 import { CornerBracket } from "./PanelHandles";
+import { PREVIEW_CHANNEL_NAME, type PreviewChannelMessage } from "./DetachedPreview";
+import { isTauri, tauriInvoke } from "../lib/tauriBridge";
 
 interface RenderViewProps {
   graph: Graph;
@@ -91,18 +93,37 @@ export function RenderView({
   const [recordingFrame, setRecordingFrame] = useState<{ width: number; height: number } | null>(null);
   const [pipOpen, setPipOpen] = useState(false);
   const pipRef = useRef<{ win: Window; stream: MediaStream; video: HTMLVideoElement } | null>(null);
+  const tauriPreviewRef = useRef<{
+    channel: BroadcastChannel;
+    rafId: number;
+    pollId: number;
+    active: boolean;
+    inFlight: boolean;
+  } | null>(null);
   const pipRequest = useRef(0);
   const pipPending = useRef(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const dimensions = recordingFrame ?? frameSize(settings.aspectRatio, settings.resolution);
 
   const closePip = useCallback(() => {
     pipRequest.current += 1;
+    const tauriPreview = tauriPreviewRef.current;
+    if (tauriPreview) {
+      tauriPreview.active = false;
+      tauriPreviewRef.current = null;
+      if (tauriPreview.rafId) cancelAnimationFrame(tauriPreview.rafId);
+      if (tauriPreview.pollId) window.clearInterval(tauriPreview.pollId);
+      tauriPreview.channel.close();
+      if (isTauri()) void tauriInvoke("close_preview_window").catch(() => undefined);
+    }
     const pip = pipRef.current;
-    if (!pip) return;
-    pipRef.current = null;
-    pip.stream.getTracks().forEach((track) => track.stop());
-    pip.video.srcObject = null;
-    if (!pip.win.closed) pip.win.close();
+    if (pip) {
+      pipRef.current = null;
+      pip.stream.getTracks().forEach((track) => track.stop());
+      pip.video.srcObject = null;
+      if (!pip.win.closed) pip.win.close();
+    }
     setPipOpen(false);
   }, []);
 
@@ -111,19 +132,126 @@ export function RenderView({
     if (pipRef.current) pipRef.current.video.style.objectFit = settings.displayMode === "fit" ? "contain" : settings.displayMode === "fill" ? "cover" : "none";
   }, [settings.displayMode]);
 
+  const startTauriPreview = useCallback(async () => {
+    const request = ++pipRequest.current;
+    const w = Math.max(640, Math.round(boxRef.current.w * 2));
+    const h = Math.max(360, Math.round(boxRef.current.h * 2));
+    const channel = new BroadcastChannel(PREVIEW_CHANNEL_NAME);
+    const session = {
+      channel,
+      rafId: 0,
+      pollId: 0,
+      active: true,
+      inFlight: false,
+    };
+    tauriPreviewRef.current = session;
+
+    let lastSent = 0;
+    const sendFrame = () => {
+      if (!session.active || session.inFlight) return;
+      const canvas = renderRef.current?.getCanvas();
+      if (!canvas) return;
+      const currentSettings = settingsRef.current;
+      const mime = currentSettings.transparency ? "image/webp" : "image/jpeg";
+      const quality = currentSettings.transparency ? 0.88 : 0.86;
+      session.inFlight = true;
+      canvas.toBlob(
+        (blob) => {
+          if (!session.active || !blob) {
+            session.inFlight = false;
+            return;
+          }
+          const msg: PreviewChannelMessage = {
+            type: "frame",
+            blob,
+            width: canvas.width,
+            height: canvas.height,
+            displayMode: currentSettings.displayMode,
+            transparent: currentSettings.transparency,
+          };
+          try {
+            channel.postMessage(msg);
+          } catch {
+            session.inFlight = false;
+          }
+        },
+        mime,
+        quality,
+      );
+    };
+
+    const loop = (now: number) => {
+      if (!session.active) return;
+      // Target up to ~30 fps adaptive streaming with ack backpressure.
+      if (!session.inFlight && now - lastSent >= 32) {
+        lastSent = now;
+        sendFrame();
+      }
+      session.rafId = requestAnimationFrame(loop);
+    };
+
+    channel.onmessage = (event: MessageEvent<PreviewChannelMessage>) => {
+      const msg = event.data;
+      if (!msg || !session.active) return;
+      if (msg.type === "ack") {
+        session.inFlight = false;
+      } else if (msg.type === "ready") {
+        session.inFlight = false;
+        renderRef.current?.refresh();
+        sendFrame();
+      } else if (msg.type === "closing") {
+        closePip();
+      }
+    };
+
+    try {
+      await tauriInvoke("open_preview_window", { width: w, height: h });
+      if (request !== pipRequest.current || !session.active) return;
+      setPipOpen(true);
+      renderRef.current?.refresh();
+      session.rafId = requestAnimationFrame(loop);
+      session.pollId = window.setInterval(async () => {
+        if (!session.active) return;
+        try {
+          const open = await tauriInvoke<boolean>("is_preview_window_open");
+          if (!open && session.active) closePip();
+        } catch {
+          // Ignore transient poll errors
+        }
+      }, 1500);
+      onToast("Окно просмотра вынесено — перетащите на другой монитор (F11 для полного экрана)");
+    } catch (error) {
+      if (tauriPreviewRef.current === session) closePip();
+      onToast(error instanceof Error ? error.message : "Не удалось открыть отдельное окно просмотра");
+    }
+  }, [closePip, onToast, renderRef]);
+
   const openPip = async () => {
-    if (pipRef.current) { closePip(); return; }
+    if (pipRef.current || tauriPreviewRef.current) { closePip(); return; }
     if (pipPending.current) return;
-    const api = (window as Window & { documentPictureInPicture?: { requestWindow: (options: { width: number; height: number }) => Promise<Window> } }).documentPictureInPicture;
-    if (!api || !window.isSecureContext) { onToast("Отдельное окно недоступно: нужен поддерживаемый браузер и безопасный контекст (HTTPS или localhost)"); return; }
+    if (isTauri()) {
+      pipPending.current = true;
+      try {
+        await startTauriPreview();
+      } finally {
+        pipPending.current = false;
+      }
+      return;
+    }
     const canvas = renderRef.current?.getCanvas();
     if (!canvas || typeof canvas.captureStream !== "function") { onToast("Не удалось открыть отдельное окно: захват кадра недоступен"); return; }
+    const api = (window as Window & { documentPictureInPicture?: { requestWindow: (options: { width: number; height: number }) => Promise<Window> } }).documentPictureInPicture;
     const request = ++pipRequest.current;
     pipPending.current = true;
     let pipWindow: Window | null = null;
     let stream: MediaStream | null = null;
     try {
-      pipWindow = await api.requestWindow({ width: Math.round(box.w), height: Math.round(box.h) });
+      if (api && window.isSecureContext) {
+        pipWindow = await api.requestWindow({ width: Math.round(box.w), height: Math.round(box.h) });
+      } else {
+        pipWindow = window.open("", "nodatu-preview", `popup=yes,width=${Math.round(box.w)},height=${Math.round(box.h)},menubar=no,toolbar=no,location=no,status=no,resizable=yes`);
+        if (!pipWindow) throw new Error("Браузер заблокировал всплывающее окно");
+      }
       if (request !== pipRequest.current) { pipWindow.close(); return; }
       stream = canvas.captureStream(30);
       const video = pipWindow.document.createElement("video");
@@ -497,6 +625,28 @@ export function RenderView({
 
   if (!visible && !inspectionActive) return null;
   if (!visible) return <div aria-hidden="true" style={{ position: "fixed", width: box.w, height: box.h, opacity: 0, pointerEvents: "none" }}>{renderer("h-full w-full")}</div>;
+
+  if (pipOpen) {
+    return (
+      <div ref={hostRef} className="pointer-events-none absolute inset-0 z-20" data-render-view>
+        <div aria-hidden="true" style={{ position: "fixed", width: dimensions.width, height: dimensions.height, opacity: 0, pointerEvents: "none" }}>
+          {renderer("h-full w-full")}
+        </div>
+        <div className="pointer-events-auto fixed bottom-4 right-4 z-30 flex items-center gap-2 rounded-xl border border-white/15 bg-[#0e1110]/90 px-3 py-2 text-[12px] text-white/80 shadow-2xl backdrop-blur">
+          <span className="h-2 w-2 rounded-full bg-[var(--accent)] soft-pulse" />
+          <span>Просмотр вынесен</span>
+          <button
+            type="button"
+            onClick={() => closePip()}
+            className="ml-1 flex items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-1 text-[11px] text-white transition hover:bg-white/20"
+          >
+            <Icon name="monitor" size={12} />
+            Вернуть
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handles = (Object.keys(HANDLE_STYLE) as Direction[]).map((direction) => (
     <div
