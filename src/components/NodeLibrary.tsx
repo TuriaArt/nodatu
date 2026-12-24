@@ -50,14 +50,14 @@ const TYPE_RU: Record<string, string> = {
 
 const SIZE_KEY = "nodatu-library-size-v2";
 const FRAME_KEY = "nodatu-library-frame-v1";
-const DOCK_WIDTH_KEY = "nodatu-library-dock-w-v1";
-const MIN_W = 380;
+const DOCK_WIDTH_KEY = "nodatu-library-dock-w-v2";
+const MIN_W = 184;
 const MIN_H = 240;
 const DEFAULT_W = 700;
 const DEFAULT_H = 400;
-const DOCK_MIN_W = 260;
+const DOCK_MIN_W = 164;
 const DOCK_MAX_W = 520;
-const DOCK_DEFAULT_W = 300;
+const DOCK_DEFAULT_W = 228;
 
 function readDockWidth(): number {
   try {
@@ -291,9 +291,15 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
 
   if (!open) return null;
 
-  const gridCols = docked
-    ? dockWidth < 330 ? 3 : dockWidth < 430 ? 4 : 5
-    : layout.w < 480 ? 4 : layout.w < 640 ? 5 : layout.w < 900 ? 6 : layout.w < 1200 ? 7 : 8;
+  const gridCols =
+    activeWidth < 236 ? 2 :
+    activeWidth < 320 ? 3 :
+    activeWidth < 420 ? 4 :
+    activeWidth < 560 ? 5 :
+    activeWidth < 760 ? 6 :
+    activeWidth < 1000 ? 7 : 8;
+  const compact = activeWidth < 250;
+  const ultraCompact = activeWidth < 205;
 
   const searchInput = (
     <div className={docked ? "relative w-full" : "relative"}>
@@ -311,7 +317,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
         placeholder="Поиск узлов..."
         aria-label="Поиск узлов по названию и описанию"
         className="h-8 rounded-[6px] border border-white/[0.12] bg-black/30 pl-7 pr-2 text-[12px] text-white/90 outline-none transition placeholder:text-white/45 focus:border-[var(--accent)]/50"
-        style={{ width: docked ? "100%" : activeWidth < 480 ? 112 : 200 }}
+        style={{ width: docked ? "100%" : activeWidth < 300 ? 84 : activeWidth < 480 ? 112 : 200 }}
       />
     </div>
   );
@@ -346,7 +352,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
           <div className="flex min-w-0 items-center gap-2">
             {!docked && <Icon name="grip" size={12} className="shrink-0 text-white/35" />}
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)]" />
-            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/95">{replacementMode ? "Заменить узел" : "Библиотека узлов"}</span>
+            <span className="truncate text-[13px] font-medium tracking-[0.02em] text-white/95">{replacementMode ? "Заменить узел" : ultraCompact ? "Библиотека" : "Библиотека узлов"}</span>
             <span className="font-mono text-[11px] text-white/55">{filtered.length}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -403,7 +409,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                 </button>
               </div>
             )}
-            <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-2.5">
+            <div className="flex h-[46px] shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.08] px-2">
               <div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto">
                 {TABS.map((item) => (
                   <button
@@ -412,7 +418,9 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                     data-tab={item.id}
                     aria-pressed={tab === item.id}
                     onClick={() => setTab(item.id)}
-                    className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium tracking-[0.02em] transition ${
+                    className={`flex shrink-0 items-center gap-1 rounded-md border font-medium tracking-[0.02em] transition ${
+                      compact ? "h-7 px-2 text-[11px]" : "h-8 gap-1.5 px-2.5 text-[12px]"
+                    } ${
                       tab === item.id
                         ? "border-[var(--accent)]/55 bg-[var(--accent)]/[0.14] text-[#e4fde9]"
                         : "border-white/[0.14] text-white/80 hover:bg-white/[0.08] hover:text-white"
@@ -423,7 +431,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                   </button>
                 ))}
               </div>
-              <div className="hidden shrink-0 items-center gap-1 pr-1 sm:flex">
+              <div className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
@@ -443,7 +451,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
               </div>
             </div>
 
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto p-2.5">
+            <div ref={scrollRef} className={`min-h-0 flex-1 overflow-y-auto ${compact ? "p-1.5" : "p-2.5"}`}>
               {filtered.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
                   <Icon name="search" size={20} className="text-white/25" />
@@ -460,7 +468,7 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                   </button>
                 </div>
               ) : viewMode === "grid" ? (
-                <div className="grid gap-x-1.5 gap-y-1.5" style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}>
+                <div className={`grid ${compact ? "gap-1" : "gap-x-1.5 gap-y-1.5"}`} style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}>
                   {filtered.map((def, index) => (
                     <button
                       key={def.type}
@@ -473,20 +481,22 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                         setActiveIndex(index);
                       }}
                       title={def.description}
-                      className={`group flex min-h-[94px] flex-col items-center justify-start gap-1.5 rounded-lg border px-1.5 py-2 transition ${
+                      className={`group flex flex-col items-center justify-start rounded-lg border transition ${
+                        compact ? "min-h-[72px] gap-1 px-1 py-1.5" : "min-h-[94px] gap-1.5 px-1.5 py-2"
+                      } ${
                         activeIndex === index
                           ? "border-[var(--accent)]/45 bg-white/[0.06]"
                           : "border-transparent hover:border-white/15 hover:bg-white/[0.05]"
                       }`}
                     >
                       <span
-                        className={`grid h-12 w-12 place-items-center rounded-lg transition ${
+                        className={`grid place-items-center rounded-lg transition ${compact ? "h-9 w-9" : "h-12 w-12"} ${
                           activeIndex === index ? "text-[var(--accent)]" : "text-white/85 group-hover:text-white"
                         }`}
                       >
-                        <Icon name={def.icon} size={42} strokeWidth={1.25} />
+                        <Icon name={def.icon} size={compact ? 30 : 42} strokeWidth={1.25} />
                       </span>
-                      <span className={`max-w-full truncate px-0.5 text-[12px] font-medium leading-tight ${activeIndex === index ? "text-[var(--accent)]" : "text-white/90 group-hover:text-white"}`}>
+                      <span className={`max-w-full truncate px-0.5 font-medium leading-tight ${compact ? "text-[11px]" : "text-[12px]"} ${activeIndex === index ? "text-[var(--accent)]" : "text-white/90 group-hover:text-white"}`}>
                         {def.label}
                       </span>
                     </button>
@@ -506,18 +516,20 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                         setActiveIndex(index);
                       }}
                       title={def.description}
-                      className={`flex items-center gap-3 rounded-lg border px-2 py-2 text-left transition ${
+                      className={`flex items-center rounded-lg border text-left transition ${
+                        compact ? "gap-1.5 px-1.5 py-1.5" : "gap-2.5 px-2 py-2"
+                      } ${
                         activeIndex === index ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.06]" : "border-transparent hover:bg-white/[0.04]"
                       }`}
                     >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-black/25 text-white/75">
-                        <Icon name={def.icon} size={28} strokeWidth={1.3} />
+                      <span className={`grid shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-black/25 text-white/75 ${compact ? "h-7 w-7" : "h-9 w-9"}`}>
+                        <Icon name={def.icon} size={compact ? 20 : 26} strokeWidth={1.3} />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className={`block truncate text-[12px] ${activeIndex === index ? "text-[var(--accent)]" : "text-white/80"}`}>{def.label}</span>
-                        <span className="block truncate text-[11px] text-white/45">{def.description}</span>
+                        {!ultraCompact && <span className="block truncate text-[11px] text-white/45">{def.description}</span>}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-white/35">{TYPE_RU[def.outputs] ?? def.outputs}</span>
+                      {!compact && <span className="shrink-0 font-mono text-[10px] text-white/35">{TYPE_RU[def.outputs] ?? def.outputs}</span>}
                     </button>
                   ))}
                 </div>
@@ -530,12 +542,14 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                   ? `${FAMILY_RU[hovered.family] ?? hovered.family} · выход: ${TYPE_RU[hovered.outputs] ?? hovered.outputs} — ${hovered.description}`
                   : "Поиск по названию и описанию · Tab переключает семейства"}
               </p>
-              <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-white/45">
-                <span className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5">TAB</span>
-                <span className="hidden sm:inline">семейство</span>
-                <span className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5">↵</span>
-                <span className="hidden sm:inline">добавить</span>
-              </div>
+              {!compact && (
+                <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-white/45">
+                  <span className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5">TAB</span>
+                  <span className="hidden sm:inline">семейство</span>
+                  <span className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5">↵</span>
+                  <span className="hidden sm:inline">добавить</span>
+                </div>
+              )}
             </div>
           </>
         )}
@@ -550,8 +564,10 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
           onPointerUp={endDockResize}
           onPointerCancel={endDockResize}
           title="Потяните, чтобы изменить ширину библиотеки"
-          className="absolute bottom-2 right-0 top-[70px] w-2 cursor-ew-resize"
-        />
+          className="group absolute -right-1.5 bottom-2 top-[70px] z-20 flex w-3 cursor-ew-resize items-center justify-center"
+        >
+          <span className="h-10 w-[3px] rounded-full bg-white/15 transition group-hover:bg-[var(--accent)]" />
+        </div>
       ) : !collapsed ? (
         <ResizeHandles
           testPrefix="library-resize"

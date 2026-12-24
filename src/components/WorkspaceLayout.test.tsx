@@ -207,4 +207,24 @@ describe("workspace layout", () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1100 });
     expect(parseFloat(wrapper.style.width)).toBe(220);
   });
+
+  it("resizes docked NodeLibrary down to 164px and switches grid to 2 columns", () => {
+    const { container } = render(
+      <NodeLibrary open docked onToggleDocked={vi.fn()} onClose={vi.fn()} onAdd={vi.fn()} />,
+    );
+    const lib = container.querySelector<HTMLElement>("[data-node-library]")!;
+    const handle = container.querySelector<HTMLElement>("[data-library-dock-resize]")!;
+    const grid = container.querySelector<HTMLElement>("[data-node-tile]")!.parentElement!;
+    expect(parseFloat(lib.style.width)).toBe(228);
+    expect(grid.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
+
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = vi.fn();
+    handle.hasPointerCapture = vi.fn(() => true);
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 228 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 100 });
+    fireEvent.pointerUp(handle, { pointerId: 2, clientX: 100 });
+    expect(parseFloat(lib.style.width)).toBe(164);
+    expect(grid.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
+  });
 });
