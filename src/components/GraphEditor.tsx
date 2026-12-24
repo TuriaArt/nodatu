@@ -1176,36 +1176,37 @@ export function GraphEditor({
       onDoubleClick={openAtDoubleClick}
       style={{ touchAction: "none", cursor: panReady ? "grab" : undefined }}
     >
-      {editorBackground !== "image" && (
-        <div
-          className="pointer-events-none absolute left-1/2 top-1/2 h-[6000px] w-[6000px] origin-top-left opacity-90"
-          style={{ transform: `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px)) scale(${view.scale})` }}
-        >
+      {editorBackground !== "image" && (() => {
+        const step = Math.max(8, 26 * view.scale);
+        const dotSize = Math.max(0.8, Math.min(1.6, 1.15 * view.scale));
+        return (
           <div
-            className="absolute inset-0"
+            data-canvas-bg={editorBackground}
+            className="pointer-events-none absolute inset-0 overflow-hidden opacity-90"
             style={
               editorBackground === "grid"
                 ? {
                     backgroundImage:
                       "linear-gradient(rgba(255,255,255,0.13) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.13) 1px, transparent 1px)",
-                    backgroundSize: "26px 26px",
-                    backgroundPosition: "13px 13px",
+                    backgroundSize: `${step}px ${step}px`,
+                    backgroundPosition: `${view.x}px ${view.y}px`,
                   }
                 : {
-                    backgroundImage: "radial-gradient(circle, rgba(255,255,255,0.17) 1.15px, transparent 1.15px)",
-                    backgroundSize: "26px 26px",
-                    backgroundPosition: "13px 13px",
+                    backgroundImage: `radial-gradient(circle, rgba(255,255,255,0.17) ${dotSize}px, transparent ${dotSize}px)`,
+                    backgroundSize: `${step}px ${step}px`,
+                    backgroundPosition: `${view.x + step / 2}px ${view.y + step / 2}px`,
                   }
             }
-          />
-          {editorBackground === "animated" && (
-            <div className="absolute inset-0 overflow-hidden">
-              <span className="editor-orb editor-orb-a" />
-              <span className="editor-orb editor-orb-b" />
-            </div>
-          )}
-        </div>
-      )}
+          >
+            {editorBackground === "animated" && (
+              <div className="absolute inset-0 overflow-hidden">
+                <span className="editor-orb editor-orb-a" />
+                <span className="editor-orb editor-orb-b" />
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {editorBackground === "image" && editorBgImage && (
         <div
           className="pointer-events-none absolute inset-0"
