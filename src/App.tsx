@@ -1282,7 +1282,7 @@ export default function App() {
 
       <RenderView
         graph={renderGraph}
-        previewFrame={uiPrefs.previewFrame}
+        previewFrame={null}
         onPreviewFrameChange={(previewFrame) => setUiPrefs((prefs) => ({ ...prefs, previewFrame }))}
         visible={renderVisible}
         inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded || NODE_MAP[node.type]?.outputs === "color"))}

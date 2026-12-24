@@ -382,11 +382,21 @@ export function RenderView({
       const host = hostRef.current;
       const width = host?.clientWidth || window.innerWidth;
       const height = host?.clientHeight || window.innerHeight;
-      setBox((current) => fitPreviewFrame(width, height, movedRef.current ? current : null));
+      setBox((current) => {
+        const next = fitPreviewFrame(width, height, movedRef.current ? current : null);
+        boxRef.current = next;
+        return next;
+      });
     };
     position();
     window.addEventListener("resize", position);
-    return () => window.removeEventListener("resize", position);
+    const host = hostRef.current;
+    const observer = host && typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : null;
+    if (host && observer) observer.observe(host);
+    return () => {
+      window.removeEventListener("resize", position);
+      observer?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -699,15 +709,17 @@ export function RenderView({
           {!pipOpen && (
             <>
               <div
-                onPointerDown={(event) => beginDrag(event, "move")}
-                title="Перетащите окно рендера"
-                className="render-hover-control absolute left-1/2 top-1 z-30 flex h-4 w-12 -translate-x-1/2 cursor-grab items-center justify-center transition active:cursor-grabbing"
+                data-render-drag-bar
+                onPointerDown={(event) => {
+                  if (event.button === 0 && !(event.target as Element).closest("button, input, select, a, label")) {
+                    beginDrag(event, "move");
+                  }
+                }}
+                title="Перетащите верхнюю полосу, чтобы переместить окно рендера"
+                className="render-hover-control pointer-events-auto absolute inset-x-0 top-0 z-20 flex cursor-grab items-start justify-end bg-gradient-to-b from-black/65 to-transparent p-2.5 pt-7 transition-opacity active:cursor-grabbing"
               >
-                <span className="h-0.5 w-8 rounded-full bg-white/55" />
-              </div>
-
-              <div className="render-hover-control pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-end bg-gradient-to-b from-black/60 to-transparent p-2.5 pt-9 transition-opacity">
-                <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/50 p-1 backdrop-blur">{controlButtons}</div>
+                <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-2.5 h-1 w-10 -translate-x-1/2 rounded-full bg-white/50" />
+                <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/55 p-1 backdrop-blur">{controlButtons}</div>
               </div>
 
               {settingsOpen && settingsCard}
@@ -732,7 +744,7 @@ export function RenderView({
       </div>
 
       {pipOpen && (
-        <div className="pointer-events-auto fixed bottom-4 right-4 z-30 flex items-center gap-2 rounded-xl border border-white/15 bg-[#0e1110]/90 px-3 py-2 text-[12px] text-white/90 shadow-2xl backdrop-blur">
+        <div className="pointer-events-auto absolute bottom-4 right-4 z-30 flex items-center gap-2 rounded-xl border border-white/15 bg-[#0e1110]/90 px-3 py-2 text-[12px] text-white/90 shadow-2xl backdrop-blur">
           <span className="h-2 w-2 rounded-full bg-[var(--accent)] soft-pulse" />
           <span>Просмотр вынесен</span>
           <button
