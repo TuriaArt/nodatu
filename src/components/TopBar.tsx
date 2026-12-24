@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BrandMark, Icon } from "./Icons";
 import type { QuickActionId } from "../lib/prefs";
+import { getRenderStats, subscribeRenderStats } from "../lib/renderStats";
 
 interface TopBarProps {
   title: string;
@@ -102,6 +103,22 @@ export function TopBar(props: TopBarProps) {
   const [randomOpen, setRandomOpen] = useState(false);
   const [fpsOpen, setFpsOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
+  const [renderStats, setRenderStats] = useState(() => getRenderStats());
+  useEffect(() => subscribeRenderStats(() => setRenderStats(getRenderStats())), []);
+  const targetCap = Math.min(props.targetFps, 60);
+  const fpsHealthy = !props.playing || renderStats.fps >= targetCap * 0.85;
+  const fpsWarn = props.playing && !fpsHealthy && renderStats.fps >= 24;
+  const fpsBadgeText = !props.playing ? "ПАУЗА" : fpsHealthy ? "НОРМА" : fpsWarn ? "СНИЖЕНО" : "НИЗКИЙ FPS";
+  const fpsColorClass = !props.playing
+    ? "text-white/55"
+    : fpsHealthy
+      ? "text-[var(--accent)]"
+      : fpsWarn
+        ? "text-[#e9c37a]"
+        : "text-[#ff8f8f]";
+  const historyBars = renderStats.historyMs.length >= 28
+    ? renderStats.historyMs.slice(-28)
+    : [...Array.from({ length: 28 - renderStats.historyMs.length }, () => 0), ...renderStats.historyMs];
   const anyOpen = menuOpen || fpsOpen || userOpen || Boolean(props.layersOpen);
 
   const closeAll = () => {
@@ -311,31 +328,44 @@ export function TopBar(props: TopBarProps) {
                 setFpsOpen((value) => !value);
               }}
               className={`flex h-9 items-center gap-1 rounded-lg border px-2 font-mono text-[12px] font-medium transition ${
-                fpsOpen ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] text-[var(--accent)]" : "border-transparent text-[#e9c37a] hover:bg-white/[0.06]"
+                fpsOpen ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] text-[var(--accent)]" : `border-transparent ${fpsColorClass} hover:bg-white/[0.06]`
               }`}
-              title="Производительность и целевой FPS"
+              title={`Реальный FPS: ${renderStats.fps} · целевой: ${props.targetFps}`}
             >
-              {props.targetFps} fps
+              {props.playing ? `${renderStats.fps} fps` : "пауза"}
             </button>
             {fpsOpen && (
               <div className="glass-panel modal-in absolute left-0 top-11 w-[238px] rounded-xl p-2.5" data-fps-popover>
                 <div className="mb-2 flex items-center justify-between px-1">
                   <span className="text-[12px] font-medium text-white/85">Производительность</span>
-                  <span className="rounded border border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-[#c8f6d1]">НОРМА</span>
+                  <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                    !props.playing
+                      ? "border-white/15 bg-white/[0.05] text-white/60"
+                      : fpsHealthy
+                        ? "border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] text-[#c8f6d1]"
+                        : fpsWarn
+                          ? "border-[#e9c37a]/35 bg-[#e9c37a]/10 text-[#f3d499]"
+                          : "border-[#ff8f8f]/35 bg-[#ff8f8f]/10 text-[#ffb0b0]"
+                  }`}>{fpsBadgeText}</span>
                 </div>
                 <div className="mb-2 rounded-lg border border-white/[0.07] bg-black/25 px-2 py-1.5">
                   <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-white/40">
                     <span>ВРЕМЯ КАДРА</span>
-                    <span className="text-white/70">{props.playing ? "4.2 мс" : "пауза"}</span>
+                    <span className="text-white/75" data-frame-ms>{props.playing ? `${renderStats.frameMs.toFixed(1)} мс` : "пауза"}</span>
                   </div>
                   <div className="flex h-6 items-end gap-[2px]">
-                    {Array.from({ length: 28 }).map((_, index) => (
-                      <span
-                        key={index}
-                        className="flex-1 rounded-sm bg-[var(--accent)]/50"
-                        style={{ height: `${30 + Math.sin(index * 1.7) * 25 + (props.playing ? 25 : 0)}%` }}
-                      />
-                    ))}
+                    {historyBars.map((ms, index) => {
+                      const pct = ms <= 0 ? 4 : Math.max(8, Math.min(100, (ms / 33.3) * 100));
+                      const barClass = ms <= 16.7 ? "bg-[var(--accent)]/65" : ms <= 33.3 ? "bg-[#e9c37a]/75" : "bg-[#ff8f8f]/85";
+                      return (
+                        <span
+                          key={index}
+                          className={`flex-1 rounded-sm ${ms <= 0 ? "bg-white/10" : barClass}`}
+                          style={{ height: `${pct}%` }}
+                          title={ms > 0 ? `${ms.toFixed(1)} мс` : undefined}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="px-1 pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-white/30">Целевой FPS</div>

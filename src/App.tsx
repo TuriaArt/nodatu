@@ -1196,6 +1196,7 @@ export default function App() {
         inspectionActive={Boolean((inspected && inspectorVisible) || graph.nodes.some((node) => node.expanded || NODE_MAP[node.type]?.outputs === "color"))}
         settings={renderSettings}
         onSettingsChange={setRenderSettings}
+        targetFps={targetFps}
         playing={playing}
         onTogglePlay={() => { if (!playing && graph.nodes.some((node) => isAudioNodeType(node.type) && isLocalMedia(node.props.src))) unlockFileAudio(); setPlaying((value) => !value); }}
         title={title}

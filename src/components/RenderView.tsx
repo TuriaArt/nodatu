@@ -17,6 +17,7 @@ interface RenderViewProps {
   inspectionActive: boolean;
   settings: RenderSettings;
   onSettingsChange: (settings: RenderSettings) => void;
+  targetFps?: number;
   playing: boolean;
   onTogglePlay: () => void;
   title: string;
@@ -67,6 +68,7 @@ export function RenderView({
   inspectionActive,
   settings,
   onSettingsChange,
+  targetFps = 60,
   playing,
   onTogglePlay,
   title,
@@ -685,7 +687,7 @@ export function RenderView({
   }, [visible, presenting, closePip, stopRecording]);
 
   const renderer = (className: string) => (
-    <GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} width={dimensions.width} height={dimensions.height} displayMode={settings.displayMode} ref={renderRef} className={className} />
+    <GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} width={dimensions.width} height={dimensions.height} displayMode={settings.displayMode} targetFps={targetFps} ref={renderRef} className={className} />
   );
 
   const controlButtons = (

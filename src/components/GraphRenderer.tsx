@@ -4,6 +4,7 @@ import type { DisplayMode } from "../lib/renderSettings";
 import { GraphEvaluator, SceneRenderer, type FrameContext } from "../lib/engine";
 import { renderLayerComposition } from "../lib/layers";
 import { clearInspection, inspectFrame } from "../lib/liveInspection";
+import { reportRenderFrame, resetRenderStats, type RenderStatsSnapshot } from "../lib/renderStats";
 
 export interface RenderHandle {
   capture: () => string | null;
@@ -22,6 +23,10 @@ interface GraphRendererProps {
   width: number;
   height: number;
   displayMode: DisplayMode;
+  targetFps?: number;
+  active?: boolean;
+  reportStats?: boolean;
+  onStats?: (stats: RenderStatsSnapshot) => void;
 }
 
 /**
@@ -30,7 +35,7 @@ interface GraphRendererProps {
  * graph, settings or size changes.
  */
 export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(function GraphRenderer(
-  { graph, playing, speed, transparent, className, width, height, displayMode },
+  { graph, playing, speed, transparent, className, width, height, displayMode, targetFps = 60, active = true, reportStats = true, onStats },
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -44,6 +49,10 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     width,
     height,
     displayMode,
+    targetFps,
+    active,
+    reportStats,
+    onStats,
   });
   live.current.graph = graph;
   live.current.playing = playing;
@@ -52,6 +61,10 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
   live.current.width = width;
   live.current.height = height;
   live.current.displayMode = displayMode;
+  live.current.targetFps = targetFps;
+  live.current.active = active;
+  live.current.reportStats = reportStats;
+  live.current.onStats = onStats;
   const kickRef = useRef<() => void>(() => undefined);
 
   useImperativeHandle(ref, () => ({
@@ -75,12 +88,21 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
     let raf = 0;
     let disposed = false;
     let last = performance.now();
+    let lastDraw = -Infinity;
     let lastInspection = -Infinity;
+    let forced = false;
 
     const draw = (now: number) => {
       raf = 0;
       if (disposed) return;
       const s = live.current;
+      const isForced = forced;
+      forced = false;
+      if (s.playing && s.active && !isForced && s.targetFps < 55 && now - lastDraw < 1000 / Math.max(1, s.targetFps) - 2) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      lastDraw = now;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (s.playing) s.time += dt * s.speed;
@@ -90,6 +112,7 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       frame.pointer.x = s.pointer.x;
       frame.pointer.y = s.pointer.y;
       frame.playing = s.playing;
+      const t0 = performance.now();
       const figures = evaluator.evaluate(s.graph, frame);
       let inspection: ReturnType<typeof inspectFrame> = null;
       if (!s.playing || now - lastInspection >= 1000 / 15) {
@@ -100,9 +123,15 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       renderLayerComposition(ctx, renderer, s.graph, figures, frame, s.transparent, layerSurface);
       inspection?.finish();
       renderer.onFigureDrawn = null;
-      if (s.playing) raf = requestAnimationFrame(draw);
+      const renderMs = performance.now() - t0;
+      if (s.reportStats && s.playing) {
+        const flushed = reportRenderFrame(renderMs, true, now);
+        if (flushed && s.onStats) s.onStats(flushed);
+      }
+      if (s.playing && s.active) raf = requestAnimationFrame(draw);
     };
     const kick = () => {
+      forced = true;
       if (raf === 0 && !disposed) raf = requestAnimationFrame(draw);
     };
     kickRef.current = kick;
@@ -135,8 +164,12 @@ export const GraphRenderer = forwardRef<RenderHandle, GraphRendererProps>(functi
       canvas.width = width;
       canvas.height = height;
     }
-    kickRef.current();
-  }, [graph, playing, speed, transparent, width, height]);
+    if (!playing && reportStats) {
+      const paused = resetRenderStats(false);
+      onStats?.(paused);
+    }
+    if (active) kickRef.current();
+  }, [graph, playing, speed, transparent, width, height, targetFps, active, reportStats, onStats]);
 
   return <canvas data-render-canvas ref={canvasRef} className={className ?? "h-full w-full"} style={{ objectFit: displayMode === "fit" ? "contain" : displayMode === "fill" ? "cover" : "none", objectPosition: "center" }} />;
 });
