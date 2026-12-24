@@ -23,12 +23,14 @@ fn open_preview_window(
     WebviewWindowBuilder::new(
         &app,
         PREVIEW_LABEL,
-        WebviewUrl::App("index.html?preview=1".into()),
+        WebviewUrl::App("index.html".into()),
     )
     .title("NodaTU · Просмотр")
     .inner_size(w, h)
     .min_inner_size(320.0, 200.0)
     .resizable(true)
+    .background_color(tauri::window::Color(5, 6, 7, 255))
+    .initialization_script("window.__NODATU_PREVIEW__ = true;")
     .build()
     .map_err(|err| format!("Не удалось открыть окно просмотра: {err}"))?;
 

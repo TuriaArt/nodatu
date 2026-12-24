@@ -118,6 +118,10 @@ export function DetachedPreview() {
 
   useEffect(() => {
     document.title = "NodaTU · Просмотр";
+    document.documentElement.style.background = "#050607";
+    document.body.style.background = "#050607";
+    document.body.style.margin = "0";
+    document.body.style.overflow = "hidden";
     const channel = new BroadcastChannel(PREVIEW_CHANNEL_NAME);
     channelRef.current = channel;
     let disposed = false;
