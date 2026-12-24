@@ -153,7 +153,11 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
               </div>
             )}
 
-            {devices.length === 0 && (
+            {state.error && (
+              <p role="alert" className="text-[12px] text-[#ffb0b0]">{state.error}</p>
+            )}
+
+            {devices.length === 0 && !state.error && (
               <p className="text-[12px] text-[#ffcf8f]">Не найдены аудиоустройства Windows.</p>
             )}
 

@@ -290,54 +290,59 @@ fn compute_fft_magnitudes(samples: &[f32]) -> (Vec<u8>, f32, Vec<f32>, f32) {
 
 #[tauri::command]
 pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
-    let host = cpal::default_host();
-    let mut result = Vec::new();
+    // Run on a dedicated thread so cpal/WASAPI is never blocked by WebView2's STA COM apartment.
+    thread::spawn(|| -> Result<Vec<AudioDeviceInfo>, String> {
+        let host = cpal::default_host();
+        let mut result = Vec::new();
 
-    if let Some(default_out) = host.default_output_device() {
-        let name = device_name(&default_out);
-        result.push(AudioDeviceInfo {
-            id: "system:default".to_string(),
-            label: format!("Системный звук (по умолчанию: {name})"),
-            kind: "system".to_string(),
-            is_default: true,
-        });
-    }
-
-    if let Some(default_in) = host.default_input_device() {
-        let name = device_name(&default_in);
-        result.push(AudioDeviceInfo {
-            id: "mic:default".to_string(),
-            label: format!("Микрофон (по умолчанию: {name})"),
-            kind: "microphone".to_string(),
-            is_default: true,
-        });
-    }
-
-    if let Ok(outputs) = host.output_devices() {
-        for device in outputs {
-            let name = device_name(&device);
+        if let Some(default_out) = host.default_output_device() {
+            let name = device_name(&default_out);
             result.push(AudioDeviceInfo {
-                id: make_id("system", &name),
-                label: format!("Системный звук: {name}"),
+                id: "system:default".to_string(),
+                label: format!("Системный звук (по умолчанию: {name})"),
                 kind: "system".to_string(),
-                is_default: false,
+                is_default: true,
             });
         }
-    }
 
-    if let Ok(inputs) = host.input_devices() {
-        for device in inputs {
-            let name = device_name(&device);
+        if let Some(default_in) = host.default_input_device() {
+            let name = device_name(&default_in);
             result.push(AudioDeviceInfo {
-                id: make_id("mic", &name),
-                label: format!("Вход: {name}"),
+                id: "mic:default".to_string(),
+                label: format!("Микрофон (по умолчанию: {name})"),
                 kind: "microphone".to_string(),
-                is_default: false,
+                is_default: true,
             });
         }
-    }
 
-    Ok(result)
+        if let Ok(outputs) = host.output_devices() {
+            for device in outputs {
+                let name = device_name(&device);
+                result.push(AudioDeviceInfo {
+                    id: make_id("system", &name),
+                    label: format!("Системный звук: {name}"),
+                    kind: "system".to_string(),
+                    is_default: false,
+                });
+            }
+        }
+
+        if let Ok(inputs) = host.input_devices() {
+            for device in inputs {
+                let name = device_name(&device);
+                result.push(AudioDeviceInfo {
+                    id: make_id("mic", &name),
+                    label: format!("Вход: {name}"),
+                    kind: "microphone".to_string(),
+                    is_default: false,
+                });
+            }
+        }
+
+        Ok(result)
+    })
+    .join()
+    .map_err(|_| "Поток перечисления аудиоустройств завершился аварийно".to_string())?
 }
 
 #[tauri::command]
@@ -351,43 +356,51 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
         }
     }
 
-    let (device, info) = resolve_device(&device_id)?;
-    let (sample_rate, config, sample_format): (u32, StreamConfig, SampleFormat) = if info.kind == "system" {
-        let supported = device
-            .default_output_config()
-            .map_err(|e| format!("Не удалось получить формат системного выхода: {e}"))?;
-        let sr = supported.sample_rate().0;
-        let fmt = supported.sample_format();
-        (sr, supported.into(), fmt)
-    } else {
-        let supported = device
-            .default_input_config()
-            .map_err(|e| format!("Не удалось получить формат микрофона: {e}"))?;
-        let sr = supported.sample_rate().0;
-        let fmt = supported.sample_format();
-        (sr, supported.into(), fmt)
-    };
-
-    let stop_flag = Arc::new(AtomicBool::new(false));
-    let capture = Arc::new(SharedCapture {
-        info: info.clone(),
-        sample_rate,
-        ring: Mutex::new(VecDeque::with_capacity(FFT_SIZE * 2)),
-        error: Mutex::new(None),
-        stop_flag: stop_flag.clone(),
-    });
-
-    {
-        let mut captures = manager().captures.lock().map_err(|_| "Audio lock poisoned")?;
-        captures.insert(device_id.clone(), capture.clone());
-    }
-
-    let channels = config.channels as usize;
-    let capture_thread = capture.clone();
+    // Perform device resolution and stream creation on a dedicated thread to avoid STA COM conflicts.
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<AudioDeviceInfo, String>>();
     let id_for_thread = device_id.clone();
 
     thread::spawn(move || {
-        let err_capture = capture_thread.clone();
+        let resolved = resolve_device(&id_for_thread);
+        let (device, info) = match resolved {
+            Ok(pair) => pair,
+            Err(err) => {
+                let _ = ready_tx.send(Err(err));
+                return;
+            }
+        };
+
+        let config_res: Result<(u32, StreamConfig, SampleFormat), String> = if info.kind == "system" {
+            device
+                .default_output_config()
+                .map(|supported| (supported.sample_rate().0, supported.clone().into(), supported.sample_format()))
+                .map_err(|e| format!("Не удалось получить формат системного выхода: {e}"))
+        } else {
+            device
+                .default_input_config()
+                .map(|supported| (supported.sample_rate().0, supported.clone().into(), supported.sample_format()))
+                .map_err(|e| format!("Не удалось получить формат микрофона: {e}"))
+        };
+
+        let (sample_rate, config, sample_format) = match config_res {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                let _ = ready_tx.send(Err(err));
+                return;
+            }
+        };
+
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let capture = Arc::new(SharedCapture {
+            info: info.clone(),
+            sample_rate,
+            ring: Mutex::new(VecDeque::with_capacity(FFT_SIZE * 2)),
+            error: Mutex::new(None),
+            stop_flag: stop_flag.clone(),
+        });
+
+        let channels = config.channels as usize;
+        let err_capture = capture.clone();
         let err_fn = move |err: cpal::StreamError| {
             if let Ok(mut guard) = err_capture.error.lock() {
                 *guard = Some(format!("Ошибка аудиопотока: {err}"));
@@ -396,7 +409,7 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
 
         let stream_result = match sample_format {
             SampleFormat::F32 => {
-                let c = capture_thread.clone();
+                let c = capture.clone();
                 device.build_input_stream(
                     &config,
                     move |data: &[f32], _| push_mono_f32(&c.ring, data, channels),
@@ -405,7 +418,7 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
                 )
             }
             SampleFormat::I16 => {
-                let c = capture_thread.clone();
+                let c = capture.clone();
                 device.build_input_stream(
                     &config,
                     move |data: &[i16], _| push_mono_i16(&c.ring, data, channels),
@@ -414,7 +427,7 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
                 )
             }
             SampleFormat::U16 => {
-                let c = capture_thread.clone();
+                let c = capture.clone();
                 device.build_input_stream(
                     &config,
                     move |data: &[u16], _| push_mono_u16(&c.ring, data, channels),
@@ -428,21 +441,20 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
         let stream = match stream_result {
             Ok(stream) => stream,
             Err(err) => {
-                if let Ok(mut guard) = capture_thread.error.lock() {
-                    *guard = Some(format!("Не удалось открыть аудиопоток: {err}"));
-                }
-                capture_thread.stop_flag.store(true, Ordering::Relaxed);
+                let _ = ready_tx.send(Err(format!("Не удалось открыть аудиопоток: {err}")));
                 return;
             }
         };
 
         if let Err(err) = stream.play() {
-            if let Ok(mut guard) = capture_thread.error.lock() {
-                *guard = Some(format!("Не удалось запустить аудиопоток: {err}"));
-            }
-            capture_thread.stop_flag.store(true, Ordering::Relaxed);
+            let _ = ready_tx.send(Err(format!("Не удалось запустить аудиопоток: {err}")));
             return;
         }
+
+        if let Ok(mut captures) = manager().captures.lock() {
+            captures.insert(id_for_thread.clone(), capture.clone());
+        }
+        let _ = ready_tx.send(Ok(info));
 
         while !stop_flag.load(Ordering::Relaxed) {
             thread::sleep(std::time::Duration::from_millis(50));
@@ -451,14 +463,16 @@ pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String>
         drop(stream);
         if let Ok(mut captures) = manager().captures.lock() {
             if let Some(current) = captures.get(&id_for_thread) {
-                if Arc::ptr_eq(current, &capture_thread) {
+                if Arc::ptr_eq(current, &capture) {
                     captures.remove(&id_for_thread);
                 }
             }
         }
     });
 
-    Ok(info)
+    ready_rx
+        .recv()
+        .map_err(|_| "Поток захвата аудио завершился без ответа".to_string())?
 }
 
 #[tauri::command]
@@ -504,4 +518,19 @@ pub fn get_audio_snapshots() -> Vec<LiveAudioSnapshot> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_windows_audio_devices() {
+        let devices = list_audio_devices().expect("list_audio_devices failed");
+        println!("FOUND {} DEVICES:", devices.len());
+        for d in &devices {
+            println!("  - [{}] {} (default={})", d.kind, d.label, d.is_default);
+        }
+        assert!(!devices.is_empty(), "Expected at least one Windows audio device");
+    }
 }

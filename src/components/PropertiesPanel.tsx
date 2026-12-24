@@ -132,7 +132,7 @@ function MediaRow({ node, onAttachMedia, onDetachMedia, onUpdate, mediaStatus }:
       </div>
     </div>
     {isAudio && <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-1.5 text-[11px] text-white/50">
-      <span>{src ? (audioStatus || "файл выбран") : "Подключите микрофон в настройках аудио"}</span>
+      <span>{src ? (audioStatus || "файл выбран") : "Выберите системный звук или микрофон"}</span>
       {src && <button type="button" className="compact-action" onClick={() => {
         if (node.props._audioMuted === true) { onUpdate(node.id, "_audioMuted", false); unlockFileAudio(); }
         else if (audioStatus === "звук воспроизводится") onUpdate(node.id, "_audioMuted", true);

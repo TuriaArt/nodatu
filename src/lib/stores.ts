@@ -63,8 +63,15 @@ export function isLiveDeviceId(value: unknown): value is string {
 export async function listLiveAudioDevices(): Promise<AudioDeviceInfo[]> {
   if (isTauri()) {
     try {
-      return await tauriInvoke<AudioDeviceInfo[]>("list_audio_devices");
-    } catch {
+      const list = await tauriInvoke<AudioDeviceInfo[]>("list_audio_devices");
+      if (audioStore.error) {
+        audioStore.error = "";
+        publishAudio();
+      }
+      return list;
+    } catch (error) {
+      audioStore.error = error instanceof Error ? error.message : String(error);
+      publishAudio();
       return [];
     }
   }
