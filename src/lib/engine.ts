@@ -1762,8 +1762,9 @@ export class SceneRenderer {
         ctx.scale(s, s);
         const width = Math.max(0, f.width), height = Math.max(0, f.height);
         if (width && height) {
-          const rasterWidth = Math.max(2, Math.min(320, Math.ceil(width / 2)));
-          const rasterHeight = Math.max(2, Math.min(320, Math.ceil(height / 2)));
+          const maxRaster = f.speed === 0 ? 320 : 192;
+          const rasterWidth = Math.max(2, Math.min(maxRaster, Math.ceil(width / 2)));
+          const rasterHeight = Math.max(2, Math.min(maxRaster, Math.ceil(height / 2)));
           const tKey = f.speed === 0 ? 0 : Math.round(frame.time * f.speed * 1000);
           const key = `${rasterWidth}|${rasterHeight}|${Math.round(width)}|${Math.round(height)}|${f.period}|${f.harmonics}|${f.roughness}|${f.amplitude}|${f.offset}|${f.exponent}|${f.seed}|${f.mode}|${f.color}|${tKey}`;
           let entry = this.noiseCache.get(f.id);
