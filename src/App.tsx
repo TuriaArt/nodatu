@@ -34,7 +34,7 @@ import type { Template } from "./lib/initialGraph";
 import { blendInputLabel, blendInputName, blendVisibleInputDefs } from "./lib/blendInputs";
 import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatiblePropsForNode, defaultProps, findTargetProp, isMultiOutputNode, nodeOutputChannels } from "./lib/nodes";
 import { parseOscChannels } from "./lib/oscChannels";
-import { autoStartOscIfEnabled, oscStore } from "./lib/stores";
+import { autoStartOscIfEnabled, isLiveDeviceId, oscStore, syncGraphLiveAudio } from "./lib/stores";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
 import { replaceGraphNode } from "./lib/nodeReplacement";
@@ -261,6 +261,34 @@ export default function App() {
   useEffect(() => { syncFileAudio(mediaGraph, playing); }, [mediaGraph, playing]);
   useEffect(() => () => disposeFileAudio(), []);
   useEffect(() => { void autoStartOscIfEnabled(); }, []);
+  const liveAudioKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const node of graph.nodes) {
+      if (node.bypassed || !isAudioNodeType(node.type)) continue;
+      const source = node.props._audioSource;
+      if (isLiveDeviceId(source)) ids.add(source);
+    }
+    return [...ids].sort().join("|");
+  }, [graph.nodes]);
+  useEffect(() => {
+    if (!liveAudioKey) return;
+    let cancelled = false;
+    const ids = liveAudioKey.split("|");
+    void syncGraphLiveAudio(ids).then((remapped) => {
+      if (cancelled || !Object.keys(remapped).length) return;
+      const current = graphRef.current;
+      let changed = false;
+      const nodes = current.nodes.map((node) => {
+        if (!isAudioNodeType(node.type)) return node;
+        const src = node.props._audioSource;
+        if (typeof src !== "string" || !(src in remapped)) return node;
+        changed = true;
+        return { ...node, props: { ...node.props, _audioSource: remapped[src] } };
+      });
+      if (changed) historyDispatch({ type: "commit", next: { ...current, nodes } });
+    });
+    return () => { cancelled = true; };
+  }, [liveAudioKey]);
 
   useEffect(() => {
     if (!layerFeedback) return;

@@ -36,6 +36,7 @@ export const audioStore = {
 };
 
 const nativeSources = new Map<string, LiveAudioSourceState>();
+const autoStartedAudioIds = new Set<string>();
 let nativePollTimer = 0;
 let nativePollInFlight = false;
 let legacyActiveNativeId: string | null = null;
@@ -211,6 +212,7 @@ export async function stopNativeAudio(deviceId: string): Promise<void> {
     return;
   }
   nativeSources.delete(deviceId);
+  autoStartedAudioIds.delete(deviceId);
   if (legacyActiveNativeId === deviceId) legacyActiveNativeId = null;
   try {
     await tauriInvoke("stop_audio_capture", { deviceId });
@@ -220,6 +222,42 @@ export async function stopNativeAudio(deviceId: string): Promise<void> {
   if (nativeSources.size === 0) stopNativePollLoop();
   syncLegacyStoreFromNative();
   publishAudio();
+}
+
+/**
+ * Auto-start WASAPI live sources referenced by Audio / Audio Analysis nodes.
+ * If a saved app PID is stale after restart, remap to a live session of the same executable.
+ */
+export async function syncGraphLiveAudio(sourceIds: string[]): Promise<Record<string, string>> {
+  if (!isTauri()) return {};
+  const uniqueIds = [...new Set(sourceIds.filter(isLiveDeviceId))];
+  const remapped: Record<string, string> = {};
+  let cachedDevices: AudioDeviceInfo[] | null = null;
+
+  for (const id of uniqueIds) {
+    if (isNativeAudioActive(id) || autoStartedAudioIds.has(id)) continue;
+    autoStartedAudioIds.add(id);
+    try {
+      await startNativeAudio(id);
+    } catch {
+      const match = /^app:\d+:(.+)$/.exec(id);
+      if (!match) continue;
+      const exeSuffix = `:${match[1].toLowerCase()}`;
+      if (!cachedDevices) cachedDevices = await listLiveAudioDevices();
+      const candidates = cachedDevices.filter(
+        (d) => d.kind === "application" && d.id.toLowerCase().endsWith(exeSuffix),
+      );
+      const fallback = candidates.find((d) => d.label.includes("играет")) ?? candidates[0];
+      if (!fallback || fallback.id === id) continue;
+      try {
+        if (!isNativeAudioActive(fallback.id)) await startNativeAudio(fallback.id);
+        remapped[id] = fallback.id;
+      } catch {
+        // Leave source disconnected if fallback capture also fails.
+      }
+    }
+  }
+  return remapped;
 }
 
 function releaseAudio() {

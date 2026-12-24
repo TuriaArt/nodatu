@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { BrandMark, Icon } from "./Icons";
 import type { QuickActionId } from "../lib/prefs";
 import { getRenderStats, subscribeRenderStats } from "../lib/renderStats";
+import { audioStore, getNativeAudioSources, oscStore, subscribeAudio, subscribeOsc } from "../lib/stores";
 
 interface TopBarProps {
   title: string;
@@ -104,7 +105,11 @@ export function TopBar(props: TopBarProps) {
   const [fpsOpen, setFpsOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
   const [renderStats, setRenderStats] = useState(() => getRenderStats());
+  const [audioConnected, setAudioConnected] = useState(() => getNativeAudioSources().length > 0 || audioStore.enabled);
+  const [oscRunning, setOscRunning] = useState(() => oscStore.running);
   useEffect(() => subscribeRenderStats(() => setRenderStats(getRenderStats())), []);
+  useEffect(() => subscribeAudio(() => setAudioConnected(getNativeAudioSources().length > 0 || audioStore.enabled)), []);
+  useEffect(() => subscribeOsc(() => setOscRunning(oscStore.running)), []);
   const targetCap = Math.min(props.targetFps, 60);
   const fpsHealthy = !props.playing || renderStats.fps >= targetCap * 0.85;
   const fpsWarn = props.playing && !fpsHealthy && renderStats.fps >= 24;
@@ -327,7 +332,7 @@ export function TopBar(props: TopBarProps) {
                 setUserOpen(false);
                 setFpsOpen((value) => !value);
               }}
-              className={`flex h-9 items-center gap-1 rounded-lg border px-2 font-mono text-[12px] font-medium transition ${
+              className={`flex h-9 items-center gap-1 whitespace-nowrap rounded-lg border px-2 font-mono text-[12px] font-medium transition ${
                 fpsOpen ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] text-[var(--accent)]" : `border-transparent ${fpsColorClass} hover:bg-white/[0.06]`
               }`}
               title={`Реальный FPS: ${renderStats.fps} · целевой: ${props.targetFps}`}
@@ -431,8 +436,36 @@ export function TopBar(props: TopBarProps) {
             active={Boolean(props.paramsOpen)}
             className="max-sm:hidden"
           />
-          <IslandButton icon="audio" active={props.activePanel === "audio"} onClick={() => { closeAll(); props.onAudio(); }} title="Настройки аудио" className="max-sm:hidden" />
-          <IslandButton icon="activity" active={props.activePanel === "osc"} onClick={() => { closeAll(); props.onOsc(); }} title="Настройки OSC (UDP)" className="max-sm:hidden" />
+          <IslandButton
+            icon="audio"
+            active={props.activePanel === "audio"}
+            onClick={() => { closeAll(); props.onAudio(); }}
+            title={audioConnected ? "Настройки аудио · подключено" : "Настройки аудио"}
+            className={`max-sm:hidden ${audioConnected && props.activePanel !== "audio" ? "!text-[#ffd47e]" : ""}`}
+          >
+            {audioConnected && (
+              <span
+                data-audio-active-dot
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#f0c451] shadow-[0_0_8px_rgba(240,196,81,0.9)]"
+              />
+            )}
+          </IslandButton>
+          <IslandButton
+            icon="activity"
+            active={props.activePanel === "osc"}
+            onClick={() => { closeAll(); props.onOsc(); }}
+            title={oscRunning ? `Настройки OSC (UDP) · :${oscStore.port}` : "Настройки OSC (UDP)"}
+            className="max-sm:hidden"
+          >
+            {oscRunning && (
+              <span
+                data-osc-active-dot
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)]"
+              />
+            )}
+          </IslandButton>
           <div className="relative">
             <button
               type="button"
