@@ -1,4 +1,4 @@
-import { NODE_DEFS, NODE_MAP } from "./nodes";
+import { NODE_DEFS, NODE_MAP, nodeOutputChannels } from "./nodes";
 import { randomInRange, randomRange } from "./paramRegistry";
 import type { Graph, GraphNode } from "./types";
 
@@ -83,8 +83,8 @@ export function randomizeNodes(graph: Graph, ids: string[], makeNode: (type: str
     if (!(oldSource && source && output === NODE_MAP[oldSource.type]?.outputs && previous && input && previous.type === input.type && input.type === output)) return [];
     if (oldSource.type === source.type) return [wire];
     const { channel: oldChannel, ...rest } = wire;
-    const channels = NODE_MAP[source.type]?.outputChannels;
-    const channel = channels?.find((item) => item.id === oldChannel)?.id ?? channels?.[0]?.id;
+    const channels = nodeOutputChannels(source);
+    const channel = channels.find((item) => item.id === oldChannel)?.id ?? channels[0]?.id;
     return [{ ...rest, ...(channel ? { channel } : {}) }];
   });
   return { graph: { ...graph, nodes, connections }, replaced, detached: graph.connections.length - connections.length };

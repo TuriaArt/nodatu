@@ -1,5 +1,5 @@
 import { normalizeRenderSettings, FRAME_RATIOS, FRAME_RESOLUTIONS, DISPLAY_MODES, type FrameRatio, type FrameResolution, type DisplayMode } from "./renderSettings";
-import { NODE_MAP } from "./nodes";
+import { NODE_MAP, nodeOutputChannels } from "./nodes";
 import type { Connection, Graph, GraphNode, RenderSettings } from "./types";
 
 /** Version written by NodaTU's .nod exporter. Older/unversioned formats are not assumed compatible. */
@@ -73,8 +73,8 @@ function connectionError(
   if (!nonEmptyString(connection.property)) return "не указано свойство";
   if (connection.channel !== undefined) {
     const source = nodes.get(connection.from as string)!;
-    const channels = NODE_MAP[source.type]?.outputChannels;
-    if (!nonEmptyString(connection.channel) || !channels?.some((channel) => channel.id === connection.channel)) return "некорректный выходной канал";
+    const channels = nodeOutputChannels(source);
+    if (!nonEmptyString(connection.channel) || !channels.some((channel) => channel.id === connection.channel)) return "некорректный выходной канал";
   }
   if (connection.accent !== undefined && (typeof connection.accent !== "string" || !accents.has(connection.accent))) return "некорректный тип линии";
   // Older exports (including the bundled starter graph) may contain properties

@@ -503,8 +503,53 @@ export const oscStore = {
 };
 
 const oscListeners = new Set<() => void>();
+const oscActivity = new Map<string, { lastValue: number; lastChangedMs: number; changes: number }>();
 let oscPollTimer = 0;
 let oscPollInFlight = false;
+
+export function clearOscActivity(): void {
+  oscActivity.clear();
+}
+
+function recordOscEntryActivity(entry: OscEntry, nowMs = Date.now()): void {
+  if (entry.values.length === 0) return;
+  const prev = oscActivity.get(entry.address);
+  if (!prev) {
+    oscActivity.set(entry.address, {
+      lastValue: entry.value,
+      lastChangedMs: entry.count > 1 ? nowMs : 0,
+      changes: entry.count > 1 ? 1 : 0,
+    });
+    return;
+  }
+  if (Math.abs(entry.value - prev.lastValue) >= 1e-4) {
+    oscActivity.set(entry.address, {
+      lastValue: entry.value,
+      lastChangedMs: nowMs,
+      changes: prev.changes + 1,
+    });
+  }
+}
+
+export function isOscEntryActive(address: string, nowMs = Date.now(), windowMs = 15000): boolean {
+  const norm = normalizeOscAddress(address);
+  if (!norm) return false;
+  const item = oscActivity.get(norm);
+  return Boolean(item && item.changes > 0 && nowMs - item.lastChangedMs <= windowMs);
+}
+
+export function getOscEntryLastChanged(address: string): number {
+  const norm = normalizeOscAddress(address);
+  if (!norm) return 0;
+  return oscActivity.get(norm)?.lastChangedMs ?? 0;
+}
+
+export function getOscText(address: string): string | null {
+  const norm = normalizeOscAddress(address);
+  if (!norm) return null;
+  const text = oscStore.entries.get(norm)?.text;
+  return typeof text === "string" && text.trim() ? text.trim() : null;
+}
 
 export function subscribeOsc(listener: () => void): () => void {
   oscListeners.add(listener);
@@ -562,8 +607,10 @@ function applyOscSnapshot(snap: OscSnapshotPayload) {
   oscStore.totalMessages = snap.totalMessages;
   oscStore.error = snap.error ?? "";
   oscStore.entries.clear();
+  const nowMs = Date.now();
   for (const entry of snap.entries) {
     oscStore.entries.set(entry.address, entry);
+    recordOscEntryActivity(entry, nowMs);
   }
   publishOsc();
 }
@@ -663,6 +710,7 @@ export async function stopOsc(): Promise<void> {
 
 export async function clearOsc(): Promise<void> {
   oscStore.entries.clear();
+  oscActivity.clear();
   oscStore.totalMessages = 0;
   if (isTauri()) {
     try {
@@ -678,14 +726,16 @@ export async function sendTestOsc(address = "/nodatu/test", value = Math.random(
   const norm = normalizeOscAddress(address) || "/nodatu/test";
   if (!isTauri()) {
     const existing = oscStore.entries.get(norm);
-    oscStore.entries.set(norm, {
+    const nextEntry: OscEntry = {
       address: norm,
       value,
       values: [value],
       text: null,
       updatedMs: Date.now(),
       count: (existing?.count ?? 0) + 1,
-    });
+    };
+    oscStore.entries.set(norm, nextEntry);
+    recordOscEntryActivity(nextEntry, nextEntry.updatedMs);
     oscStore.totalMessages += 1;
     publishOsc();
     return;

@@ -5,7 +5,8 @@ import { rotationLabel } from "../lib/propertyLabels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps } from "../lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, compatibleProps, isMultiOutputNode, nodeOutputChannels } from "../lib/nodes";
+import { oscStore, subscribeOsc } from "../lib/stores";
 import { bindNodeColor, bindNodePreview, bindWireColor } from "../lib/liveInspection";
 import { wireInsertionOptions } from "../lib/wireInsertion";
 import type { Connection, Graph, GraphNode, Vec2, ViewState } from "../lib/types";
@@ -62,17 +63,21 @@ interface WireGeometry {
   labelAnchor?: Vec2;
 }
 
-/** Most nodes share a compact size; the multichannel analyzer has a dedicated card. */
+/** Most nodes share a compact size; multichannel nodes use dedicated cards. */
 const NODE_COMPACT = 56;
 const NODE_EXPANDED = { w: 128, h: 56 };
 
-export function nodeBox(node: Pick<GraphNode, "type" | "expanded">): { w: number; h: number } {
+export function nodeBox(node: Pick<GraphNode, "type" | "expanded"> & { props?: GraphNode["props"] }): { w: number; h: number } {
   if (node.type === "Audio Analysis") return { w: 104, h: 216 };
+  if (node.type === "OSC Hub") {
+    const count = nodeOutputChannels({ type: node.type, props: node.props ?? {} }).length;
+    return { w: 148, h: count === 0 ? 76 : 38 + count * 24 + 8 };
+  }
   return node.expanded ? { ...NODE_EXPANDED } : { w: NODE_COMPACT, h: NODE_COMPACT };
 }
 
-/** Keep the analyzer's attached labels readable relative to its larger card. */
-export const nodeAnnotationScale = (node: Pick<GraphNode, "type">, scale: number) => node.type === "Audio Analysis" ? Math.min(scale, 1) : scale;
+/** Keep multichannel cards' attached labels readable relative to their larger height. */
+export const nodeAnnotationScale = (node: Pick<GraphNode, "type">, scale: number) => isMultiOutputNode(node.type) ? Math.min(scale, 1) : scale;
 
 const PROP_RU: Record<string, string> = {
   x: "X", y: "Y", z: "Z", radius: "радиус", side: "сторона", rot: "поворот", rotX: "поворот X", rotY: "поворот Y", rotZ: "поворот Z",
@@ -212,7 +217,8 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
       const delta = offset?.get(to.id) ?? { x: 0, y: 0 };
       const annotationScale = nodeAnnotationScale(to, viewScale);
       const anchor = portIndex < 0 ? undefined : { x: to.x + delta.x - nodeBox(to).w / 2, y: to.y + delta.y + nodeBox(to).h / 2 + (10 + portIndex * 20) / annotationScale };
-      const channelIndex = from.type === "Audio Analysis" ? (NODE_MAP[from.type].outputChannels ?? []).findIndex((channel) => channel.id === (connection.channel ?? "kick")) : -1;
+      const fromChannels = isMultiOutputNode(from.type) ? nodeOutputChannels(from) : [];
+      const channelIndex = fromChannels.length ? Math.max(0, fromChannels.findIndex((channel) => channel.id === (connection.channel ?? fromChannels[0].id))) : -1;
       const sourceDelta = offset?.get(from.id) ?? { x: 0, y: 0 };
       const sourceAnchor = channelIndex < 0 ? undefined : { x: from.x + sourceDelta.x + nodeBox(from).w / 2, y: from.y + sourceDelta.y - nodeBox(from).h / 2 + 47 + channelIndex * 24 };
       if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor, viewScale, sourceAnchor)); return; }
@@ -354,7 +360,7 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
   } as const;
 
   const family = nodeVisualFamily(node.type);
-  if (node.type === "Audio Analysis" || node.expanded || family === "effect") {
+  if (isMultiOutputNode(node.type) || node.expanded || family === "effect") {
     return <div data-node-body className={`${base} rounded-[12px] border`} style={commonStyle} />;
   }
   if (family === "source2d") {
@@ -416,10 +422,16 @@ export function GraphNodeCard({
   onHoverNode,
 }: CardProps) {
   const [hot, setHot] = useState(false);
+  const [oscTick, setOscTick] = useState(0);
+  const isOscHub = node.type === "OSC Hub";
+  useEffect(() => (isOscHub ? subscribeOsc(() => setOscTick((v) => v + 1)) : undefined), [isOscHub]);
+  void oscTick;
   const box = nodeBox(node);
   const def = NODE_MAP[node.type];
   const dimmed = Boolean(linkFrom && linkFrom.id !== node.id && !compatibleProps(linkFrom.type, node.type).length);
   const analyzer = node.type === "Audio Analysis";
+  const multiOutput = isMultiOutputNode(node.type);
+  const oscChannels = isOscHub ? nodeOutputChannels(node, oscStore.entries) : [];
   const annotationScale = nodeAnnotationScale(node, viewScale);
   const canLink = def?.outputs !== undefined;
   const showTools = hot || selected;
@@ -455,7 +467,7 @@ export function GraphNodeCard({
       onContextMenu={(event) => onNodeContext(node, event)}
       onDoubleClick={(event) => {
         event.stopPropagation();
-        if (node.type !== "Audio Analysis") onToggleExpand(node.id);
+        if (!multiOutput) onToggleExpand(node.id);
       }}
     >
       {isTarget && (
@@ -463,7 +475,7 @@ export function GraphNodeCard({
       )}
       <div className="absolute inset-0" style={{ opacity: node.bypassed ? 0.45 : 1 }}>
         <NodeBody node={node} selected={selected} hovered={hot} />
-        {!analyzer && <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
+        {!multiOutput && <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" data-node-glyph>
           {expanded ? <NodePreview node={node} /> : <NodeGlyph node={node} />}
         </div>}
       </div>
@@ -474,8 +486,36 @@ export function GraphNodeCard({
           <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
         </div>)}
       </div>}
+      {isOscHub && <div className="absolute inset-0" data-osc-hub-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
+        <div data-osc-hub-heading className="flex h-[35px] items-center justify-between gap-1 border-b border-white/10 px-2 text-[11px] font-semibold leading-[12px] text-white/90">
+          <span className="flex min-w-0 items-center gap-1.5 truncate"><Icon name="activity" size={12} className="shrink-0 text-[var(--accent)]" /><span className="truncate">Bitwig / OSC</span></span>
+          {oscChannels.length > 0 && <span className="shrink-0 font-mono text-[10px] font-normal text-white/45">{oscChannels.length}</span>}
+        </div>
+        {oscChannels.length === 0 ? (
+          <div className="flex h-[41px] items-center justify-center px-2 text-center text-[10px] leading-tight text-white/45">
+            Кликните → + выходы
+          </div>
+        ) : (
+          oscChannels.map((channel, index) => (
+            <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pl-2 pr-3 text-[11px] text-white/80" style={{ top: 35 + index * 24 }} title={channel.id}>
+              <span className="truncate">{channel.label}</span>
+              <button
+                type="button"
+                data-output-channel={channel.id}
+                aria-label={`Выход ${channel.label}`}
+                title={`Потяните от выхода «${channel.label}» (${channel.id})`}
+                onPointerDown={(event) => onStartLink(event, node, channel.id)}
+                onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }}
+                className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+              >
+                <span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" />
+              </button>
+            </div>
+          ))
+        )}
+      </div>}
 
-      {canLink && !analyzer && (
+      {canLink && !multiOutput && (
         <>
           {/* зелёные «ушки» на выходной грани */}
           <span
@@ -1068,7 +1108,8 @@ export function GraphEditor({
   }
 
   const tempWirePath = (from: GraphNode, to: Vec2, channel?: string) => {
-    const index = from.type === "Audio Analysis" ? (NODE_MAP[from.type].outputChannels ?? []).findIndex((item) => item.id === (channel ?? "kick")) : -1;
+    const channels = isMultiOutputNode(from.type) ? nodeOutputChannels(from) : [];
+    const index = channels.length ? Math.max(0, channels.findIndex((item) => item.id === (channel ?? channels[0].id))) : -1;
     const anchor = index < 0 ? undefined : { x: from.x + nodeBox(from).w / 2, y: from.y - nodeBox(from).h / 2 + 47 + index * 24 };
     return getWireGeometry(from, { ...from, type: "Number", expanded: false, id: "__pending__", x: to.x, y: to.y, size: 0 }, undefined, undefined, undefined, 1, anchor).path;
   };
@@ -1191,8 +1232,8 @@ export function GraphEditor({
           const color = scene ? "text-[#d5f9dc]" : post ? "text-[#e5d2fa]" : "text-white/80";
           const previous = adjacentConnectionProperty(graph, connection, -1);
           const next = adjacentConnectionProperty(graph, connection, 1);
-          const channels = NODE_MAP[from.type]?.outputChannels;
-          const channel = channels?.find((item) => item.id === (connection.channel ?? channels[0].id));
+          const channels = nodeOutputChannels(from, oscStore.entries);
+          const channel = channels.find((item) => item.id === (connection.channel ?? channels[0]?.id));
           const prevChannel = adjacentOutputChannel(graph, connection, -1), nextChannel = adjacentOutputChannel(graph, connection, 1);
           const arrowClass = "inline-flex items-center px-0.5 opacity-0 transition hover:!opacity-100 focus:!opacity-100 group-hover/label:opacity-60 group-focus-within/label:opacity-60 [@media(hover:none)]:opacity-60";
           return (
@@ -1260,8 +1301,8 @@ export function GraphEditor({
           const display = offset ? { ...node, x: node.x + offset.x, y: node.y + offset.y } : node;
           const input = node.type === "Remap" && !node.label ? graph.connections.find((connection) => connection.to === node.id && connection.property === "input") : undefined;
           const source = input && nodeById.get(input.from);
-          const channels = source && NODE_MAP[source.type]?.outputChannels;
-          const channel = channels?.find((item) => item.id === (input?.channel ?? channels[0].id));
+          const channels = source ? nodeOutputChannels(source, oscStore.entries) : [];
+          const channel = channels.find((item) => item.id === (input?.channel ?? channels[0]?.id));
           const autoLabel = channel ? `${NODE_MAP[node.type]?.label ?? node.type} · ${channel.label}` : undefined;
           return (
             <GraphNodeCard

@@ -1,5 +1,7 @@
 import { applyParamMetadata } from "./paramMetadata";
-import type { Connection, Graph, NodeDef, PropDef } from "./types";
+import { oscHubChannels } from "./oscChannels";
+import type { OscEntry } from "./stores";
+import type { Connection, Graph, GraphNode, NodeDef, OutputChannelDef, PropDef } from "./types";
 
 const n = (name: string, def: number, min = -1000, max = 1000, step = 1, unit?: string): PropDef => ({
   name,
@@ -201,6 +203,20 @@ export const NODE_DEFS: NodeDef[] = [
       n("smooth", 0.05, 0, 1, 0.01, "с"),
       n("fallback", 0, -10000, 10000, 0.1),
       bool("clamp", false),
+    ],
+    accent: "grey",
+  },
+  {
+    type: "OSC Hub",
+    label: "Bitwig / OSC",
+    family: "streams",
+    icon: "activity",
+    shape: "circle",
+    outputs: "number",
+    description: "Многоканальная карточка выходов из Bitwig Studio и OSC. Добавляйте нужные живые параметры — карточка сама расширится под каждый выход.",
+    props: [
+      { name: "channels", type: "text", default: "", hidden: true },
+      n("smooth", 0, 0, 1, 0.01, "с"),
     ],
     accent: "grey",
   },
@@ -659,11 +675,23 @@ export function adjacentConnectionProperty(graph: Graph, connection: Connection,
   return available[(index + direction + available.length) % available.length].name;
 }
 
+export function isMultiOutputNode(type: string): boolean {
+  return type === "Audio Analysis" || type === "OSC Hub";
+}
+
+export function nodeOutputChannels(
+  node: Pick<GraphNode, "type" | "props">,
+  oscEntries?: Map<string, Pick<OscEntry, "text">>
+): OutputChannelDef[] {
+  if (node.type === "OSC Hub") return oscHubChannels(node, oscEntries);
+  return NODE_MAP[node.type]?.outputChannels ?? [];
+}
+
 /** Cycle source channels independently of target properties. */
 export function adjacentOutputChannel(graph: Graph, connection: Connection, direction: -1 | 1): string | null {
   const from = graph.nodes.find((node) => node.id === connection.from);
-  const channels = from ? NODE_MAP[from.type]?.outputChannels : undefined;
-  if (!channels?.length) return null;
+  const channels = from ? nodeOutputChannels(from) : [];
+  if (!channels.length) return null;
   const index = Math.max(0, channels.findIndex((channel) => channel.id === (connection.channel ?? channels[0].id)));
   return channels[(index + direction + channels.length) % channels.length].id;
 }

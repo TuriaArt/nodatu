@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import { GraphEvaluator } from "./engine";
+import { nodeBox } from "../components/GraphEditor";
 import { defaultProps } from "./nodes";
-import { oscStore, readOscValue } from "./stores";
+import { formatOscChannels, isNumericOscEntry, parseOscChannels, resolveOscChannelLabel } from "./oscChannels";
+import { readGraph } from "./projectImport";
+import { clearOscActivity, getOscText, isOscEntryActive, oscStore, readOscValue, sendTestOsc } from "./stores";
 import type { Graph, GraphNode } from "./types";
 
 const node = (id: string, type: string, props = {}): GraphNode => ({
@@ -29,6 +32,7 @@ function evalRadius(oscProps: Record<string, unknown>, t = 0, evaluator = new Gr
 describe("OSC store and graph evaluation", () => {
   beforeEach(() => {
     oscStore.entries.clear();
+    clearOscActivity();
     oscStore.totalMessages = 0;
   });
 
@@ -89,5 +93,92 @@ describe("OSC store and graph evaluation", () => {
     expect(mid).toBeLessThan(100);
     const later = evalRadius({ address: "/tempo", smooth: 0.2 }, 0.25, evaluator);
     expect(later).toBeGreaterThan(mid);
+  });
+
+  it("parses, formats, filters, and labels Bitwig OSC Hub channels with live names", () => {
+    expect(parseOscChannels("macro/1, /tempo\n/macro/1\n  ")).toEqual(["/macro/1", "/tempo"]);
+    expect(formatOscChannels(["macro/1", "/tempo", "/macro/1"])).toBe("/macro/1\n/tempo");
+
+    oscStore.entries.set("/macro/1/name", {
+      address: "/macro/1/name",
+      value: 0,
+      values: [],
+      text: "Mod",
+      updatedMs: 1,
+      count: 1,
+    });
+    oscStore.entries.set("/track/1/name", {
+      address: "/track/1/name",
+      value: 0,
+      values: [],
+      text: "Inst 1",
+      updatedMs: 1,
+      count: 1,
+    });
+    oscStore.entries.set("/macro/1", {
+      address: "/macro/1",
+      value: 0.45,
+      values: [0.45],
+      text: null,
+      updatedMs: 1,
+      count: 1,
+    });
+
+    expect(isNumericOscEntry(oscStore.entries.get("/macro/1/name")!)).toBe(false);
+    expect(isNumericOscEntry(oscStore.entries.get("/macro/1")!)).toBe(true);
+    expect(resolveOscChannelLabel("/macro/1", oscStore.entries)).toBe("Mod");
+    expect(resolveOscChannelLabel("/macro/2", oscStore.entries)).toBe("Макрос 2");
+    expect(resolveOscChannelLabel("/track/1/vu", oscStore.entries)).toBe("Inst 1 · VU");
+    expect(resolveOscChannelLabel("/beat/phase", oscStore.entries)).toBe("Пульс");
+    expect(resolveOscChannelLabel("/custom/lfo", oscStore.entries)).toBe("custom/lfo");
+    expect(getOscText("/macro/1/name")).toBe("Mod");
+  });
+
+  it("tracks OSC entry activity across changes", async () => {
+    await sendTestOsc("/macro/1", 0.2);
+    expect(isOscEntryActive("/macro/1")).toBe(false);
+    await sendTestOsc("/macro/1", 0.7);
+    expect(isOscEntryActive("/macro/1")).toBe(true);
+  });
+
+  it("evaluates multiple independent OSC Hub channels and scales card height dynamically", () => {
+    oscStore.entries.set("/macro/1", {
+      address: "/macro/1",
+      value: 0.5,
+      values: [0.5],
+      text: null,
+      updatedMs: 1,
+      count: 1,
+    });
+    oscStore.entries.set("/tempo", {
+      address: "/tempo",
+      value: 128,
+      values: [128],
+      text: null,
+      updatedMs: 1,
+      count: 1,
+    });
+
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "" } }).h).toBe(76);
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "/a\n/b\n/c" } }).h).toBe(38 + 3 * 24 + 8);
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: Array.from({ length: 10 }, (_, i) => `/p/${i}`).join("\n") } }).h).toBe(38 + 10 * 24 + 8);
+
+    const g: Graph = {
+      nodes: [
+        node("hub", "OSC Hub", { channels: "/macro/1\n/tempo", smooth: 0 }),
+        node("circle", "Circle"),
+      ],
+      connections: [
+        { id: "w1", from: "hub", to: "circle", property: "radius", channel: "/macro/1" },
+        { id: "w2", from: "hub", to: "circle", property: "x", channel: "/tempo" },
+      ],
+    };
+    const fig = new GraphEvaluator().evaluate(g, frame)[0];
+    if (fig?.kind !== "shape") throw new Error("Circle missing");
+    expect(fig.size).toBe(0.5);
+    expect(fig.x).toBe(128);
+
+    const imported = readGraph(g, false);
+    expect(imported.ok).toBe(true);
   });
 });

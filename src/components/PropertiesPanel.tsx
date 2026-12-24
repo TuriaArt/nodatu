@@ -10,9 +10,13 @@ import { rotationLabel } from "../lib/propertyLabels";
 import { fileAudioStatus, subscribeFileAudio, unlockFileAudio } from "../lib/audioFiles";
 import {
   getOscEntries,
+  getOscEntryLastChanged,
+  getOscText,
   isLiveDeviceId,
   isNativeAudioActive,
+  isOscEntryActive,
   listLiveAudioDevices,
+  normalizeOscAddress,
   oscStore,
   readOscValue,
   startNativeAudio,
@@ -20,6 +24,7 @@ import {
   subscribeOsc,
   type AudioDeviceInfo,
 } from "../lib/stores";
+import { formatOscChannels, isNumericOscEntry, parseOscChannels, resolveOscChannelLabel } from "../lib/oscChannels";
 import { isTauri } from "../lib/tauriBridge";
 import { bindAudioAnalyzer, bindAudioMeter, bindLiveValue } from "../lib/liveInspection";
 import { isLocalMedia } from "../lib/mediaAssets";
@@ -257,6 +262,239 @@ function OscLiveInspector({
             {preset}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function OscHubInspector({
+  channelsRaw,
+  onChangeChannels,
+}: {
+  channelsRaw: string;
+  onChangeChannels: (nextRaw: string) => void;
+}) {
+  const [tick, setTick] = useState(0);
+  const [filterMode, setFilterMode] = useState<"auto" | "active" | "all">("auto");
+  const [manualAddr, setManualAddr] = useState("");
+  useEffect(() => subscribeOsc(() => setTick((v) => v + 1)), []);
+  void tick;
+
+  const nowMs = Date.now();
+  const selected = parseOscChannels(channelsRaw);
+  const selectedSet = new Set(selected);
+  const deviceName = getOscText("/device/name");
+  const numericEntries = getOscEntries().filter(isNumericOscEntry);
+  const activeNumeric = numericEntries.filter((entry) => isOscEntryActive(entry.address, nowMs));
+  const unselectedNumeric = numericEntries.filter((entry) => !selectedSet.has(entry.address));
+  const unselectedActive = unselectedNumeric
+    .filter((entry) => isOscEntryActive(entry.address, nowMs))
+    .sort((a, b) => getOscEntryLastChanged(b.address) - getOscEntryLastChanged(a.address));
+
+  const effectiveMode: "active" | "all" =
+    filterMode === "auto" ? (activeNumeric.length > 0 ? "active" : "all") : filterMode;
+
+  const visibleAvailable = (effectiveMode === "active" ? unselectedActive : unselectedNumeric).slice().sort((a, b) => {
+    const aActive = isOscEntryActive(a.address, nowMs);
+    const bActive = isOscEntryActive(b.address, nowMs);
+    if (aActive !== bActive) return aActive ? -1 : 1;
+    if (aActive && bActive) return getOscEntryLastChanged(b.address) - getOscEntryLastChanged(a.address);
+    return a.address.localeCompare(b.address);
+  });
+
+  const addChannel = (address: string) => {
+    const norm = normalizeOscAddress(address);
+    if (!norm || selectedSet.has(norm)) return;
+    onChangeChannels(formatOscChannels([...selected, norm]));
+  };
+
+  const removeChannel = (address: string) => {
+    onChangeChannels(formatOscChannels(selected.filter((item) => item !== address)));
+  };
+
+  const addAllActive = () => {
+    const additions = unselectedActive.slice(0, 8).map((entry) => entry.address);
+    if (!additions.length) return;
+    onChangeChannels(formatOscChannels([...selected, ...additions]));
+  };
+
+  const formatVal = (val: number | null) => {
+    if (val === null) return "—";
+    if (Math.abs(val) >= 100) return String(Math.round(val * 10) / 10);
+    return String(Number(val.toFixed(3)));
+  };
+
+  return (
+    <div className="space-y-2.5 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/70" data-osc-hub-inspector>
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={oscStore.running ? "font-mono text-[10px] text-[var(--accent)]" : "font-mono text-[10px] text-white/45"}>
+            {oscStore.running ? `${oscStore.host}:${oscStore.port}` : "OSC выключен"}
+          </span>
+          {deviceName && (
+            <span className="truncate rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-white/75" title={`Активное устройство Bitwig: ${deviceName}`}>
+              {deviceName}
+            </span>
+          )}
+        </span>
+        {!oscStore.running && (
+          <button
+            type="button"
+            onClick={() => void startOsc().catch(() => undefined)}
+            className="shrink-0 rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] text-white/85 hover:bg-white/[0.12]"
+          >
+            Включить :{oscStore.port}
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-white/45">
+          <span>Выходы карточки ({selected.length})</span>
+        </div>
+        {selected.length === 0 ? (
+          <div className="rounded border border-dashed border-white/10 bg-white/[0.02] px-2 py-2 text-[10px] leading-snug text-white/45">
+            Пока нет выходов. Нажмите <b>+</b> рядом с параметрами ниже — карточка расширится автоматически.
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {selected.map((address) => {
+              const label = resolveOscChannelLabel(address, oscStore.entries);
+              const val = readOscValue(address, 0);
+              const active = isOscEntryActive(address, nowMs);
+              const barPct = val !== null && val >= 0 && val <= 1 ? val * 100 : null;
+              return (
+                <div key={address} data-osc-selected={address} className="rounded border border-white/10 bg-white/[0.03] px-2 py-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/25"}`} />
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-white/90" title={address}>{label}</span>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/75">{formatVal(val)}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeChannel(address)}
+                      aria-label={`Убрать выход ${label}`}
+                      title={`Убрать ${address}`}
+                      className="grid h-4 w-4 shrink-0 place-items-center rounded text-white/45 hover:bg-white/10 hover:text-[#ff9b9b]"
+                    >
+                      <Icon name="close" size={10} />
+                    </button>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2">
+                    <span className="truncate font-mono text-[9px] text-white/35">{address}</span>
+                    {barPct !== null && (
+                      <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+                        <span className="block h-full bg-[var(--accent)]" style={{ width: `${barPct}%` }} />
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-1.5 border-t border-white/[0.07] pt-2">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setFilterMode("active")}
+              className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
+                effectiveMode === "active"
+                  ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.12] text-[var(--accent)]"
+                  : "border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08]"
+              }`}
+            >
+              ● Активные ({activeNumeric.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode("all")}
+              className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
+                effectiveMode === "all"
+                  ? "border-white/30 bg-white/[0.12] text-white/90"
+                  : "border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08]"
+              }`}
+            >
+              Все ({numericEntries.length})
+            </button>
+          </div>
+          {unselectedActive.length > 0 && (
+            <button
+              type="button"
+              onClick={addAllActive}
+              className="rounded border border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--accent)]/[0.16]"
+              title="Добавить до 8 недавно изменившихся параметров"
+            >
+              + Все активные
+            </button>
+          )}
+        </div>
+
+        <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+          {visibleAvailable.length === 0 ? (
+            <div className="rounded border border-white/[0.07] bg-white/[0.02] px-2 py-2 text-[10px] leading-snug text-white/45">
+              {numericEntries.length === 0
+                ? "Числовые OSC-параметры ещё не приходили. Запустите воспроизведение или нажмите Send Ping & Snapshot в Bitwig."
+                : effectiveMode === "active"
+                  ? "Покрутите параметр в Bitwig или переключитесь на «Все»."
+                  : "Все доступные параметры уже добавлены на карточку."}
+            </div>
+          ) : (
+            visibleAvailable.map((entry) => {
+              const label = resolveOscChannelLabel(entry.address, oscStore.entries);
+              const active = isOscEntryActive(entry.address, nowMs);
+              return (
+                <div key={entry.address} className="flex items-center gap-1.5 rounded border border-white/[0.07] bg-white/[0.02] px-2 py-1 hover:bg-white/[0.05]">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/20"}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] text-white/85">{label}</div>
+                    <div className="truncate font-mono text-[9px] text-white/35">{entry.address}</div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/60">{formatVal(entry.value)}</span>
+                  <button
+                    type="button"
+                    data-osc-add={entry.address}
+                    onClick={() => addChannel(entry.address)}
+                    aria-label={`Добавить выход ${label}`}
+                    title={`Добавить ${entry.address}`}
+                    className="grid h-5 w-5 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-white/85 hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/[0.15] hover:text-[var(--accent)]"
+                  >
+                    <Icon name="plus" size={11} />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <form
+          className="flex items-center gap-1 pt-0.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!manualAddr.trim()) return;
+            addChannel(manualAddr);
+            setManualAddr("");
+          }}
+        >
+          <input
+            type="text"
+            value={manualAddr}
+            onChange={(event) => setManualAddr(event.target.value)}
+            placeholder="/адрес вручную..."
+            aria-label="Добавить OSC-адрес вручную"
+            className="min-w-0 flex-1 rounded border border-white/15 bg-[#171c19] px-2 py-1 font-mono text-[10px] text-white/85 placeholder:text-white/30"
+          />
+          <button
+            type="submit"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/[0.14]"
+            aria-label="Добавить введённый OSC-адрес"
+            title="Добавить адрес"
+          >
+            <Icon name="plus" size={11} />
+          </button>
+        </form>
       </div>
     </div>
   );
@@ -601,6 +839,12 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           address={typeof node.props.address === "string" ? node.props.address : "/tempo"}
           argIndex={typeof node.props.argIndex === "number" ? node.props.argIndex : 0}
           onSelectAddress={(next) => onUpdate(node.id, "address", next)}
+        />
+      )}
+      {node.type === "OSC Hub" && (
+        <OscHubInspector
+          channelsRaw={typeof node.props.channels === "string" ? node.props.channels : ""}
+          onChangeChannels={(nextRaw) => onUpdate(node.id, "channels", nextRaw)}
         />
       )}
       {node.type === "Audio Analysis" && <>

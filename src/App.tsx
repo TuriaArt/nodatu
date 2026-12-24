@@ -31,7 +31,9 @@ import { AudioModal } from "./components/AudioInputModal";
 import { OscModal } from "./components/OscModal";
 import { DEFAULT_RENDER, INITIAL_GRAPH } from "./lib/initialGraph";
 import type { Template } from "./lib/initialGraph";
-import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps } from "./lib/nodes";
+import { NODE_MAP, adjacentConnectionProperty, adjacentOutputChannel, availableConnectionProps, compatibleProps, defaultProps, isMultiOutputNode, nodeOutputChannels } from "./lib/nodes";
+import { parseOscChannels } from "./lib/oscChannels";
+import { oscStore } from "./lib/stores";
 import { nodeSuggestions } from "./lib/nodeSuggestions";
 import { insertIntoWire, recordWireInsertion } from "./lib/wireInsertion";
 import { replaceGraphNode } from "./lib/nodeReplacement";
@@ -509,12 +511,14 @@ export default function App() {
     const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
     const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
     if (!prop) return null;
+    const channels = nodeOutputChannels(from);
+    if (isMultiOutputNode(from.type) && !channels.length) return null;
     return {
       id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       from: from.id,
       to: to.id,
       property: prop.name,
-      ...(NODE_MAP[from.type]?.outputChannels?.length ? { channel: NODE_MAP[from.type].outputChannels!.some((item) => item.id === channel) ? channel : NODE_MAP[from.type].outputChannels![0].id } : {}),
+      ...(channels.length ? { channel: channels.some((item) => item.id === channel) ? channel : channels[0].id } : {}),
       accent: NODE_MAP[from.type]?.outputs === "figure" ? "scene" : undefined,
     };
   };
@@ -646,7 +650,7 @@ export default function App() {
     const connection = graph.connections.find((item) => item.id === id);
     const from = connection && graph.nodes.find((node) => node.id === connection.from);
     const target = connection && graph.nodes.find((node) => node.id === connection.to);
-    const output = from && NODE_MAP[from.type]?.outputChannels?.find((item) => item.id === channel);
+    const output = from && nodeOutputChannels(from).find((item) => item.id === channel);
     const input = target && NODE_MAP[target.type]?.props.find((item) => item.name === connection?.property);
     if (!connection || !output || !input || output.type !== input.type || connection.channel === channel) return;
     commit({ ...graph, connections: graph.connections.map((item) => item.id === id ? { ...item, channel } : item) });
@@ -664,6 +668,8 @@ export default function App() {
   };
 
   const updateNodeProp = (nodeId: string, name: string, value: PropValue) => {
+    const target = graph.nodes.find((node) => node.id === nodeId);
+    const allowed = target?.type === "OSC Hub" && name === "channels" ? new Set(parseOscChannels(value)) : null;
     commit({
       ...graph,
       nodes: graph.nodes.map((node) => {
@@ -671,6 +677,9 @@ export default function App() {
         const props = { ...node.props, [name]: value };
         return { ...node, props };
       }),
+      ...(allowed ? {
+        connections: graph.connections.filter((connection) => connection.from !== nodeId || !connection.channel || allowed.has(connection.channel)),
+      } : {}),
     });
   };
 
@@ -1076,11 +1085,12 @@ export default function App() {
       .filter((connection) => connection.to === inspected.id)
       .map((connection) => {
         const from = graph.nodes.find((node) => node.id === connection.from);
+        const channels = from ? nodeOutputChannels(from, oscStore.entries) : [];
         return {
           property: connection.property,
           connectionId: connection.id,
           fromLabel: from ? NODE_MAP[from.type]?.label ?? from.type : "node",
-          channelLabel: from && NODE_MAP[from.type]?.outputChannels?.find((channel) => channel.id === (connection.channel ?? NODE_MAP[from.type].outputChannels?.[0]?.id))?.label,
+          channelLabel: channels.find((channel) => channel.id === (connection.channel ?? channels[0]?.id))?.label,
           previousChannel: adjacentOutputChannel(graph, connection, -1),
           nextChannel: adjacentOutputChannel(graph, connection, 1),
           previous: adjacentConnectionProperty(graph, connection, -1),

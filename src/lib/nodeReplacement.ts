@@ -1,4 +1,4 @@
-import { NODE_MAP } from "./nodes";
+import { NODE_MAP, nodeOutputChannels } from "./nodes";
 import type { Graph, GraphNode, NodeDef } from "./types";
 
 /** Prefer matching output and at least one input type; preserve library order within each tier. */
@@ -31,8 +31,8 @@ export function replaceGraphNode(graph: Graph, oldId: string, replacement: Graph
     if (!outputMatches || !inputMatches || !sourceType || !targetProp || sourceType !== targetProp.type) { detached++; return []; }
     if (connection.from !== oldId) return [{ ...connection, from, to }];
     const { channel: oldChannel, ...rest } = connection;
-    const channels = after.outputChannels;
-    const channel = channels?.find((item) => item.id === oldChannel)?.id ?? channels?.[0]?.id;
+    const channels = source ? nodeOutputChannels(source) : [];
+    const channel = channels.find((item) => item.id === oldChannel)?.id ?? channels[0]?.id;
     return [{ ...rest, from, to, ...(channel ? { channel } : {}) }];
   });
   return { graph: { ...graph, nodes, connections, ...(graph.frames ? { frames: graph.frames.map((frame) => ({ ...frame, nodeIds: frame.nodeIds.map((id) => id === oldId ? replacement.id : id) })) } : {}) }, detached };

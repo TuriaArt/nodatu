@@ -2,6 +2,7 @@ import { displacePixels, maskPixels, softBloomHighlights } from "./effectPixels"
 import { imagePlacement } from "./imageFit";
 import type { ImageFitMode } from "./imageFit";
 import { NODE_MAP } from "./nodes";
+import { parseOscChannels } from "./oscChannels";
 import type { Connection, Graph, GraphNode } from "./types";
 import { isLiveDeviceId, liveAudioLevel, liveAudioSnapshot, midiStore, readOscValue } from "./stores";
 import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
@@ -497,6 +498,7 @@ export class GraphEvaluator {
   private particles = new Map<string, ParticleState>();
   private audioEnvelope = new Map<string, EnvelopeState>();
   private oscEnvelope = new Map<string, EnvelopeState>();
+  private oscHubEnvelope = new Map<string, EnvelopeState>();
   private remapEnvelope = new Map<string, EnvelopeState>();
   private analyzerStates = new Map<string, AnalyzerState>();
   private analyzerValues = new Map<string, AnalyzerValues>();
@@ -514,6 +516,10 @@ export class GraphEvaluator {
     for (const id of this.particles.keys()) if (this.byId.get(id)?.type !== "Particles" || this.byId.get(id)?.bypassed) this.particles.delete(id);
     for (const id of this.audioEnvelope.keys()) if (this.byId.get(id)?.type !== "Audio") this.audioEnvelope.delete(id);
     for (const id of this.oscEnvelope.keys()) if (this.byId.get(id)?.type !== "OSC") this.oscEnvelope.delete(id);
+    for (const key of this.oscHubEnvelope.keys()) {
+      const nodeId = key.split(":")[0];
+      if (this.byId.get(nodeId)?.type !== "OSC Hub") this.oscHubEnvelope.delete(key);
+    }
     for (const id of this.remapEnvelope.keys()) if (this.byId.get(id)?.type !== "Remap") this.remapEnvelope.delete(id);
     for (const id of this.analyzerStates.keys()) if (this.byId.get(id)?.type !== "Audio Analysis") this.analyzerStates.delete(id);
     this.order = new Map(graph.nodes.map((n, i) => [n.id, i]));
@@ -547,8 +553,25 @@ export class GraphEvaluator {
   }
 
   private evalChannel(id: string, channel?: string): StreamValue {
+    const node = this.byId.get(id);
+    if (node?.type === "OSC Hub") {
+      const channels = parseOscChannels(node.props.channels);
+      const addr = channel && channels.includes(channel) ? channel : (channel ?? channels[0]);
+      if (!addr) return { type: "number", value: 0 };
+      const raw = readOscValue(addr, 0) ?? 0;
+      const p = this.props(node);
+      const smooth = Math.max(0, num(p.smooth, 0));
+      const key = `${id}:${addr}`;
+      if (smooth > 0) {
+        const state = smoothEnvelope(raw, this.frame.time, this.oscHubEnvelope.get(key), smooth, smooth);
+        this.oscHubEnvelope.set(key, state);
+        return { type: "number", value: state.value };
+      }
+      this.oscHubEnvelope.set(key, { value: raw, time: this.frame.time });
+      return { type: "number", value: raw };
+    }
     const value = this.evalNode(id);
-    const def = NODE_MAP[this.byId.get(id)?.type ?? ""];
+    const def = NODE_MAP[node?.type ?? ""];
     if (!def?.outputChannels?.length) return value;
     const name = channel ?? def.outputChannels[0].id;
     const values = this.analyzerValues.get(id);
@@ -715,6 +738,11 @@ export class GraphEvaluator {
         }
         this.oscEnvelope.set(node.id, { value: target, time: t });
         return { type: "number", value: target };
+      }
+      case "OSC Hub": {
+        const first = parseOscChannels(node.props.channels)[0];
+        if (!first) return { type: "number", value: 0 };
+        return { type: "number", value: readOscValue(first, 0) ?? 0 };
       }
       case "Text":
         return { type: "text", value: str(p.value) };
