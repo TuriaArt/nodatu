@@ -1,3 +1,5 @@
+mod audio;
+
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const PREVIEW_LABEL: &str = "preview";
@@ -67,7 +69,11 @@ pub fn run() {
             open_preview_window,
             close_preview_window,
             is_preview_window_open,
-            toggle_preview_fullscreen
+            toggle_preview_fullscreen,
+            audio::list_audio_devices,
+            audio::start_audio_capture,
+            audio::stop_audio_capture,
+            audio::get_audio_snapshots
         ])
         .run(tauri::generate_context!())
         .expect("error while running NodaTU");

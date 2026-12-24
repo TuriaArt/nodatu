@@ -6,7 +6,12 @@ import { liveAudioLevel, liveAudioSnapshot } from "./stores";
 import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import type { Graph, GraphNode } from "./types";
 
-vi.mock("./stores", () => ({ liveAudioLevel: vi.fn(), liveAudioSnapshot: vi.fn(), midiStore: { values: new Map() } }));
+vi.mock("./stores", () => ({
+  isLiveDeviceId: (v: unknown) => typeof v === "string" && (v.startsWith("system:") || v.startsWith("mic:")),
+  liveAudioLevel: vi.fn(),
+  liveAudioSnapshot: vi.fn(),
+  midiStore: { values: new Map() },
+}));
 vi.mock("./audioFiles", () => ({ fileAudioLevel: vi.fn(), fileAudioSnapshot: vi.fn() }));
 const node = (id: string, type: string, props = {}): GraphNode => ({ id, type, x: 0, y: 0, shape: "circle", props: { ...defaultProps(type), ...props } });
 const frame = { time: 0, width: 800, height: 600, pointer: { x: 0, y: 0 }, playing: true };

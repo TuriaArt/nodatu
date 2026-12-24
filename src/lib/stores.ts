@@ -1,9 +1,30 @@
 import { AudioSnapshotReader, type AudioSnapshot } from "./audioSnapshot";
 import { frequencyLevel } from "./audioAnalysis";
+import { isTauri, tauriInvoke } from "./tauriBridge";
 
 /* Shared live-input state read by the render engine (Audio and MIDI CC nodes). */
 
 export type AudioInputSource = "microphone" | "system";
+
+export interface AudioDeviceInfo {
+  id: string;
+  label: string;
+  kind: AudioInputSource;
+  isDefault: boolean;
+}
+
+export interface LiveAudioSourceState {
+  id: string;
+  label: string;
+  kind: AudioInputSource;
+  sampleRate: number;
+  fftSize: number;
+  rms: number;
+  level: number;
+  bands: number[];
+  frequencyData: Uint8Array<ArrayBuffer>;
+  error?: string | null;
+}
 
 export const audioStore = {
   level: 0,
@@ -13,6 +34,11 @@ export const audioStore = {
   label: "",
   error: "",
 };
+
+const nativeSources = new Map<string, LiveAudioSourceState>();
+let nativePollTimer = 0;
+let nativePollInFlight = false;
+let legacyActiveNativeId: string | null = null;
 
 const snapshotReader = new AudioSnapshotReader();
 let audioContext: AudioContext | null = null;
@@ -29,6 +55,161 @@ export function subscribeAudio(listener: () => void): () => void {
 }
 
 const publishAudio = () => audioListeners.forEach((listener) => listener());
+
+export function isLiveDeviceId(value: unknown): value is string {
+  return typeof value === "string" && (value.startsWith("system:") || value.startsWith("mic:"));
+}
+
+export async function listLiveAudioDevices(): Promise<AudioDeviceInfo[]> {
+  if (isTauri()) {
+    try {
+      return await tauriInvoke<AudioDeviceInfo[]>("list_audio_devices");
+    } catch {
+      return [];
+    }
+  }
+  return [
+    { id: "system:default", label: "Системный звук (браузер)", kind: "system", isDefault: true },
+    { id: "mic:default", label: "Микрофон (браузер)", kind: "microphone", isDefault: true },
+  ];
+}
+
+export function getNativeAudioSources(): LiveAudioSourceState[] {
+  return Array.from(nativeSources.values());
+}
+
+export function isNativeAudioActive(deviceId: string): boolean {
+  return nativeSources.has(deviceId);
+}
+
+function syncLegacyStoreFromNative() {
+  if (audioStream) return;
+  const preferred =
+    (legacyActiveNativeId && nativeSources.get(legacyActiveNativeId)) ||
+    Array.from(nativeSources.values()).find((s) => s.kind === "system") ||
+    Array.from(nativeSources.values())[0];
+
+  if (!preferred) {
+    if (audioStore.enabled) {
+      audioStore.enabled = false;
+      audioStore.source = null;
+      audioStore.label = "";
+      audioStore.level = 0;
+      audioStore.bands.fill(0);
+    }
+    return;
+  }
+
+  audioStore.enabled = true;
+  audioStore.source = preferred.kind;
+  audioStore.label = preferred.label;
+  audioStore.level = preferred.level;
+  for (let i = 0; i < audioStore.bands.length; i += 1) {
+    audioStore.bands[i] = preferred.bands[i] ?? 0;
+  }
+}
+
+function ensureNativePollLoop() {
+  if (!isTauri() || nativePollTimer) return;
+  nativePollTimer = window.setInterval(async () => {
+    if (nativePollInFlight || nativeSources.size === 0) return;
+    nativePollInFlight = true;
+    try {
+      const payloads = await tauriInvoke<
+        Array<{
+          id: string;
+          label: string;
+          kind: AudioInputSource;
+          sampleRate: number;
+          fftSize: number;
+          rms: number;
+          level: number;
+          bands: number[];
+          frequencyData: number[];
+          error?: string | null;
+        }>
+      >("get_audio_snapshots");
+
+      const seen = new Set<string>();
+      for (const item of payloads) {
+        seen.add(item.id);
+        nativeSources.set(item.id, {
+          id: item.id,
+          label: item.label,
+          kind: item.kind,
+          sampleRate: item.sampleRate,
+          fftSize: item.fftSize,
+          rms: item.rms,
+          level: item.level,
+          bands: item.bands,
+          frequencyData: new Uint8Array(item.frequencyData),
+          error: item.error ?? null,
+        });
+      }
+      for (const id of Array.from(nativeSources.keys())) {
+        if (!seen.has(id)) nativeSources.delete(id);
+      }
+      syncLegacyStoreFromNative();
+      publishAudio();
+      if (nativeSources.size === 0) stopNativePollLoop();
+    } catch {
+      // Keep polling gently on transient IPC errors.
+    } finally {
+      nativePollInFlight = false;
+    }
+  }, 33);
+}
+
+function stopNativePollLoop() {
+  if (nativePollTimer) {
+    window.clearInterval(nativePollTimer);
+    nativePollTimer = 0;
+  }
+}
+
+export async function startNativeAudio(deviceId: string): Promise<AudioDeviceInfo> {
+  if (!isTauri()) {
+    const kind: AudioInputSource = deviceId.startsWith("system:") ? "system" : "microphone";
+    await enableAudio(kind);
+    return { id: deviceId, label: audioStore.label || kind, kind, isDefault: true };
+  }
+  const info = await tauriInvoke<AudioDeviceInfo>("start_audio_capture", { deviceId });
+  if (!nativeSources.has(info.id)) {
+    nativeSources.set(info.id, {
+      id: info.id,
+      label: info.label,
+      kind: info.kind,
+      sampleRate: 48000,
+      fftSize: 2048,
+      rms: 0,
+      level: 0,
+      bands: Array(40).fill(0),
+      frequencyData: new Uint8Array(1024),
+      error: null,
+    });
+  }
+  syncLegacyStoreFromNative();
+  ensureNativePollLoop();
+  publishAudio();
+  return info;
+}
+
+export async function stopNativeAudio(deviceId: string): Promise<void> {
+  if (!isTauri()) {
+    disableAudio();
+    return;
+  }
+  nativeSources.delete(deviceId);
+  if (legacyActiveNativeId === deviceId) legacyActiveNativeId = null;
+  try {
+    await tauriInvoke("stop_audio_capture", { deviceId });
+  } catch {
+    // Ignore stop error if already stopped
+  }
+  if (nativeSources.size === 0) stopNativePollLoop();
+  syncLegacyStoreFromNative();
+  publishAudio();
+}
 
 function releaseAudio() {
   const oldStream = audioStream;
@@ -51,6 +232,23 @@ function releaseAudio() {
 }
 
 export async function enableAudio(input: AudioInputSource = "microphone"): Promise<void> {
+  if (isTauri()) {
+    const deviceId = input === "system" ? "system:default" : "mic:default";
+    audioStore.error = "";
+    try {
+      const info = await startNativeAudio(deviceId);
+      legacyActiveNativeId = info.id;
+      syncLegacyStoreFromNative();
+      publishAudio();
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось подключить аудиовход.";
+      audioStore.error = message;
+      publishAudio();
+      throw new Error(message);
+    }
+  }
+
   if (audioStore.enabled && audioStore.source === input) return;
   const request = ++audioRequest;
   audioStore.error = "";
@@ -140,11 +338,39 @@ export async function enableAudio(input: AudioInputSource = "microphone"): Promi
   }
 }
 
-export function liveAudioSnapshot(): AudioSnapshot | null {
-  return audioStore.enabled && analysisAnalyserNode && audioContext?.state === "running" ? snapshotReader.read(analysisAnalyserNode, audioContext.sampleRate) : null;
+function resolveNativeSource(sourceId?: string): LiveAudioSourceState | null {
+  if (sourceId && isLiveDeviceId(sourceId)) {
+    return nativeSources.get(sourceId) ?? null;
+  }
+  if (nativeSources.size === 0) return null;
+  if (legacyActiveNativeId && nativeSources.has(legacyActiveNativeId)) {
+    return nativeSources.get(legacyActiveNativeId) ?? null;
+  }
+  return Array.from(nativeSources.values()).find((s) => s.kind === "system") ?? Array.from(nativeSources.values())[0] ?? null;
 }
 
-export function liveAudioLevel(minHz: number, maxHz: number): number {
+export function liveAudioSnapshot(sourceId?: string): AudioSnapshot | null {
+  const native = resolveNativeSource(sourceId);
+  if (native) {
+    return {
+      frequencyData: native.frequencyData,
+      sampleRate: native.sampleRate,
+      fftSize: native.fftSize,
+      rms: native.rms,
+    };
+  }
+  if (sourceId && isLiveDeviceId(sourceId)) return null;
+  return audioStore.enabled && analysisAnalyserNode && audioContext?.state === "running"
+    ? snapshotReader.read(analysisAnalyserNode, audioContext.sampleRate)
+    : null;
+}
+
+export function liveAudioLevel(minHz: number, maxHz: number, sourceId?: string): number {
+  const native = resolveNativeSource(sourceId);
+  if (native) {
+    return frequencyLevel(native.frequencyData, native.sampleRate, native.fftSize, minHz, maxHz);
+  }
+  if (sourceId && isLiveDeviceId(sourceId)) return 0;
   if (!audioStore.enabled || !analyserNode || !audioContext || audioContext.state !== "running") return 0;
   const data = new Uint8Array(analyserNode.frequencyBinCount);
   analyserNode.getByteFrequencyData(data);
@@ -152,8 +378,12 @@ export function liveAudioLevel(minHz: number, maxHz: number): number {
 }
 
 export function disableAudio(): void {
+  if (isTauri() && legacyActiveNativeId) {
+    void stopNativeAudio(legacyActiveNativeId);
+  }
   audioRequest += 1;
   releaseAudio();
+  syncLegacyStoreFromNative();
   audioStore.error = "";
   publishAudio();
 }

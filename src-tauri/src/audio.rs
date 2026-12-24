@@ -1,0 +1,507 @@
+use std::collections::{HashMap, VecDeque};
+use std::f32::consts::PI;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::thread;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{Device, SampleFormat, StreamConfig};
+use serde::Serialize;
+
+const FFT_SIZE: usize = 2048;
+const SPECTRUM_BINS: usize = FFT_SIZE / 2;
+const BAND_COUNT: usize = 40;
+const MIN_DECIBELS: f32 = -100.0;
+const MAX_DECIBELS: f32 = -30.0;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDeviceInfo {
+    pub id: String,
+    pub label: String,
+    pub kind: String, // "system" | "microphone"
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveAudioSnapshot {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub sample_rate: u32,
+    pub fft_size: u32,
+    pub rms: f32,
+    pub level: f32,
+    pub bands: Vec<f32>,
+    pub frequency_data: Vec<u8>,
+    pub error: Option<String>,
+}
+
+struct SharedCapture {
+    info: AudioDeviceInfo,
+    sample_rate: u32,
+    ring: Mutex<VecDeque<f32>>,
+    error: Mutex<Option<String>>,
+    stop_flag: Arc<AtomicBool>,
+}
+
+struct AudioManager {
+    captures: Mutex<HashMap<String, Arc<SharedCapture>>>,
+}
+
+impl AudioManager {
+    fn new() -> Self {
+        Self {
+            captures: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+fn manager() -> &'static AudioManager {
+    static MANAGER: OnceLock<AudioManager> = OnceLock::new();
+    MANAGER.get_or_init(AudioManager::new)
+}
+
+fn device_name(device: &Device) -> String {
+    device
+        .name()
+        .unwrap_or_else(|_| "Неизвестное устройство".to_string())
+}
+
+fn make_id(kind: &str, name: &str) -> String {
+    format!("{kind}:{name}")
+}
+
+fn resolve_device(device_id: &str) -> Result<(Device, AudioDeviceInfo), String> {
+    let host = cpal::default_host();
+
+    if device_id == "system:default" {
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "Не найдено устройство вывода по умолчанию (WASAPI Loopback)".to_string())?;
+        let name = device_name(&device);
+        return Ok((
+            device,
+            AudioDeviceInfo {
+                id: "system:default".to_string(),
+                label: format!("Системный звук (по умолчанию: {name})"),
+                kind: "system".to_string(),
+                is_default: true,
+            },
+        ));
+    }
+
+    if device_id == "mic:default" {
+        let device = host
+            .default_input_device()
+            .ok_or_else(|| "Не найден микрофон / аудиовход по умолчанию".to_string())?;
+        let name = device_name(&device);
+        return Ok((
+            device,
+            AudioDeviceInfo {
+                id: "mic:default".to_string(),
+                label: format!("Микрофон (по умолчанию: {name})"),
+                kind: "microphone".to_string(),
+                is_default: true,
+            },
+        ));
+    }
+
+    if let Some(target_name) = device_id.strip_prefix("system:") {
+        let devices = host
+            .output_devices()
+            .map_err(|e| format!("Не удалось получить список устройств вывода: {e}"))?;
+        for device in devices {
+            let name = device_name(&device);
+            if name == target_name {
+                return Ok((
+                    device,
+                    AudioDeviceInfo {
+                        id: make_id("system", &name),
+                        label: format!("Системный звук: {name}"),
+                        kind: "system".to_string(),
+                        is_default: false,
+                    },
+                ));
+            }
+        }
+        return Err(format!("Устройство вывода не найдено: {target_name}"));
+    }
+
+    if let Some(target_name) = device_id.strip_prefix("mic:") {
+        let devices = host
+            .input_devices()
+            .map_err(|e| format!("Не удалось получить список микрофонов: {e}"))?;
+        for device in devices {
+            let name = device_name(&device);
+            if name == target_name {
+                return Ok((
+                    device,
+                    AudioDeviceInfo {
+                        id: make_id("mic", &name),
+                        label: format!("Вход: {name}"),
+                        kind: "microphone".to_string(),
+                        is_default: false,
+                    },
+                ));
+            }
+        }
+        return Err(format!("Аудиовход не найден: {target_name}"));
+    }
+
+    Err(format!("Неизвестный идентификатор аудиоустройства: {device_id}"))
+}
+
+fn push_mono_f32(ring: &Mutex<VecDeque<f32>>, data: &[f32], channels: usize) {
+    let ch = channels.max(1);
+    if let Ok(mut guard) = ring.lock() {
+        for frame in data.chunks(ch) {
+            let mut sum = 0.0f32;
+            for &sample in frame {
+                sum += sample;
+            }
+            guard.push_back(sum / frame.len().max(1) as f32);
+        }
+        while guard.len() > FFT_SIZE * 2 {
+            guard.pop_front();
+        }
+    }
+}
+
+fn push_mono_i16(ring: &Mutex<VecDeque<f32>>, data: &[i16], channels: usize) {
+    let ch = channels.max(1);
+    if let Ok(mut guard) = ring.lock() {
+        for frame in data.chunks(ch) {
+            let mut sum = 0.0f32;
+            for &sample in frame {
+                sum += sample as f32 / 32768.0;
+            }
+            guard.push_back(sum / frame.len().max(1) as f32);
+        }
+        while guard.len() > FFT_SIZE * 2 {
+            guard.pop_front();
+        }
+    }
+}
+
+fn push_mono_u16(ring: &Mutex<VecDeque<f32>>, data: &[u16], channels: usize) {
+    let ch = channels.max(1);
+    if let Ok(mut guard) = ring.lock() {
+        for frame in data.chunks(ch) {
+            let mut sum = 0.0f32;
+            for &sample in frame {
+                sum += (sample as f32 - 32768.0) / 32768.0;
+            }
+            guard.push_back(sum / frame.len().max(1) as f32);
+        }
+        while guard.len() > FFT_SIZE * 2 {
+            guard.pop_front();
+        }
+    }
+}
+
+fn compute_fft_magnitudes(samples: &[f32]) -> (Vec<u8>, f32, Vec<f32>, f32) {
+    let mut re = [0.0f32; FFT_SIZE];
+    let mut im = [0.0f32; FFT_SIZE];
+
+    let len = samples.len().min(FFT_SIZE);
+    let offset = FFT_SIZE - len;
+    let mut sq_sum = 0.0f32;
+    for i in 0..len {
+        let s = samples[samples.len() - len + i];
+        sq_sum += s * s;
+        let window = 0.5 * (1.0 - (2.0 * PI * i as f32 / (FFT_SIZE as f32 - 1.0)).cos());
+        re[offset + i] = s * window;
+    }
+    let rms = if len > 0 {
+        (sq_sum / len as f32).sqrt()
+    } else {
+        0.0
+    };
+
+    // Bit-reversal permutation
+    let mut j = 0usize;
+    for i in 1..FFT_SIZE {
+        let mut bit = FFT_SIZE >> 1;
+        while (j & bit) != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+
+    // Cooley-Tukey iterative radix-2 FFT
+    let mut size = 2usize;
+    while size <= FFT_SIZE {
+        let half = size >> 1;
+        let angle_step = -2.0 * PI / size as f32;
+        for start in (0..FFT_SIZE).step_by(size) {
+            for k in 0..half {
+                let angle = angle_step * k as f32;
+                let wr = angle.cos();
+                let wi = angle.sin();
+                let tr = wr * re[start + k + half] - wi * im[start + k + half];
+                let ti = wr * im[start + k + half] + wi * re[start + k + half];
+                re[start + k + half] = re[start + k] - tr;
+                im[start + k + half] = im[start + k] - ti;
+                re[start + k] += tr;
+                im[start + k] += ti;
+            }
+        }
+        size <<= 1;
+    }
+
+    let inv_n = 1.0 / FFT_SIZE as f32;
+    let range_db = MAX_DECIBELS - MIN_DECIBELS;
+    let mut freq_bytes = vec![0u8; SPECTRUM_BINS];
+    for i in 0..SPECTRUM_BINS {
+        let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() * inv_n;
+        let db = if mag > 1e-10 {
+            20.0 * mag.log10()
+        } else {
+            MIN_DECIBELS
+        };
+        let norm = ((db - MIN_DECIBELS) / range_db).clamp(0.0, 1.0);
+        freq_bytes[i] = (norm * 255.0).round() as u8;
+    }
+
+    let n = SPECTRUM_BINS.min(80);
+    let mut sum = 0.0f32;
+    for &b in freq_bytes.iter().take(n) {
+        sum += b as f32;
+    }
+    let level = ((sum / (n as f32 * 255.0)) * 2.4).clamp(0.0, 1.0);
+
+    let mut bands = vec![0.0f32; BAND_COUNT];
+    for i in 0..BAND_COUNT {
+        let idx = ((i as f32 / BAND_COUNT as f32).powf(1.55) * (SPECTRUM_BINS - 1) as f32) as usize;
+        bands[i] = freq_bytes[idx.min(SPECTRUM_BINS - 1)] as f32 / 255.0;
+    }
+
+    (freq_bytes, rms, bands, level)
+}
+
+#[tauri::command]
+pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    let host = cpal::default_host();
+    let mut result = Vec::new();
+
+    if let Some(default_out) = host.default_output_device() {
+        let name = device_name(&default_out);
+        result.push(AudioDeviceInfo {
+            id: "system:default".to_string(),
+            label: format!("Системный звук (по умолчанию: {name})"),
+            kind: "system".to_string(),
+            is_default: true,
+        });
+    }
+
+    if let Some(default_in) = host.default_input_device() {
+        let name = device_name(&default_in);
+        result.push(AudioDeviceInfo {
+            id: "mic:default".to_string(),
+            label: format!("Микрофон (по умолчанию: {name})"),
+            kind: "microphone".to_string(),
+            is_default: true,
+        });
+    }
+
+    if let Ok(outputs) = host.output_devices() {
+        for device in outputs {
+            let name = device_name(&device);
+            result.push(AudioDeviceInfo {
+                id: make_id("system", &name),
+                label: format!("Системный звук: {name}"),
+                kind: "system".to_string(),
+                is_default: false,
+            });
+        }
+    }
+
+    if let Ok(inputs) = host.input_devices() {
+        for device in inputs {
+            let name = device_name(&device);
+            result.push(AudioDeviceInfo {
+                id: make_id("mic", &name),
+                label: format!("Вход: {name}"),
+                kind: "microphone".to_string(),
+                is_default: false,
+            });
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn start_audio_capture(device_id: String) -> Result<AudioDeviceInfo, String> {
+    {
+        let captures = manager().captures.lock().map_err(|_| "Audio lock poisoned")?;
+        if let Some(existing) = captures.get(&device_id) {
+            if !existing.stop_flag.load(Ordering::Relaxed) {
+                return Ok(existing.info.clone());
+            }
+        }
+    }
+
+    let (device, info) = resolve_device(&device_id)?;
+    let (sample_rate, config, sample_format): (u32, StreamConfig, SampleFormat) = if info.kind == "system" {
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("Не удалось получить формат системного выхода: {e}"))?;
+        let sr = supported.sample_rate().0;
+        let fmt = supported.sample_format();
+        (sr, supported.into(), fmt)
+    } else {
+        let supported = device
+            .default_input_config()
+            .map_err(|e| format!("Не удалось получить формат микрофона: {e}"))?;
+        let sr = supported.sample_rate().0;
+        let fmt = supported.sample_format();
+        (sr, supported.into(), fmt)
+    };
+
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let capture = Arc::new(SharedCapture {
+        info: info.clone(),
+        sample_rate,
+        ring: Mutex::new(VecDeque::with_capacity(FFT_SIZE * 2)),
+        error: Mutex::new(None),
+        stop_flag: stop_flag.clone(),
+    });
+
+    {
+        let mut captures = manager().captures.lock().map_err(|_| "Audio lock poisoned")?;
+        captures.insert(device_id.clone(), capture.clone());
+    }
+
+    let channels = config.channels as usize;
+    let capture_thread = capture.clone();
+    let id_for_thread = device_id.clone();
+
+    thread::spawn(move || {
+        let err_capture = capture_thread.clone();
+        let err_fn = move |err: cpal::StreamError| {
+            if let Ok(mut guard) = err_capture.error.lock() {
+                *guard = Some(format!("Ошибка аудиопотока: {err}"));
+            }
+        };
+
+        let stream_result = match sample_format {
+            SampleFormat::F32 => {
+                let c = capture_thread.clone();
+                device.build_input_stream(
+                    &config,
+                    move |data: &[f32], _| push_mono_f32(&c.ring, data, channels),
+                    err_fn,
+                    None,
+                )
+            }
+            SampleFormat::I16 => {
+                let c = capture_thread.clone();
+                device.build_input_stream(
+                    &config,
+                    move |data: &[i16], _| push_mono_i16(&c.ring, data, channels),
+                    err_fn,
+                    None,
+                )
+            }
+            SampleFormat::U16 => {
+                let c = capture_thread.clone();
+                device.build_input_stream(
+                    &config,
+                    move |data: &[u16], _| push_mono_u16(&c.ring, data, channels),
+                    err_fn,
+                    None,
+                )
+            }
+            _other => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+        };
+
+        let stream = match stream_result {
+            Ok(stream) => stream,
+            Err(err) => {
+                if let Ok(mut guard) = capture_thread.error.lock() {
+                    *guard = Some(format!("Не удалось открыть аудиопоток: {err}"));
+                }
+                capture_thread.stop_flag.store(true, Ordering::Relaxed);
+                return;
+            }
+        };
+
+        if let Err(err) = stream.play() {
+            if let Ok(mut guard) = capture_thread.error.lock() {
+                *guard = Some(format!("Не удалось запустить аудиопоток: {err}"));
+            }
+            capture_thread.stop_flag.store(true, Ordering::Relaxed);
+            return;
+        }
+
+        while !stop_flag.load(Ordering::Relaxed) {
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        drop(stream);
+        if let Ok(mut captures) = manager().captures.lock() {
+            if let Some(current) = captures.get(&id_for_thread) {
+                if Arc::ptr_eq(current, &capture_thread) {
+                    captures.remove(&id_for_thread);
+                }
+            }
+        }
+    });
+
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn stop_audio_capture(device_id: String) -> Result<(), String> {
+    let mut captures = manager().captures.lock().map_err(|_| "Audio lock poisoned")?;
+    if let Some(capture) = captures.remove(&device_id) {
+        capture.stop_flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_audio_snapshots() -> Vec<LiveAudioSnapshot> {
+    let captures: Vec<Arc<SharedCapture>> = manager()
+        .captures
+        .lock()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default();
+
+    let mut out = Vec::with_capacity(captures.len());
+    for capture in captures {
+        let samples: Vec<f32> = capture
+            .ring
+            .lock()
+            .map(|guard| {
+                let take = guard.len().min(FFT_SIZE);
+                guard.iter().skip(guard.len() - take).copied().collect()
+            })
+            .unwrap_or_default();
+        let (frequency_data, rms, bands, level) = compute_fft_magnitudes(&samples);
+        let error = capture.error.lock().ok().and_then(|g| g.clone());
+        out.push(LiveAudioSnapshot {
+            id: capture.info.id.clone(),
+            label: capture.info.label.clone(),
+            kind: capture.info.kind.clone(),
+            sample_rate: capture.sample_rate,
+            fft_size: FFT_SIZE as u32,
+            rms,
+            level,
+            bands,
+            frequency_data,
+            error,
+        });
+    }
+    out
+}
