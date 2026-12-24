@@ -1,4 +1,7 @@
+import { exportFileAudioMirror } from "../lib/audioFiles";
 import { previewFrame as fitPreviewFrame, type PreviewFrame } from "../lib/previewFrame";
+import { applyRemoteRenderStats } from "../lib/renderStats";
+import { exportLiveMirrorState, hasLiveMirrorData } from "../lib/stores";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import type { Graph, RenderSettings } from "../lib/types";
@@ -97,24 +100,49 @@ export function RenderView({
   const pipRef = useRef<{ win: Window; stream: MediaStream; video: HTMLVideoElement } | null>(null);
   const tauriPreviewRef = useRef<{
     channel: BroadcastChannel;
-    pc: RTCPeerConnection | null;
-    stream: MediaStream | null;
-    rafId: number;
     pollId: number;
-    fallbackTimer: number;
-    pendingIce: RTCIceCandidateInit[];
+    liveRafId: number;
     active: boolean;
-    rtcConnected: boolean;
-    fallbackActive: boolean;
-    inFlight: boolean;
-    inFlightSince: number;
-    scratchCanvas: HTMLCanvasElement | null;
   } | null>(null);
   const pipRequest = useRef(0);
   const pipPending = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const targetFpsRef = useRef(targetFps);
+  targetFpsRef.current = targetFps;
   const dimensions = recordingFrame ?? frameSize(settings.aspectRatio, settings.resolution);
+
+  const postPreviewState = useCallback((channel: BroadcastChannel) => {
+    try {
+      channel.postMessage({
+        type: "state",
+        graph: graphRef.current,
+        settings: settingsRef.current,
+        playing: playingRef.current,
+        targetFps: targetFpsRef.current,
+      } satisfies PreviewChannelMessage);
+    } catch {
+      // Ignore closed or non-cloneable transient states
+    }
+  }, []);
+
+  const postPreviewLive = useCallback((channel: BroadcastChannel) => {
+    const fileAudio = exportFileAudioMirror();
+    if (!hasLiveMirrorData() && fileAudio.length === 0) return;
+    try {
+      channel.postMessage({
+        type: "live",
+        stores: exportLiveMirrorState(),
+        fileAudio,
+      } satisfies PreviewChannelMessage);
+    } catch {
+      // Ignore closed channel
+    }
+  }, []);
 
   const closePip = useCallback(() => {
     pipRequest.current += 1;
@@ -122,20 +150,8 @@ export function RenderView({
     if (tauriPreview) {
       tauriPreview.active = false;
       tauriPreviewRef.current = null;
-      if (tauriPreview.rafId) cancelAnimationFrame(tauriPreview.rafId);
       if (tauriPreview.pollId) window.clearInterval(tauriPreview.pollId);
-      if (tauriPreview.fallbackTimer) window.clearTimeout(tauriPreview.fallbackTimer);
-      if (tauriPreview.pc) {
-        tauriPreview.pc.onicecandidate = null;
-        tauriPreview.pc.onconnectionstatechange = null;
-        tauriPreview.pc.close();
-        tauriPreview.pc = null;
-      }
-      if (tauriPreview.stream) {
-        tauriPreview.stream.getTracks().forEach((track) => track.stop());
-        tauriPreview.stream = null;
-      }
-      tauriPreview.scratchCanvas = null;
+      if (tauriPreview.liveRafId) cancelAnimationFrame(tauriPreview.liveRafId);
       tauriPreview.channel.close();
       if (isTauri()) void tauriInvoke("close_preview_window").catch(() => undefined);
     }
@@ -153,18 +169,25 @@ export function RenderView({
   useEffect(() => {
     if (pipRef.current) pipRef.current.video.style.objectFit = settings.displayMode === "fit" ? "contain" : settings.displayMode === "fill" ? "cover" : "none";
     const tauriPreview = tauriPreviewRef.current;
-    if (tauriPreview?.active) {
-      try {
-        tauriPreview.channel.postMessage({
-          type: "settings",
-          displayMode: settings.displayMode,
-          transparent: settings.transparency,
-        } satisfies PreviewChannelMessage);
-      } catch {
-        // Ignore closed channel
+    if (tauriPreview?.active) postPreviewState(tauriPreview.channel);
+  }, [graph, settings, playing, targetFps, postPreviewState]);
+
+  useEffect(() => {
+    const tauriPreview = tauriPreviewRef.current;
+    if (!pipOpen || !playing || !tauriPreview?.active) return;
+    const tick = () => {
+      if (!tauriPreview.active || tauriPreviewRef.current !== tauriPreview) return;
+      postPreviewLive(tauriPreview.channel);
+      tauriPreview.liveRafId = requestAnimationFrame(tick);
+    };
+    tauriPreview.liveRafId = requestAnimationFrame(tick);
+    return () => {
+      if (tauriPreview.liveRafId) {
+        cancelAnimationFrame(tauriPreview.liveRafId);
+        tauriPreview.liveRafId = 0;
       }
-    }
-  }, [settings.displayMode, settings.transparency]);
+    };
+  }, [pipOpen, playing, postPreviewLive]);
 
   const startTauriPreview = useCallback(async () => {
     const request = ++pipRequest.current;
@@ -173,262 +196,20 @@ export function RenderView({
     const channel = new BroadcastChannel(PREVIEW_CHANNEL_NAME);
     const session: NonNullable<typeof tauriPreviewRef.current> = {
       channel,
-      pc: null,
-      stream: null,
-      rafId: 0,
       pollId: 0,
-      fallbackTimer: 0,
-      pendingIce: [],
+      liveRafId: 0,
       active: true,
-      rtcConnected: false,
-      fallbackActive: false,
-      inFlight: false,
-      inFlightSince: 0,
-      scratchCanvas: null,
     };
     tauriPreviewRef.current = session;
-
-    let lastSent = 0;
-    const stopFallback = () => {
-      session.fallbackActive = false;
-      if (session.rafId) {
-        cancelAnimationFrame(session.rafId);
-        session.rafId = 0;
-      }
-      session.inFlight = false;
-    };
-
-    const stopRtc = () => {
-      session.rtcConnected = false;
-      if (session.fallbackTimer) {
-        window.clearTimeout(session.fallbackTimer);
-        session.fallbackTimer = 0;
-      }
-      if (session.pc) {
-        session.pc.onicecandidate = null;
-        session.pc.onconnectionstatechange = null;
-        session.pc.close();
-        session.pc = null;
-      }
-      if (session.stream) {
-        session.stream.getTracks().forEach((track) => track.stop());
-        session.stream = null;
-      }
-      session.pendingIce = [];
-    };
-
-    const sendFallbackFrame = () => {
-      if (!session.active || !session.fallbackActive || session.rtcConnected) return;
-      const now = performance.now();
-      // Watchdog prevents permanent stalls if an ack is dropped or delayed.
-      if (session.inFlight && now - session.inFlightSince < 220) return;
-      const canvas = renderRef.current?.getCanvas();
-      if (!canvas || !canvas.width || !canvas.height) return;
-
-      const maxDim = 960;
-      const scale = Math.min(1, maxDim / Math.max(canvas.width, canvas.height));
-      const tw = Math.max(1, Math.round(canvas.width * scale));
-      const th = Math.max(1, Math.round(canvas.height * scale));
-      let scratch = session.scratchCanvas;
-      if (!scratch) {
-        scratch = document.createElement("canvas");
-        session.scratchCanvas = scratch;
-      }
-      if (scratch.width !== tw || scratch.height !== th) {
-        scratch.width = tw;
-        scratch.height = th;
-      }
-      const sctx = scratch.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, tw, th);
-      sctx.drawImage(canvas, 0, 0, tw, th);
-
-      const currentSettings = settingsRef.current;
-      const mime = currentSettings.transparency ? "image/webp" : "image/jpeg";
-      const quality = currentSettings.transparency ? 0.78 : 0.72;
-      session.inFlight = true;
-      session.inFlightSince = now;
-
-      scratch.toBlob(
-        (blob) => {
-          if (!session.active || !session.fallbackActive || session.rtcConnected || !blob) {
-            session.inFlight = false;
-            return;
-          }
-          void blob
-            .arrayBuffer()
-            .then((buffer) => {
-              if (!session.active || !session.fallbackActive || session.rtcConnected) {
-                session.inFlight = false;
-                return;
-              }
-              const msg: PreviewChannelMessage = {
-                type: "frame",
-                buffer,
-                mime,
-                width: tw,
-                height: th,
-                displayMode: currentSettings.displayMode,
-                transparent: currentSettings.transparency,
-              };
-              try {
-                channel.postMessage(msg);
-              } catch {
-                session.inFlight = false;
-              }
-            })
-            .catch(() => {
-              session.inFlight = false;
-            });
-        },
-        mime,
-        quality,
-      );
-    };
-
-    const fallbackLoop = (now: number) => {
-      if (!session.active || !session.fallbackActive || session.rtcConnected) {
-        session.rafId = 0;
-        return;
-      }
-      if (now - lastSent >= 16) {
-        lastSent = now;
-        sendFallbackFrame();
-      }
-      session.rafId = requestAnimationFrame(fallbackLoop);
-    };
-
-    const startFallback = () => {
-      if (!session.active || session.rtcConnected || session.fallbackActive) return;
-      session.fallbackActive = true;
-      lastSent = 0;
-      sendFallbackFrame();
-      if (!session.rafId) session.rafId = requestAnimationFrame(fallbackLoop);
-    };
-
-    const startRtcOffer = async () => {
-      const canvas = renderRef.current?.getCanvas();
-      if (
-        !session.active ||
-        !canvas ||
-        typeof RTCPeerConnection === "undefined" ||
-        typeof canvas.captureStream !== "function"
-      ) {
-        startFallback();
-        return;
-      }
-
-      stopRtc();
-      try {
-        const stream = canvas.captureStream(60);
-        const track = stream.getVideoTracks()[0];
-        if (!track) {
-          stream.getTracks().forEach((t) => t.stop());
-          startFallback();
-          return;
-        }
-        if ("contentHint" in track) {
-          try {
-            track.contentHint = "motion";
-          } catch {
-            // Optional hint
-          }
-        }
-        const pc = new RTCPeerConnection({ iceServers: [] });
-        session.stream = stream;
-        session.pc = pc;
-        const sender = pc.addTrack(track, stream);
-
-        pc.onicecandidate = (event) => {
-          if (!session.active || session.pc !== pc || !event.candidate) return;
-          try {
-            channel.postMessage({
-              type: "rtc-ice",
-              from: "sender",
-              candidate: event.candidate.toJSON(),
-            } satisfies PreviewChannelMessage);
-          } catch {
-            // Ignore closed channel
-          }
-        };
-
-        pc.onconnectionstatechange = () => {
-          if (!session.active || session.pc !== pc) return;
-          if (pc.connectionState === "connected") {
-            session.rtcConnected = true;
-            if (session.fallbackTimer) {
-              window.clearTimeout(session.fallbackTimer);
-              session.fallbackTimer = 0;
-            }
-            stopFallback();
-            try {
-              const params = sender.getParameters();
-              if (params.encodings && params.encodings.length > 0) {
-                params.encodings[0].maxBitrate = 16_000_000;
-                params.encodings[0].maxFramerate = 60;
-                void sender.setParameters(params).catch(() => undefined);
-              }
-            } catch {
-              // Optional bitrate tuning
-            }
-            renderRef.current?.refresh();
-          } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-            session.rtcConnected = false;
-            startFallback();
-          }
-        };
-
-        const offer = await pc.createOffer();
-        if (!session.active || session.pc !== pc || !offer.sdp) return;
-        await pc.setLocalDescription(offer);
-        if (!session.active || session.pc !== pc) return;
-        const currentSettings = settingsRef.current;
-        channel.postMessage({
-          type: "rtc-offer",
-          sdp: offer.sdp,
-          displayMode: currentSettings.displayMode,
-          transparent: currentSettings.transparency,
-        } satisfies PreviewChannelMessage);
-        renderRef.current?.refresh();
-
-        session.fallbackTimer = window.setTimeout(() => {
-          if (session.active && !session.rtcConnected) startFallback();
-        }, 1200);
-      } catch {
-        stopRtc();
-        startFallback();
-      }
-    };
 
     channel.onmessage = (event: MessageEvent<PreviewChannelMessage>) => {
       const msg = event.data;
       if (!msg || !session.active) return;
-      if (msg.type === "ack") {
-        session.inFlight = false;
-      } else if (msg.type === "ready") {
-        renderRef.current?.refresh();
-        void startRtcOffer();
-      } else if (msg.type === "rtc-answer") {
-        const pc = session.pc;
-        if (!pc) return;
-        void pc
-          .setRemoteDescription({ type: "answer", sdp: msg.sdp })
-          .then(async () => {
-            if (!session.active || session.pc !== pc) return;
-            for (const candidate of session.pendingIce.splice(0)) {
-              await pc.addIceCandidate(candidate).catch(() => undefined);
-            }
-          })
-          .catch(() => {
-            if (session.active && !session.rtcConnected) startFallback();
-          });
-      } else if (msg.type === "rtc-ice" && msg.from === "receiver") {
-        const pc = session.pc;
-        if (pc && pc.remoteDescription) {
-          void pc.addIceCandidate(msg.candidate).catch(() => undefined);
-        } else {
-          session.pendingIce.push(msg.candidate);
-        }
+      if (msg.type === "ready") {
+        postPreviewState(channel);
+        postPreviewLive(channel);
+      } else if (msg.type === "stats") {
+        applyRemoteRenderStats(msg.stats);
       } else if (msg.type === "closing") {
         closePip();
       }
@@ -438,7 +219,6 @@ export function RenderView({
       await tauriInvoke("open_preview_window", { width: w, height: h });
       if (request !== pipRequest.current || !session.active) return;
       setPipOpen(true);
-      renderRef.current?.refresh();
       session.pollId = window.setInterval(async () => {
         if (!session.active) return;
         try {
@@ -448,12 +228,12 @@ export function RenderView({
           // Ignore transient poll errors
         }
       }, 1500);
-      onToast("Окно просмотра вынесено — перетащите на другой монитор (F11 для полного экрана)");
+      onToast("Окно просмотра вынесено в родном качестве (F11 — полный экран)");
     } catch (error) {
       if (tauriPreviewRef.current === session) closePip();
       onToast(error instanceof Error ? error.message : "Не удалось открыть отдельное окно просмотра");
     }
-  }, [closePip, onToast, renderRef]);
+  }, [closePip, onToast, postPreviewLive, postPreviewState]);
 
   const openPip = async () => {
     if (pipRef.current || tauriPreviewRef.current) { closePip(); return; }
@@ -687,7 +467,20 @@ export function RenderView({
   }, [visible, presenting, closePip, stopRecording]);
 
   const renderer = (className: string) => (
-    <GraphRenderer graph={graph} playing={playing} speed={settings.speed} transparent={settings.transparency} width={dimensions.width} height={dimensions.height} displayMode={settings.displayMode} targetFps={targetFps} ref={renderRef} className={className} />
+    <GraphRenderer
+      graph={graph}
+      playing={playing}
+      speed={settings.speed}
+      transparent={settings.transparency}
+      width={dimensions.width}
+      height={dimensions.height}
+      displayMode={settings.displayMode}
+      targetFps={targetFps}
+      active={!pipOpen || recording}
+      reportStats={!pipOpen || recording}
+      ref={renderRef}
+      className={className}
+    />
   );
 
   const controlButtons = (

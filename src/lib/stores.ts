@@ -39,6 +39,7 @@ const nativeSources = new Map<string, LiveAudioSourceState>();
 let nativePollTimer = 0;
 let nativePollInFlight = false;
 let legacyActiveNativeId: string | null = null;
+let mirroredWebAudio: { snapshot: AudioSnapshot | null; levelData: Uint8Array; sampleRate: number; fftSize: number } | null = null;
 
 const snapshotReader = new AudioSnapshotReader();
 let audioContext: AudioContext | null = null;
@@ -370,6 +371,7 @@ export function liveAudioSnapshot(sourceId?: string): AudioSnapshot | null {
     };
   }
   if (sourceId && isLiveDeviceId(sourceId)) return null;
+  if (mirroredWebAudio) return mirroredWebAudio.snapshot;
   return audioStore.enabled && analysisAnalyserNode && audioContext?.state === "running"
     ? snapshotReader.read(analysisAnalyserNode, audioContext.sampleRate)
     : null;
@@ -381,6 +383,9 @@ export function liveAudioLevel(minHz: number, maxHz: number, sourceId?: string):
     return frequencyLevel(native.frequencyData, native.sampleRate, native.fftSize, minHz, maxHz);
   }
   if (sourceId && isLiveDeviceId(sourceId)) return 0;
+  if (mirroredWebAudio) {
+    return frequencyLevel(mirroredWebAudio.levelData, mirroredWebAudio.sampleRate, mirroredWebAudio.fftSize, minHz, maxHz);
+  }
   if (!audioStore.enabled || !analyserNode || !audioContext || audioContext.state !== "running") return 0;
   const data = new Uint8Array(analyserNode.frequencyBinCount);
   analyserNode.getByteFrequencyData(data);
@@ -765,4 +770,122 @@ export async function sendTestOsc(address = "/nodatu/test", value = Math.random(
   window.setTimeout(() => {
     void refreshOscSnapshot();
   }, 60);
+}
+
+/* ----------------------------------------------------- preview mirror state */
+
+export interface LiveMirrorPayload {
+  nativeSources: Array<{
+    id: string;
+    label: string;
+    kind: AudioInputSource;
+    sampleRate: number;
+    fftSize: number;
+    rms: number;
+    level: number;
+    bands: number[];
+    frequencyData: Uint8Array;
+  }>;
+  legacyActiveNativeId: string | null;
+  webAudio: {
+    snapshot: AudioSnapshot | null;
+    levelData: Uint8Array;
+    sampleRate: number;
+    fftSize: number;
+  } | null;
+  oscEntries: OscEntry[];
+  midiValues: Array<[string, number]>;
+}
+
+export function hasLiveMirrorData(): boolean {
+  return (
+    nativeSources.size > 0 ||
+    Boolean(audioStore.enabled && analyserNode && audioContext?.state === "running") ||
+    oscStore.entries.size > 0 ||
+    midiStore.values.size > 0
+  );
+}
+
+/** Snapshot active audio/OSC/MIDI inputs for zero-loss rendering inside DetachedPreview. */
+export function exportLiveMirrorState(): LiveMirrorPayload {
+  let webAudio: LiveMirrorPayload["webAudio"] = null;
+  if (audioStore.enabled && analyserNode && audioContext?.state === "running") {
+    const levelData = new Uint8Array(analyserNode.frequencyBinCount);
+    analyserNode.getByteFrequencyData(levelData);
+    const snapshot = analysisAnalyserNode
+      ? snapshotReader.read(analysisAnalyserNode, audioContext.sampleRate)
+      : null;
+    webAudio = {
+      snapshot: snapshot
+        ? {
+            frequencyData: snapshot.frequencyData.slice(),
+            sampleRate: snapshot.sampleRate,
+            fftSize: snapshot.fftSize,
+            rms: snapshot.rms,
+          }
+        : null,
+      levelData,
+      sampleRate: audioContext.sampleRate,
+      fftSize: analyserNode.fftSize,
+    };
+  }
+
+  return {
+    nativeSources: Array.from(nativeSources.values()).map((src) => ({
+      id: src.id,
+      label: src.label,
+      kind: src.kind,
+      sampleRate: src.sampleRate,
+      fftSize: src.fftSize,
+      rms: src.rms,
+      level: src.level,
+      bands: src.bands.slice(),
+      frequencyData: src.frequencyData.slice(),
+    })),
+    legacyActiveNativeId,
+    webAudio,
+    oscEntries: Array.from(oscStore.entries.values()).map((entry) => ({
+      ...entry,
+      values: entry.values.slice(),
+    })),
+    midiValues: Array.from(midiStore.values.entries()),
+  };
+}
+
+/** Hydrate mirrored live inputs inside DetachedPreview without polling Rust or opening devices. */
+export function applyLiveMirrorState(payload: LiveMirrorPayload): void {
+  nativeSources.clear();
+  for (const src of payload.nativeSources) {
+    nativeSources.set(src.id, {
+      ...src,
+      frequencyData: new Uint8Array(src.frequencyData),
+    });
+  }
+  legacyActiveNativeId = payload.legacyActiveNativeId;
+  mirroredWebAudio = payload.webAudio
+    ? {
+        snapshot: payload.webAudio.snapshot
+          ? {
+              frequencyData: new Uint8Array(payload.webAudio.snapshot.frequencyData),
+              sampleRate: payload.webAudio.snapshot.sampleRate,
+              fftSize: payload.webAudio.snapshot.fftSize,
+              rms: payload.webAudio.snapshot.rms,
+            }
+          : null,
+        levelData: new Uint8Array(payload.webAudio.levelData),
+        sampleRate: payload.webAudio.sampleRate,
+        fftSize: payload.webAudio.fftSize,
+      }
+    : null;
+  oscStore.entries.clear();
+  for (const entry of payload.oscEntries) {
+    oscStore.entries.set(entry.address, {
+      ...entry,
+      values: entry.values.slice(),
+    });
+  }
+  midiStore.values.clear();
+  for (const [key, value] of payload.midiValues) {
+    midiStore.values.set(key, value);
+  }
 }

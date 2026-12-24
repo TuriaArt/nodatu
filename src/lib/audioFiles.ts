@@ -128,19 +128,83 @@ export function syncFileAudio(graph: Graph, isPlaying: boolean): void {
   publish();
 }
 
+export interface FileAudioMirrorEntry {
+  nodeId: string;
+  snapshot: AudioSnapshot | null;
+  levelData: Uint8Array | null;
+  sampleRate: number;
+  fftSize: number;
+}
+
+const mirroredFiles = new Map<string, FileAudioMirrorEntry>();
+
 export function fileAudioSnapshot(id: string): AudioSnapshot | null {
+  const mirrored = mirroredFiles.get(id);
+  if (mirrored) return mirrored.snapshot;
   const src = nodeSources.get(id);
   const player = src ? players.get(src) : undefined;
   return player?.source && context?.state === "running" ? player.reader.read(player.analysisAnalyser, context.sampleRate) : null;
 }
 
 export function fileAudioLevel(id: string, minHz: number, maxHz: number): number {
+  const mirrored = mirroredFiles.get(id);
+  if (mirrored) {
+    return mirrored.levelData
+      ? frequencyLevel(mirrored.levelData, mirrored.sampleRate, mirrored.fftSize, minHz, maxHz)
+      : 0;
+  }
   const src = nodeSources.get(id);
   const player = src ? players.get(src) : undefined;
   if (!player?.source || !context || context.state !== "running") return 0;
   const data = new Uint8Array(player.analyser.frequencyBinCount);
   player.analyser.getByteFrequencyData(data);
   return frequencyLevel(data, context.sampleRate, player.analyser.fftSize, minHz, maxHz);
+}
+
+/** Export active file-audio FFT snapshots so DetachedPreview never duplicates audio playback. */
+export function exportFileAudioMirror(): FileAudioMirrorEntry[] {
+  if (!context || context.state !== "running") return [];
+  const out: FileAudioMirrorEntry[] = [];
+  for (const [nodeId, src] of nodeSources) {
+    const player = players.get(src);
+    if (!player?.source) continue;
+    const levelData = new Uint8Array(player.analyser.frequencyBinCount);
+    player.analyser.getByteFrequencyData(levelData);
+    const snapshot = player.reader.read(player.analysisAnalyser, context.sampleRate);
+    out.push({
+      nodeId,
+      snapshot: {
+        frequencyData: snapshot.frequencyData.slice(),
+        sampleRate: snapshot.sampleRate,
+        fftSize: snapshot.fftSize,
+        rms: snapshot.rms,
+      },
+      levelData,
+      sampleRate: context.sampleRate,
+      fftSize: player.analyser.fftSize,
+    });
+  }
+  return out;
+}
+
+export function applyFileAudioMirror(entries: FileAudioMirrorEntry[]): void {
+  mirroredFiles.clear();
+  for (const entry of entries) {
+    mirroredFiles.set(entry.nodeId, {
+      nodeId: entry.nodeId,
+      snapshot: entry.snapshot
+        ? {
+            frequencyData: new Uint8Array(entry.snapshot.frequencyData),
+            sampleRate: entry.snapshot.sampleRate,
+            fftSize: entry.snapshot.fftSize,
+            rms: entry.snapshot.rms,
+          }
+        : null,
+      levelData: entry.levelData ? new Uint8Array(entry.levelData) : null,
+      sampleRate: entry.sampleRate,
+      fftSize: entry.fftSize,
+    });
+  }
 }
 
 export function disposeFileAudio(): void {
