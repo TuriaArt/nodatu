@@ -559,7 +559,7 @@ export function RenderView({
           step={0.01}
           value={settings.speed}
           onChange={(event) => onSettingsChange({ ...settings, speed: Number(event.target.value) })}
-          className="h-1 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[#a3f0b0]"
+          className="h-1 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-[var(--accent)]"
         />
       </label>
       <div className="mt-3 flex items-center justify-between gap-3">

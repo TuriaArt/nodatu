@@ -265,7 +265,7 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
 function WireLine({ path, stroke, marker, sourceId, colored, scene }: { path: string; stroke: string; marker: string; sourceId: string; colored: boolean; scene: boolean }) {
   const ref = useRef<SVGPathElement>(null);
   useEffect(() => colored && ref.current ? bindWireColor(sourceId, ref.current) : undefined, [colored, sourceId]);
-  return <path ref={ref} className="wire-line" d={path} stroke={stroke} strokeWidth={scene ? 1.5 : 1.25} opacity={scene ? 0.95 : 0.8} markerEnd={marker} style={scene ? { filter: "drop-shadow(0 0 3px rgba(163,240,176,.35))" } : undefined} />;
+  return <path ref={ref} className="wire-line" d={path} stroke={stroke} strokeWidth={scene ? 1.5 : 1.25} opacity={scene ? 0.95 : 0.8} markerEnd={marker} style={scene ? { filter: "drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 40%, transparent))" } : undefined} />;
 }
 
 function AudioThumb() {
@@ -377,7 +377,7 @@ function NodeBody({ node, selected, hovered }: { node: GraphNode; selected: bool
   const commonStyle = {
     borderColor,
     boxShadow: selected
-      ? "0 0 0 1px rgba(0,0,0,.8), 0 0 0 4px rgba(236,240,238,.1), 0 0 30px rgba(163,240,176,.14), inset 0 1px 0 rgba(255,255,255,.08)"
+      ? "0 0 0 1px rgba(0,0,0,.8), 0 0 0 4px rgba(236,240,238,.1), 0 0 30px color-mix(in srgb, var(--accent) 18%, transparent), inset 0 1px 0 rgba(255,255,255,.08)"
       : "0 0 0 1px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06), 0 10px 24px -14px rgba(0,0,0,.95)",
   } as const;
 
@@ -493,7 +493,7 @@ export function GraphNodeCard({
       }}
     >
       {isTarget && (
-        <span className="pointer-events-none absolute -inset-2.5 rounded-full border border-[var(--accent)]/90 bg-[var(--accent)]/5 shadow-[0_0_26px_rgba(163,240,176,.3)]" />
+        <span className="pointer-events-none absolute -inset-2.5 rounded-full border border-[var(--accent)]/90 bg-[var(--accent)]/5 shadow-[0_0_26px_color-mix(in_srgb,var(--accent)_30%,transparent)]" />
       )}
       <div className="absolute inset-0" style={{ opacity: node.bypassed ? 0.45 : 1 }}>
         <NodeBody node={node} selected={selected} hovered={hot} />
@@ -505,7 +505,7 @@ export function GraphNodeCard({
         <div data-analyzer-heading className="flex h-[35px] items-center gap-1 border-b border-white/15 px-1.5 text-[11px] font-semibold leading-[12px] text-white"><Icon name="activity" size={12} className="shrink-0" /><span>Аудио-<br />анализатор</span></div>
         {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pr-3 text-[11px] font-medium text-white" style={{ top: 35 + index * 24 }}>
           <span>{channel.label}</span>
-          <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
+          <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[var(--accent)]" /></button>
         </div>)}
       </div>}
       {isOscHub && <div className="absolute inset-0" data-osc-hub-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
@@ -530,7 +530,7 @@ export function GraphNodeCard({
                 onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }}
                 className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
               >
-                <span className="h-3.5 w-3.5 rounded-full border border-[#070a08] bg-[#a3f0b0]" />
+                <span className="h-3.5 w-3.5 rounded-full border border-[#070a08] bg-[var(--accent)]" />
               </button>
             </div>
           ))
@@ -539,16 +539,16 @@ export function GraphNodeCard({
 
       {canLink && !multiOutput && (
         <>
-          {/* зелёные «ушки» на выходной грани */}
+          {/* акцентные «ушки» на выходной грани */}
           <span
-            className={`pointer-events-none absolute -right-[7px] top-1/2 z-10 h-[13px] w-[9px] -translate-y-1/2 rounded-full border border-[#070a08] bg-[#a3f0b0] transition-all ${
-              hot ? "scale-110 shadow-[0_0_12px_rgba(163,240,176,.8)]" : "opacity-80"
+            className={`pointer-events-none absolute -right-[7px] top-1/2 z-10 h-[13px] w-[9px] -translate-y-1/2 rounded-full border border-[#070a08] bg-[var(--accent)] transition-all ${
+              hot ? "scale-110 shadow-[0_0_12px_var(--accent)]" : "opacity-80"
             }`}
           />
           <span
             data-node-output-bottom
-            className={`pointer-events-none absolute -bottom-[7px] left-[32%] z-10 h-[9px] w-[13px] rounded-full border border-[#070a08] bg-[#a3f0b0] transition-all ${
-              hot ? "scale-110 shadow-[0_0_12px_rgba(163,240,176,.8)]" : "opacity-80"
+            className={`pointer-events-none absolute -bottom-[7px] left-[32%] z-10 h-[9px] w-[13px] rounded-full border border-[#070a08] bg-[var(--accent)] transition-all ${
+              hot ? "scale-110 shadow-[0_0_12px_var(--accent)]" : "opacity-80"
             }`}
           />
           <div
@@ -580,7 +580,7 @@ export function GraphNodeCard({
               event.stopPropagation();
               onRequestLibrary(node, { x: node.x + box.w / 2 + 150, y: node.y - box.h / 2 - 20 });
             }}
-            className={`absolute -right-3 top-[calc(50%+12px)] z-20 grid h-5 w-5 place-items-center rounded-full border border-[var(--accent)]/80 bg-[#101512] text-[var(--accent)] shadow-[0_0_10px_rgba(163,240,176,.22)] transition-opacity hover:bg-[var(--accent)] hover:text-[#0b0d0c] ${
+            className={`absolute -right-3 top-[calc(50%+12px)] z-20 grid h-5 w-5 place-items-center rounded-full border border-[var(--accent)]/80 bg-[#101512] text-[var(--accent)] shadow-[0_0_10px_color-mix(in_srgb,var(--accent)_25%,transparent)] transition-opacity hover:bg-[var(--accent)] hover:text-[#0b0d0c] ${
               showTools ? "opacity-100" : "pointer-events-none opacity-0"
             }`}
           >
@@ -1224,7 +1224,7 @@ export function GraphEditor({
               <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="rgba(236,240,237,0.8)" />
             </marker>
             <marker id="wire-arrow-scene" viewBox="0 0 6 6" refX="4.4" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="#a3f0b0" />
+              <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="var(--accent)" />
             </marker>
             <marker id="wire-arrow-color" viewBox="0 0 6 6" refX="4.4" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M0 0.4 L5.6 3 L0 5.6 z" fill="context-stroke" />
@@ -1241,7 +1241,7 @@ export function GraphEditor({
             if (!geometry) return null;
             const scene = connection.accent === "scene";
             const post = connection.accent === "post";
-            const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
+            const stroke = scene ? "var(--accent)" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
             const colored = NODE_MAP[from.type]?.outputs === "color";
             const marker = colored ? "url(#wire-arrow-color)" : scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)";
             return (
@@ -1267,8 +1267,8 @@ export function GraphEditor({
               </g>
             );
           })}
-          {dragWire && <path d={dragWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="5 5" opacity={0.95} />}
-          {pendingWire && <path d={pendingWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="4 6" className="soft-pulse" />}
+          {dragWire && <path d={dragWire} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="5 5" opacity={0.95} />}
+          {pendingWire && <path d={pendingWire} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 6" className="soft-pulse" />}
         </svg>
 
         {graph.connections.map((connection) => {
@@ -1279,7 +1279,7 @@ export function GraphEditor({
           if (!geometry) return null;
           const scene = connection.accent === "scene";
           const post = connection.accent === "post";
-          const color = scene ? "text-[#e2fde8]" : post ? "text-[#f1e4ff]" : "text-white";
+          const color = scene ? "" : post ? "text-[#f1e4ff]" : "text-white";
           const previous = adjacentConnectionProperty(graph, connection, -1);
           const next = adjacentConnectionProperty(graph, connection, 1);
           const channels = nodeOutputChannels(from, oscStore.entries);
@@ -1305,7 +1305,7 @@ export function GraphEditor({
                 openWireInsertion(connection.id, label.left, label.bottom);
               }}
               className={`group/label absolute z-[5] whitespace-nowrap rounded bg-[#080a09] px-1 py-0.5 font-mono text-[13px] font-medium tracking-[0.01em] transition hover:bg-[#111514] ${color}`}
-              style={{ left: geometry.midpoint.x, top: geometry.midpoint.y, transform: `scale(${1 / view.scale}) translate(-50%, -50%)`, transformOrigin: "top left" }}
+              style={{ left: geometry.midpoint.x, top: geometry.midpoint.y, transform: `scale(${1 / view.scale}) translate(-50%, -50%)`, transformOrigin: "top left", ...(scene ? { color: "color-mix(in srgb, var(--accent) 42%, white)" } : {}) }}
               title="ПКМ — меню связи"
             >
               {channel && <>
@@ -1332,7 +1332,7 @@ export function GraphEditor({
           const right = Math.max(...members.map((node) => node.x + nodeBox(node).w / 2)) + pad, bottom = Math.max(...members.map((node) => node.y + nodeBox(node).h / 2)) + pad;
           const ids = frameContents(graph, frame.id);
           const groupDisabled = isGroupBypassed(graph, frameBypassKey(frame.id), ids);
-          return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, ids)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[#a3f0b0]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
+          return <div key={frame.id} data-graph-frame={frame.id} onPointerDown={(event) => beginFrameDrag(event, ids)} className="absolute z-[-1] rounded-xl border border-[var(--accent)]/35 bg-[var(--accent)]/[0.07]" style={{ left, top, width: right - left, height: bottom - top }}>
             <div className="absolute left-2 flex items-center gap-2 rounded bg-[#101713]/95 px-2 py-1 text-[11px] text-white/80" style={{ top: headerOffsets.get(frame.id) ?? -32 }}>
               {editingFrame?.id === frame.id ? <input autoFocus onPointerDown={(event) => event.stopPropagation()} aria-label="Подпись рамки" value={editingFrame.label} className="w-32 bg-transparent text-white outline-none" onChange={(event) => setEditingFrame({ id: frame.id, label: event.target.value })} onBlur={() => { onRenameFrame(frame.id, editingFrame.label.trim() || "Рамка"); setEditingFrame(null); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditingFrame(null); } }} /> : <span data-frame-title title="Двойной клик — подпись" onDoubleClick={(event) => { event.stopPropagation(); setEditingFrame({ id: frame.id, label: frame.label }); }}>{frame.label}</span>}
               <button type="button" onPointerDown={(event) => event.stopPropagation()} aria-label={groupDisabled ? "Восстановить узлы рамки" : "Выключить узлы рамки"} title={groupDisabled ? "Восстановить прежнее состояние узлов" : "Выключить узлы рамки"} aria-pressed={groupDisabled} onClick={(event) => { event.stopPropagation(); onToggleGroup(ids, frame.id); }}><Icon name={groupDisabled ? "eyeOff" : "eye"} size={13} /></button>
@@ -1419,13 +1419,13 @@ export function GraphEditor({
               const from = nodeById.get(connection.from), geometry = wireGeometries.get(connection.id);
               if (!from || !geometry) return null;
               const scene = connection.accent === "scene", post = connection.accent === "post", colored = NODE_MAP[from.type]?.outputs === "color";
-              const stroke = scene ? "#a3f0b0" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
+              const stroke = scene ? "var(--accent)" : post ? "#cfa3f2" : "rgba(236,240,237,0.68)";
               return <g key={connection.id} data-highlighted={hoverWire === connection.id || insertionMenu?.id === connection.id ? "true" : undefined} className="panel-wire">
                 <WireLine path={geometry.path} stroke={stroke} marker={colored ? "url(#wire-arrow-color)" : scene ? "url(#wire-arrow-scene)" : post ? "url(#wire-arrow-post)" : "url(#wire-arrow-data)"} sourceId={from.id} colored={colored} scene={scene} />
               </g>;
             })}
-            {dragWire && <path d={dragWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="5 5" />}
-            {pendingWire && <path d={pendingWire} fill="none" stroke="#a3f0b0" strokeWidth={1.5} strokeDasharray="4 6" />}
+            {dragWire && <path d={dragWire} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="5 5" />}
+            {pendingWire && <path d={pendingWire} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 6" />}
           </g>
         </svg>, document.body
       )}

@@ -81,7 +81,7 @@ function IslandButton({
       title={title ?? label}
       className={`relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg border text-[13px] transition ${
         active
-          ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] px-[9.5px] text-[var(--accent)] shadow-[0_0_14px_rgba(163,240,176,0.18)]"
+          ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] px-[9.5px] text-[var(--accent)] shadow-[0_0_14px_color-mix(in_srgb,var(--accent)_22%,transparent)]"
           : "border-transparent px-2.5 text-white/65 hover:bg-white/[0.06] hover:text-white"
       } ${className}`}
     >
@@ -95,7 +95,7 @@ function IslandButton({
 /** Shared pressed state for every toolbar icon: accent border, tint, glow. */
 function activeIconStyle(active: boolean) {
   return active
-    ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] text-[var(--accent)] shadow-[0_0_14px_rgba(163,240,176,0.22)]"
+    ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.13] text-[var(--accent)] shadow-[0_0_14px_color-mix(in_srgb,var(--accent)_22%,transparent)]"
     : "border-transparent text-white/65 hover:bg-white/[0.06] hover:text-white";
 }
 
