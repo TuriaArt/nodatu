@@ -513,7 +513,11 @@ export default function App() {
   const connectionFor = (from: GraphNode, to: GraphNode, property?: string, channel?: string): Connection | null => {
     const options = compatiblePropsForNode(graph, from.type, to);
     const occupied = new Set(graph.connections.filter((c) => c.to === to.id).map((c) => c.property));
-    const prop = property ? options.find((item) => item.name === property && !occupied.has(item.name)) : options.find((item) => !occupied.has(item.name));
+    const isBlendFigure = to.type === "Blend" && NODE_MAP[from.type]?.outputs === "figure";
+    const prop = property
+      ? options.find((item) => item.name === property && !occupied.has(item.name))
+        ?? (isBlendFigure ? options.find((item) => !occupied.has(item.name)) : undefined)
+      : options.find((item) => !occupied.has(item.name));
     if (!prop) return null;
     const channels = nodeOutputChannels(from);
     if (isMultiOutputNode(from.type) && !channels.length) return null;

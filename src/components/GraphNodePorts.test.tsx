@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
-import { GraphNodeCard, getWireGeometries } from "./GraphEditor";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { GraphEditor, GraphNodeCard, getWireGeometries } from "./GraphEditor";
 import { NODE_MAP } from "../lib/nodes";
 import type { Connection, GraphNode } from "../lib/types";
 
@@ -130,5 +130,56 @@ describe("dynamic numeric ports", () => {
     const geometries = getWireGeometries(wires, new Map([[fig.id, fig], [blend.id, blend]]), undefined, new Map([[blend.id, ["input", "overlay", "input3", "input4"]]]));
     const endY = (path: string) => path.match(/-?\d+(?:\.\d+)?/g)!.map(Number).slice(-1)[0];
     expect(wires.map((item) => endY(geometries.get(item.id)!.path))).toEqual([338, 358, 378]);
+  });
+
+  it("auto-routes dropping onto an occupied Blend port to the next free slot", () => {
+    const blend: GraphNode = { id: "blend", type: "Blend", x: 500, y: 300, shape: "circle", props: {} };
+    const a: GraphNode = { id: "a", type: "Circle", x: 100, y: 200, shape: "circle", props: {} };
+    const b: GraphNode = { id: "b", type: "Square", x: 100, y: 300, shape: "circle", props: {} };
+    const c: GraphNode = { id: "c", type: "Triangle", x: 100, y: 400, shape: "circle", props: {} };
+    const graph = {
+      nodes: [a, b, c, blend],
+      connections: [
+        { id: "c1", from: "a", to: "blend", property: "input", accent: "scene" as const },
+        { id: "c2", from: "b", to: "blend", property: "overlay", accent: "scene" as const },
+      ],
+    };
+    const onAddConnection = vi.fn();
+    const { container } = render(
+      <GraphEditor
+        graph={graph}
+        view={{ x: 0, y: 0, scale: 1 }}
+        onViewChange={vi.fn()}
+        onFitView={vi.fn()}
+        selectedIds={[]}
+        onSelect={vi.fn()}
+        onMoveNodes={vi.fn()}
+        onCreateFrame={vi.fn()}
+        onRenameFrame={vi.fn()}
+        onDeleteFrame={vi.fn()}
+        onToggleGroup={vi.fn()}
+        onDeleteGroup={vi.fn()}
+        onAddConnection={onAddConnection}
+        onSetConnectionProperty={vi.fn()}
+        onSetConnectionChannel={vi.fn()}
+        onDisconnect={vi.fn()}
+        onInsertWireNode={vi.fn()}
+        onOpenProperties={vi.fn()}
+        onToggleBypass={vi.fn()}
+        onToggleExpand={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDuplicateGroup={vi.fn()}
+        onReplace={vi.fn()}
+        onOpenLibraryAt={vi.fn()}
+        onRequestLibrary={vi.fn()}
+        pendingLink={{ from: "c", point: { x: 500, y: 300 } }}
+        onPendingLinkChange={vi.fn()}
+        snap={false}
+        onToast={vi.fn()}
+      />,
+    );
+    const occupiedPort = container.querySelector<HTMLElement>('[data-node-id="blend"] [data-param-port="input"]')!;
+    fireEvent.pointerDown(occupiedPort, { button: 0 });
+    expect(onAddConnection).toHaveBeenCalledWith("c", "blend", "input3", undefined);
   });
 });

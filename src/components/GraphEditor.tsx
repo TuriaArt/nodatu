@@ -862,12 +862,16 @@ export function GraphEditor({
     const from = nodeById.get(fromId), to = nodeById.get(toId), root = rootRef.current;
     if (!from || !to || !root) return;
     const options = compatiblePropsForNode(graph, from.type, to);
+    const occupied = new Set(graph.connections.filter((c) => c.to === toId).map((c) => c.property));
     const port = target?.closest<HTMLElement>("[data-param-port]")?.dataset.paramPort;
-    if (port && options.some((prop) => prop.name === port)) {
-      onAddConnection(fromId, toId, port, channel);
+    if (to.type === "Blend" && NODE_MAP[from.type]?.outputs === "figure") {
+      const chosen = port && !occupied.has(port) && options.some((prop) => prop.name === port)
+        ? port
+        : nextBlendInputProperty(graph.connections, toId);
+      onAddConnection(fromId, toId, chosen, channel);
       onPendingLinkChange(null);
-    } else if (to.type === "Blend" && NODE_MAP[from.type]?.outputs === "figure") {
-      onAddConnection(fromId, toId, nextBlendInputProperty(graph.connections, toId), channel);
+    } else if (port && options.some((prop) => prop.name === port)) {
+      onAddConnection(fromId, toId, port, channel);
       onPendingLinkChange(null);
     } else if (options.length === 1) {
       onAddConnection(fromId, toId, options[0].name, channel);
