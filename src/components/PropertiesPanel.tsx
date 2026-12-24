@@ -157,6 +157,10 @@ function AudioAnalyzerMeter({ node }: { node: GraphNode }) {
 
 function useLiveAudioDevices(active: boolean) {
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  const refresh = () => {
+    if (!active || !isTauri()) return;
+    void listLiveAudioDevices().then(setDevices);
+  };
   useEffect(() => {
     if (!active || !isTauri()) return;
     let cancelled = false;
@@ -165,7 +169,7 @@ function useLiveAudioDevices(active: boolean) {
     });
     return () => { cancelled = true; };
   }, [active]);
-  return devices;
+  return { devices, refresh };
 }
 
 function AudioBandMeter({ node }: { node: GraphNode }) {
@@ -449,7 +453,13 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
   }, [onPanelRect, placement.ref]);
 
   const isAudio = isAudioNodeType(node.type);
-  const liveDevices = useLiveAudioDevices(isAudio);
+  const { devices: liveDevices, refresh: refreshLiveDevices } = useLiveAudioDevices(isAudio);
+  const appDevices = liveDevices.filter((d) => d.kind === "application");
+  const systemDevices = liveDevices.filter((d) => d.kind === "system");
+  const micDevices = liveDevices.filter((d) => d.kind === "microphone");
+  const selectedSource = typeof node.props._audioSource === "string" ? node.props._audioSource : "";
+  const missingAppSource =
+    selectedSource.startsWith("app:") && !appDevices.some((d) => d.id === selectedSource);
   const selectLiveSource = (value: string) => {
     onUpdate(node.id, "_audioSource", value);
     if (isLiveDeviceId(value) && isTauri() && !isNativeAudioActive(value)) {
@@ -498,36 +508,64 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
       {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
       {node.type === "Audio Analysis" && <>
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Источник звука
-          <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
-            <option value="__live__">Живой вход</option>
-            {liveDevices.length > 0 && (
-              <optgroup label="Системный звук (WASAPI)">
-                {liveDevices.filter((d) => d.kind === "system").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-              </optgroup>
+          <span className="flex min-w-0 items-center gap-1">
+            <select aria-label="Источник звука анализатора" value={typeof node.props._audioSource === "string" ? node.props._audioSource : (node.props.src ? "__legacy__" : "__live__")} onFocus={refreshLiveDevices} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[148px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+              <option value="__live__">Живой вход</option>
+              {missingAppSource && <option value={selectedSource}>Приложение не найдено (обновите)</option>}
+              {appDevices.length > 0 && (
+                <optgroup label="Приложения (изолированный звук)">
+                  {appDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+              {systemDevices.length > 0 && (
+                <optgroup label="Системный звук (WASAPI)">
+                  {systemDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+              {micDevices.length > 0 && (
+                <optgroup label="Микрофоны и входы">
+                  {micDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+              {node.props.src && (node.props._audioSource === undefined || node.props._audioSource === "__legacy__") && <option value="__legacy__">Ранее выбранный файл</option>}
+              {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !isLiveDeviceId(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
+              {audioSources.map((source, index) => <option key={source.id} value={source.id}>{source.label || `Аудио ${index + 1}`}{source.bypassed ? " · выключен" : ""}</option>)}
+            </select>
+            {isTauri() && (
+              <button type="button" onClick={refreshLiveDevices} title="Обновить список устройств и приложений" aria-label="Обновить список источников звука" className="compact-icon-button shrink-0">
+                <Icon name="refresh" size={12} />
+              </button>
             )}
-            {liveDevices.length > 0 && (
-              <optgroup label="Микрофоны и входы">
-                {liveDevices.filter((d) => d.kind === "microphone").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-              </optgroup>
-            )}
-            {node.props.src && (node.props._audioSource === undefined || node.props._audioSource === "__legacy__") && <option value="__legacy__">Ранее выбранный файл</option>}
-            {typeof node.props._audioSource === "string" && !["__live__", "__legacy__"].includes(node.props._audioSource) && !isLiveDeviceId(node.props._audioSource) && !audioSources.some((item) => item.id === node.props._audioSource) && <option value={node.props._audioSource}>Источник удалён</option>}
-            {audioSources.map((source, index) => <option key={source.id} value={source.id}>{source.label || `Аудио ${index + 1}`}{source.bypassed ? " · выключен" : ""}</option>)}
-          </select>
+          </span>
         </label>
         <AudioAnalyzerMeter node={node} />
       </>}
-      {node.type === "Audio" && !node.props._localAudio && liveDevices.length > 0 && (
+      {node.type === "Audio" && !node.props._localAudio && isTauri() && (
         <label className="flex items-center justify-between gap-2 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/65">Живой вход
-          <select aria-label="Живой источник звука" value={isLiveDeviceId(node.props._audioSource) ? node.props._audioSource : "__live__"} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[160px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
-            <option value="__live__">По умолчанию</option>
-            <optgroup label="Системный звук (WASAPI)">
-              {liveDevices.filter((d) => d.kind === "system").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-            </optgroup>
-            <optgroup label="Микрофоны и входы">
-              {liveDevices.filter((d) => d.kind === "microphone").map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-            </optgroup>
-          </select>
+          <span className="flex min-w-0 items-center gap-1">
+            <select aria-label="Живой источник звука" value={isLiveDeviceId(node.props._audioSource) ? node.props._audioSource : "__live__"} onFocus={refreshLiveDevices} onChange={(event) => selectLiveSource(event.target.value)} className="max-w-[148px] rounded border border-white/15 bg-[#171c19] px-1 py-1 text-white/85">
+              <option value="__live__">По умолчанию</option>
+              {missingAppSource && <option value={selectedSource}>Приложение не найдено (обновите)</option>}
+              {appDevices.length > 0 && (
+                <optgroup label="Приложения (изолированный звук)">
+                  {appDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+              {systemDevices.length > 0 && (
+                <optgroup label="Системный звук (WASAPI)">
+                  {systemDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+              {micDevices.length > 0 && (
+                <optgroup label="Микрофоны и входы">
+                  {micDevices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                </optgroup>
+              )}
+            </select>
+            <button type="button" onClick={refreshLiveDevices} title="Обновить список устройств и приложений" aria-label="Обновить список источников звука" className="compact-icon-button shrink-0">
+              <Icon name="refresh" size={12} />
+            </button>
+          </span>
         </label>
       )}
       {isMedia && <MediaRow node={node} onAttachMedia={onAttachMedia} onDetachMedia={onDetachMedia} onUpdate={onUpdate} mediaStatus={mediaStatus} />}

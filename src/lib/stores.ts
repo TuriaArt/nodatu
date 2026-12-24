@@ -4,7 +4,7 @@ import { isTauri, tauriInvoke } from "./tauriBridge";
 
 /* Shared live-input state read by the render engine (Audio and MIDI CC nodes). */
 
-export type AudioInputSource = "microphone" | "system";
+export type AudioInputSource = "microphone" | "system" | "application";
 
 export interface AudioDeviceInfo {
   id: string;
@@ -57,7 +57,10 @@ export function subscribeAudio(listener: () => void): () => void {
 const publishAudio = () => audioListeners.forEach((listener) => listener());
 
 export function isLiveDeviceId(value: unknown): value is string {
-  return typeof value === "string" && (value.startsWith("system:") || value.startsWith("mic:"));
+  return (
+    typeof value === "string" &&
+    (value.startsWith("system:") || value.startsWith("mic:") || value.startsWith("app:"))
+  );
 }
 
 export async function listLiveAudioDevices(): Promise<AudioDeviceInfo[]> {
@@ -93,7 +96,7 @@ function syncLegacyStoreFromNative() {
   if (audioStream) return;
   const preferred =
     (legacyActiveNativeId && nativeSources.get(legacyActiveNativeId)) ||
-    Array.from(nativeSources.values()).find((s) => s.kind === "system") ||
+    Array.from(nativeSources.values()).find((s) => s.kind === "application" || s.kind === "system") ||
     Array.from(nativeSources.values())[0];
 
   if (!preferred) {
@@ -238,7 +241,7 @@ function releaseAudio() {
   if (oldContext && oldContext.state !== "closed") void oldContext.close().catch(() => undefined);
 }
 
-export async function enableAudio(input: AudioInputSource = "microphone"): Promise<void> {
+export async function enableAudio(input: "microphone" | "system" = "microphone"): Promise<void> {
   if (isTauri()) {
     const deviceId = input === "system" ? "system:default" : "mic:default";
     audioStore.error = "";
@@ -353,7 +356,7 @@ function resolveNativeSource(sourceId?: string): LiveAudioSourceState | null {
   if (legacyActiveNativeId && nativeSources.has(legacyActiveNativeId)) {
     return nativeSources.get(legacyActiveNativeId) ?? null;
   }
-  return Array.from(nativeSources.values()).find((s) => s.kind === "system") ?? Array.from(nativeSources.values())[0] ?? null;
+  return Array.from(nativeSources.values()).find((s) => s.kind === "application" || s.kind === "system") ?? Array.from(nativeSources.values())[0] ?? null;
 }
 
 export function liveAudioSnapshot(sourceId?: string): AudioSnapshot | null {

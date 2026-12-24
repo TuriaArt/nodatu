@@ -10,7 +10,6 @@ import {
   stopNativeAudio,
   subscribeAudio,
   type AudioDeviceInfo,
-  type AudioInputSource,
   type LiveAudioSourceState,
 } from "../lib/stores";
 import { isTauri } from "../lib/tauriBridge";
@@ -44,7 +43,7 @@ function NativeAudioDeviceRow({
     <div className={`rounded-lg border p-2.5 transition ${active ? "border-[var(--accent)]/40 bg-[var(--accent)]/[0.06]" : "border-white/[0.08] bg-black/20"}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Icon name={device.kind === "system" ? "monitor" : "audio"} size={14} className={active ? "shrink-0 text-[var(--accent)]" : "shrink-0 text-white/45"} />
+          <Icon name={device.kind === "application" ? "panel" : device.kind === "system" ? "monitor" : "audio"} size={14} className={active ? "shrink-0 text-[var(--accent)]" : "shrink-0 text-white/45"} />
           <span className="truncate text-[12px] text-white/85" title={device.label}>{device.label}</span>
         </div>
         <button
@@ -71,7 +70,9 @@ function NativeAudioDeviceRow({
 
 export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose: () => void; onToast: (message: string) => void }) {
   const [state, setState] = useState(snapshot);
-  const [source, setSource] = useState<AudioInputSource>(audioStore.source ?? "microphone");
+  const [source, setSource] = useState<"microphone" | "system">(
+    audioStore.source === "system" ? "system" : "microphone",
+  );
   const [busy, setBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
@@ -93,7 +94,7 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
     if (!open) return;
     const refresh = () => setState(snapshot());
     refresh();
-    if (audioStore.source) setSource(audioStore.source);
+    if (audioStore.source === "microphone" || audioStore.source === "system") setSource(audioStore.source);
     if (nativeMode) {
       void loadDevices();
     }
@@ -106,6 +107,7 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
   if (!open) return null;
 
   if (nativeMode) {
+    const appDevices = devices.filter((d) => d.kind === "application");
     const systemDevices = devices.filter((d) => d.kind === "system");
     const micDevices = devices.filter((d) => d.kind === "microphone");
     const activeMap = new Map(state.nativeSources.map((s) => [s.id, s]));
@@ -130,11 +132,30 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
     return (
       <ModalFrame onClose={onClose} width="max-w-[540px]">
         <div data-audio-input data-audio-status={state.nativeSources.length > 0 ? "connected" : "disconnected"} data-audio-active={state.source ?? ""}>
-          <ModalHead title="Аудиовходы (WASAPI)" subtitle="Параллельный захват системного звука и микрофонов" icon="volume" onClose={onClose} />
+          <ModalHead title="Аудиовходы (WASAPI)" subtitle="Приложения, системный звук и микрофоны — параллельно" icon="volume" onClose={onClose} />
           <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4">
             <p className="text-[12px] leading-snug text-white/60">
-              Можно включить <strong>несколько источников одновременно</strong> — например, системный звук (WASAPI Loopback: Bitwig, FL Studio ASIO, браузер) и микрофон. Конкретный источник также выбирается прямо внутри каждого узла «Аудио» или «Анализ аудио».
+              Можно включить <strong>несколько источников одновременно</strong> — например, изолированный звук конкретного приложения (Bitwig Studio на FL Studio ASIO / WASAPI, плеер, браузер), системный звук и микрофон. Конкретный источник также выбирается прямо внутри каждого узла «Аудио» или «Анализ аудио».
             </p>
+
+            <div className="space-y-1.5">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Приложения (изолированный звук)</p>
+              {appDevices.length > 0 ? (
+                appDevices.map((device) => (
+                  <NativeAudioDeviceRow
+                    key={device.id}
+                    device={device}
+                    activeState={activeMap.get(device.id)}
+                    busy={busyId === device.id}
+                    onToggle={() => void toggleDevice(device)}
+                  />
+                ))
+              ) : !loadingDevices ? (
+                <p className="rounded-lg border border-white/[0.06] bg-black/15 px-3 py-2 text-[11px] text-white/45">
+                  Окна приложений не найдены. Запустите нужное приложение (например, Bitwig или плеер) и нажмите «Обновить список».
+                </p>
+              ) : null}
+            </div>
 
             {systemDevices.length > 0 && (
               <div className="space-y-1.5">

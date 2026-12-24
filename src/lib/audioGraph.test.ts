@@ -7,7 +7,7 @@ import { fileAudioLevel, fileAudioSnapshot } from "./audioFiles";
 import type { Graph, GraphNode } from "./types";
 
 vi.mock("./stores", () => ({
-  isLiveDeviceId: (v: unknown) => typeof v === "string" && (v.startsWith("system:") || v.startsWith("mic:")),
+  isLiveDeviceId: (v: unknown) => typeof v === "string" && (v.startsWith("system:") || v.startsWith("mic:") || v.startsWith("app:")),
   liveAudioLevel: vi.fn(),
   liveAudioSnapshot: vi.fn(),
   midiStore: { values: new Map() },
@@ -117,5 +117,28 @@ describe("Audio graph evaluation", () => {
     expect(radius(graph({ _localAudio: true }))).toBe(0);
     expect(fileAudioLevel).toHaveBeenCalledWith("audio", 20, 2000);
     expect(liveAudioLevel).not.toHaveBeenCalled();
+  });
+  it("routes per-application live sources independently for Audio and Audio Analysis nodes", () => {
+    const appSource = "app:4242:Bitwig Studio.exe";
+    const bins = new Uint8Array(1024);
+    bins.fill(180);
+    vi.mocked(liveAudioLevel).mockReturnValue(0.6);
+    vi.mocked(liveAudioSnapshot).mockReturnValue({ frequencyData: bins, fftSize: 2048, sampleRate: 48000, rms: 0.5 });
+
+    const audioRes = radius(graph({ _audioSource: appSource }));
+    expect(audioRes).toBe(60);
+    expect(liveAudioLevel).toHaveBeenCalledWith(20, 2000, appSource);
+
+    const g: Graph = {
+      nodes: [
+        node("analyzer", "Audio Analysis", { _audioSource: appSource, smooth: 0 }),
+        node("circle", "Circle"),
+      ],
+      connections: [{ id: "w", from: "analyzer", to: "circle", property: "radius", channel: "volume" }],
+    };
+    const evaluator = new GraphEvaluator();
+    evaluator.evaluate(g, frame);
+    expect(liveAudioSnapshot).toHaveBeenCalledWith(appSource);
+    expect(evaluator.inspectProps("circle").radius).toBe(100);
   });
 });
