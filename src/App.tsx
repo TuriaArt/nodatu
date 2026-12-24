@@ -314,6 +314,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.style.setProperty("--accent", uiPrefs.accent);
+    document.documentElement.dataset.uiText = uiPrefs.uiTextScale;
     savePrefs(uiPrefs);
   }, [uiPrefs]);
 

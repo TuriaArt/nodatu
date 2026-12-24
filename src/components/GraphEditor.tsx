@@ -71,7 +71,7 @@ export function nodeBox(node: Pick<GraphNode, "type" | "expanded"> & { props?: G
   if (node.type === "Audio Analysis") return { w: 104, h: 216 };
   if (node.type === "OSC Hub") {
     const count = nodeOutputChannels({ type: node.type, props: node.props ?? {} }).length;
-    return { w: 148, h: count === 0 ? 76 : 38 + count * 24 + 8 };
+    return { w: 176, h: count === 0 ? 84 : 40 + count * 28 + 8 };
   }
   return node.expanded ? { ...NODE_EXPANDED } : { w: NODE_COMPACT, h: NODE_COMPACT };
 }
@@ -220,7 +220,7 @@ export function getWireGeometries(connections: Connection[], nodes: Map<string, 
       const fromChannels = isMultiOutputNode(from.type) ? nodeOutputChannels(from) : [];
       const channelIndex = fromChannels.length ? Math.max(0, fromChannels.findIndex((channel) => channel.id === (connection.channel ?? fromChannels[0].id))) : -1;
       const sourceDelta = offset?.get(from.id) ?? { x: 0, y: 0 };
-      const sourceAnchor = channelIndex < 0 ? undefined : { x: from.x + sourceDelta.x + nodeBox(from).w / 2, y: from.y + sourceDelta.y - nodeBox(from).h / 2 + 47 + channelIndex * 24 };
+      const sourceAnchor = channelIndex < 0 ? undefined : { x: from.x + sourceDelta.x + nodeBox(from).w / 2, y: from.y + sourceDelta.y - nodeBox(from).h / 2 + (from.type === "OSC Hub" ? 54 + channelIndex * 28 : 47 + channelIndex * 24) };
       if (group.length === 1) { result.set(connection.id, getWireGeometry(from, to, offset, undefined, anchor, viewScale, sourceAnchor)); return; }
       const reverse = from.id > to.id;
       result.set(connection.id, getWireGeometry(reverse ? to : from, reverse ? from : to, offset, { index, count: group.length, reverse }, anchor, viewScale, sourceAnchor));
@@ -480,24 +480,24 @@ export function GraphNodeCard({
         </div>}
       </div>
       {analyzer && <div className="absolute inset-0" data-analyzer-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
-        <div data-analyzer-heading className="flex h-[35px] items-center gap-1 border-b border-white/10 px-1 text-[11px] font-semibold leading-[12px] text-white/90"><Icon name="activity" size={12} className="shrink-0" /><span>Аудио-<br />анализатор</span></div>
-        {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pr-3 text-[11px] text-white/75" style={{ top: 35 + index * 24 }}>
+        <div data-analyzer-heading className="flex h-[35px] items-center gap-1 border-b border-white/15 px-1.5 text-[11px] font-semibold leading-[12px] text-white"><Icon name="activity" size={12} className="shrink-0" /><span>Аудио-<br />анализатор</span></div>
+        {(def.outputChannels ?? []).map((channel, index) => <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pr-3 text-[11px] font-medium text-white" style={{ top: 35 + index * 24 }}>
           <span>{channel.label}</span>
           <button type="button" data-output-channel={channel.id} aria-label={`Выход ${channel.label}`} title={`Потяните от выхода «${channel.label}»`} onPointerDown={(event) => onStartLink(event, node, channel.id)} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }} className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" /></button>
         </div>)}
       </div>}
       {isOscHub && <div className="absolute inset-0" data-osc-hub-card style={{ opacity: node.bypassed ? 0.45 : 1 }}>
-        <div data-osc-hub-heading className="flex h-[35px] items-center justify-between gap-1 border-b border-white/10 px-2 text-[11px] font-semibold leading-[12px] text-white/90">
-          <span className="flex min-w-0 items-center gap-1.5 truncate"><Icon name="activity" size={12} className="shrink-0 text-[var(--accent)]" /><span className="truncate">Bitwig / OSC</span></span>
-          {oscChannels.length > 0 && <span className="shrink-0 font-mono text-[10px] font-normal text-white/45">{oscChannels.length}</span>}
+        <div data-osc-hub-heading className="flex h-[40px] items-center justify-between gap-1.5 border-b border-white/15 px-2.5 text-[13px] font-semibold leading-tight text-white">
+          <span className="flex min-w-0 items-center gap-1.5 truncate"><Icon name="activity" size={13} className="shrink-0 text-[var(--accent)]" /><span className="truncate">Bitwig / OSC</span></span>
+          {oscChannels.length > 0 && <span className="shrink-0 font-mono text-[11px] font-normal text-white/75">{oscChannels.length}</span>}
         </div>
         {oscChannels.length === 0 ? (
-          <div className="flex h-[41px] items-center justify-center px-2 text-center text-[10px] leading-tight text-white/45">
+          <div className="flex h-[44px] items-center justify-center px-2.5 text-center text-[11px] leading-tight text-white/75">
             Кликните → + выходы
           </div>
         ) : (
           oscChannels.map((channel, index) => (
-            <div key={channel.id} className="absolute left-0 right-0 flex h-6 items-center justify-end pl-2 pr-3 text-[11px] text-white/80" style={{ top: 35 + index * 24 }} title={channel.id}>
+            <div key={channel.id} className="absolute left-0 right-0 flex h-7 items-center justify-end pl-2.5 pr-3.5 text-[12px] font-medium text-white" style={{ top: 40 + index * 28 }} title={channel.id}>
               <span className="truncate">{channel.label}</span>
               <button
                 type="button"
@@ -508,7 +508,7 @@ export function GraphNodeCard({
                 onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onPendingChannel?.(node, channel.id); }}
                 className="absolute -right-2.5 grid h-5 w-5 cursor-crosshair place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
               >
-                <span className="h-3 w-3 rounded-full border border-[#070a08] bg-[#a3f0b0]" />
+                <span className="h-3.5 w-3.5 rounded-full border border-[#070a08] bg-[#a3f0b0]" />
               </button>
             </div>
           ))
@@ -600,14 +600,14 @@ export function GraphNodeCard({
           {visiblePorts.map((prop) => (
             <div key={prop.name} data-param-port={prop.name} data-connected={connected.has(prop.name) ? "true" : "false"}
               title={`${rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}${connected.has(prop.name) ? " · подключено" : ""}`}
-              className="flex h-5 w-max items-center gap-1 whitespace-nowrap rounded bg-[#101313]/95 pr-1.5 text-[10px] text-white/80">
-              <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/55"}`} />
+              className="flex h-5 w-max items-center gap-1.5 whitespace-nowrap rounded bg-[#101313]/95 pr-2 text-[11px] font-medium text-white/95">
+              <span className={`block h-2.5 w-2.5 rounded-full border border-[#080a09] ${connected.has(prop.name) ? "bg-[var(--accent)]" : "bg-white/65"}`} />
               <span>{rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name}</span>
             </div>
           ))}
         </div>
       )}
-      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/10 bg-[#101313]/95 px-1.5 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white/80" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
+      <span data-node-label title={(def?.props.filter((prop) => !prop.hidden).map((prop) => rotationLabel(prop.name, node.type) ?? PROP_RU[prop.name] ?? prop.name).join(", ")) || "Нет параметров"} className="absolute left-1/2 z-20 whitespace-nowrap rounded border border-white/20 bg-[#101313]/95 px-2 py-0.5 text-[12px] font-medium tracking-[0.01em] text-white" style={{ top: box.h + Math.max(canLink ? 7 : 0, visiblePorts.length * 20 / annotationScale) + 3 / annotationScale, transform: `scale(${1 / annotationScale}) translateX(-50%)`, transformOrigin: "top left" }}>
         {autoLabel ?? def?.label ?? node.type}
       </span>
     </div>
@@ -1110,7 +1110,7 @@ export function GraphEditor({
   const tempWirePath = (from: GraphNode, to: Vec2, channel?: string) => {
     const channels = isMultiOutputNode(from.type) ? nodeOutputChannels(from) : [];
     const index = channels.length ? Math.max(0, channels.findIndex((item) => item.id === (channel ?? channels[0].id))) : -1;
-    const anchor = index < 0 ? undefined : { x: from.x + nodeBox(from).w / 2, y: from.y - nodeBox(from).h / 2 + 47 + index * 24 };
+    const anchor = index < 0 ? undefined : { x: from.x + nodeBox(from).w / 2, y: from.y - nodeBox(from).h / 2 + (from.type === "OSC Hub" ? 54 + index * 28 : 47 + index * 24) };
     return getWireGeometry(from, { ...from, type: "Number", expanded: false, id: "__pending__", x: to.x, y: to.y, size: 0 }, undefined, undefined, undefined, 1, anchor).path;
   };
   const dragWire = linkingNode && link ? tempWirePath(linkingNode, link.cursor, link.channel) : null;
@@ -1229,7 +1229,7 @@ export function GraphEditor({
           if (!geometry) return null;
           const scene = connection.accent === "scene";
           const post = connection.accent === "post";
-          const color = scene ? "text-[#d5f9dc]" : post ? "text-[#e5d2fa]" : "text-white/80";
+          const color = scene ? "text-[#e2fde8]" : post ? "text-[#f1e4ff]" : "text-white";
           const previous = adjacentConnectionProperty(graph, connection, -1);
           const next = adjacentConnectionProperty(graph, connection, 1);
           const channels = nodeOutputChannels(from, oscStore.entries);
@@ -1343,20 +1343,20 @@ export function GraphEditor({
         const root = rootRef.current;
         const width = root?.clientWidth || window.innerWidth;
         const height = root?.clientHeight || window.innerHeight;
-        const rowHeight = height < 300 ? 28 : 32, headerHeight = 36, padding = 14;
+        const rowHeight = height < 300 ? 30 : 38, headerHeight = 42, padding = 14;
         const rows = Math.max(1, Math.min(options.length || 1, Math.floor((height - headerHeight - padding - 16) / rowHeight)));
         const columns = Math.ceil(Math.max(1, options.length) / rows);
-        const menuWidth = Math.min(width, columns * 200 + padding);
+        const menuWidth = Math.min(width, columns * 224 + padding);
         const menuHeight = headerHeight + rows * rowHeight + padding;
         const compact = (menuWidth - padding) / columns < 130;
         const left = Math.max(0, Math.min(insertionMenu.x, width - menuWidth));
         const top = Math.max(0, Math.min(insertionMenu.y, height - menuHeight));
         return (
           <div data-wire-insert-menu role="dialog" aria-label="Вставить узел в связь" className="glass-panel absolute z-40 rounded-xl p-1.5" style={{ left, top, width: menuWidth }} onPointerDown={(event) => event.stopPropagation()}>
-            <div className="flex h-9 items-center justify-between px-2 text-[11px] text-white/50"><span>Вставить в связь</span><button type="button" aria-label="Закрыть список узлов" onClick={() => setInsertionMenu(null)}><Icon name="close" size={13} /></button></div>
+            <div className="flex h-10 items-center justify-between px-2 text-[13px] font-medium text-white/85"><span>Вставить в связь</span><button type="button" aria-label="Закрыть список узлов" onClick={() => setInsertionMenu(null)}><Icon name="close" size={14} /></button></div>
             <div className="grid" style={{ gridAutoFlow: "column", gridTemplateRows: `repeat(${rows}, ${rowHeight}px)`, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-              {options.map(({ def }) => <button key={def.type} type="button" data-wire-insert-type={def.type} className="flex min-w-0 items-center rounded-md px-1 text-left text-white/80 hover:bg-white/[0.08]" style={{ gap: compact ? 3 : 8, fontSize: compact ? 8 : 12, lineHeight: compact ? "9px" : "14px" }} onClick={() => { onInsertWireNode(connection.id, def.type); setInsertionMenu(null); }}><Icon name={def.icon} size={compact ? 10 : 14} className="shrink-0" /><span className="min-w-0" style={{ overflowWrap: "anywhere" }}>{def.label}</span></button>)}
-              {!options.length && <p className="px-2 text-[12px] text-white/50">Нет подходящих узлов для этой связи</p>}
+              {options.map(({ def }) => <button key={def.type} type="button" data-wire-insert-type={def.type} className="flex min-w-0 items-center rounded-md px-1.5 text-left text-white/95 hover:bg-white/[0.1]" style={{ gap: compact ? 4 : 8, fontSize: compact ? 11 : 14, lineHeight: compact ? "13px" : "18px" }} onClick={() => { onInsertWireNode(connection.id, def.type); setInsertionMenu(null); }}><Icon name={def.icon} size={compact ? 12 : 16} className="shrink-0" /><span className="min-w-0" style={{ overflowWrap: "anywhere" }}>{def.label}</span></button>)}
+              {!options.length && <p className="px-2 text-[13px] text-white/75">Нет подходящих узлов для этой связи</p>}
             </div>
           </div>
         );

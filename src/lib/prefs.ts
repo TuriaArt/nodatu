@@ -2,6 +2,7 @@ import { DEFAULT_GRAPH_ZOOM, GRAPH_ZOOM_LEVELS } from "./graphZoom";
 import { validPreviewFrame, type PreviewFrame } from "./previewFrame";
 
 export type EditorBackground = "dots" | "grid" | "image" | "animated";
+export type UiTextScale = "compact" | "large" | "xlarge";
 
 export const QUICK_ACTION_IDS = [
   "new", "open", "save", "saveAs", "import", "exportProject", "undo", "redo", "randomize", "randomParameters", "randomNodes",
@@ -17,6 +18,7 @@ export interface UiPrefs {
   pinnedActions: QuickActionId[];
   previewFrame: PreviewFrame | null;
   baseGraphZoom: number;
+  uiTextScale: UiTextScale;
 }
 
 export const ACCENT_PRESETS = [
@@ -37,6 +39,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   pinnedActions: ["undo", "redo"],
   previewFrame: null,
   baseGraphZoom: DEFAULT_GRAPH_ZOOM,
+  uiTextScale: "large",
 };
 
 const PREFS_KEY = "nodatu-ui-prefs-v1";
@@ -53,6 +56,7 @@ export function readPrefs(): UiPrefs {
       bgImage: typeof parsed.bgImage === "string" ? parsed.bgImage : null,
       previewFrame: validPreviewFrame(parsed.previewFrame) ? parsed.previewFrame : null,
       baseGraphZoom: GRAPH_ZOOM_LEVELS.includes(parsed.baseGraphZoom as typeof GRAPH_ZOOM_LEVELS[number]) ? parsed.baseGraphZoom! : DEFAULT_GRAPH_ZOOM,
+      uiTextScale: ["compact", "large", "xlarge"].includes(String(parsed.uiTextScale)) ? (parsed.uiTextScale as UiTextScale) : DEFAULT_PREFS.uiTextScale,
       pinnedActions: Array.isArray(parsed.pinnedActions)
         ? [...new Set(parsed.pinnedActions.filter((id): id is QuickActionId => QUICK_ACTION_IDS.includes(id as QuickActionId)))]
         : [...DEFAULT_PREFS.pinnedActions],

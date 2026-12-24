@@ -325,14 +325,14 @@ function OscHubInspector({
   };
 
   return (
-    <div className="space-y-2.5 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/70" data-osc-hub-inspector>
+    <div className="space-y-2.5 border-t border-white/[0.08] px-3 py-2.5 text-[12px] text-white/85" data-osc-hub-inspector>
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className={oscStore.running ? "font-mono text-[10px] text-[var(--accent)]" : "font-mono text-[10px] text-white/45"}>
+          <span className={oscStore.running ? "font-mono text-[11px] font-medium text-[var(--accent)]" : "font-mono text-[11px] text-white/75"}>
             {oscStore.running ? `${oscStore.host}:${oscStore.port}` : "OSC выключен"}
           </span>
           {deviceName && (
-            <span className="truncate rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-white/75" title={`Активное устройство Bitwig: ${deviceName}`}>
+            <span className="truncate rounded border border-white/15 bg-white/[0.07] px-1.5 py-0.5 text-[11px] text-white/90" title={`Активное устройство Bitwig: ${deviceName}`}>
               {deviceName}
             </span>
           )}
@@ -341,48 +341,48 @@ function OscHubInspector({
           <button
             type="button"
             onClick={() => void startOsc().catch(() => undefined)}
-            className="shrink-0 rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] text-white/85 hover:bg-white/[0.12]"
+            className="shrink-0 rounded border border-white/20 bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/[0.16]"
           >
             Включить :{oscStore.port}
           </button>
         )}
       </div>
 
-      <div className="space-y-1">
-        <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-white/45">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-white/75">
           <span>Выходы карточки ({selected.length})</span>
         </div>
         {selected.length === 0 ? (
-          <div className="rounded border border-dashed border-white/10 bg-white/[0.02] px-2 py-2 text-[10px] leading-snug text-white/45">
+          <div className="rounded border border-dashed border-white/15 bg-white/[0.03] px-2.5 py-2.5 text-[12px] leading-snug text-white/75">
             Пока нет выходов. Нажмите <b>+</b> рядом с параметрами ниже — карточка расширится автоматически.
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {selected.map((address) => {
               const label = resolveOscChannelLabel(address, oscStore.entries);
               const val = readOscValue(address, 0);
               const active = isOscEntryActive(address, nowMs);
               const barPct = val !== null && val >= 0 && val <= 1 ? val * 100 : null;
               return (
-                <div key={address} data-osc-selected={address} className="rounded border border-white/10 bg-white/[0.03] px-2 py-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/25"}`} />
-                    <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-white/90" title={address}>{label}</span>
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/75">{formatVal(val)}</span>
+                <div key={address} data-osc-selected={address} className="rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/35"}`} />
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-white" title={address}>{label}</span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/95">{formatVal(val)}</span>
                     <button
                       type="button"
                       onClick={() => removeChannel(address)}
                       aria-label={`Убрать выход ${label}`}
                       title={`Убрать ${address}`}
-                      className="grid h-4 w-4 shrink-0 place-items-center rounded text-white/45 hover:bg-white/10 hover:text-[#ff9b9b]"
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded text-white/70 hover:bg-white/12 hover:text-[#ff9b9b]"
                     >
-                      <Icon name="close" size={10} />
+                      <Icon name="close" size={12} />
                     </button>
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2">
-                    <span className="truncate font-mono text-[9px] text-white/35">{address}</span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="truncate font-mono text-[10px] text-white/65">{address}</span>
                     {barPct !== null && (
-                      <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+                      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
                         <span className="block h-full bg-[var(--accent)]" style={{ width: `${barPct}%` }} />
                       </span>
                     )}
@@ -394,16 +394,16 @@ function OscHubInspector({
         )}
       </div>
 
-      <div className="space-y-1.5 border-t border-white/[0.07] pt-2">
+      <div className="space-y-1.5 border-t border-white/[0.08] pt-2.5">
         <div className="flex items-center justify-between gap-1">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setFilterMode("active")}
-              className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
+              className={`rounded border px-2 py-0.5 text-[11px] transition ${
                 effectiveMode === "active"
-                  ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.12] text-[var(--accent)]"
-                  : "border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08]"
+                  ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.14] text-[var(--accent)]"
+                  : "border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.1]"
               }`}
             >
               ● Активные ({activeNumeric.length})
@@ -411,10 +411,10 @@ function OscHubInspector({
             <button
               type="button"
               onClick={() => setFilterMode("all")}
-              className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
+              className={`rounded border px-2 py-0.5 text-[11px] transition ${
                 effectiveMode === "all"
-                  ? "border-white/30 bg-white/[0.12] text-white/90"
-                  : "border-white/10 bg-white/[0.03] text-white/55 hover:bg-white/[0.08]"
+                  ? "border-white/35 bg-white/[0.14] text-white"
+                  : "border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.1]"
               }`}
             >
               Все ({numericEntries.length})
@@ -424,7 +424,7 @@ function OscHubInspector({
             <button
               type="button"
               onClick={addAllActive}
-              className="rounded border border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] px-1.5 py-0.5 text-[10px] text-[var(--accent)] hover:bg-[var(--accent)]/[0.16]"
+              className="rounded border border-[var(--accent)]/35 bg-[var(--accent)]/[0.1] px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
               title="Добавить до 8 недавно изменившихся параметров"
             >
               + Все активные
@@ -432,9 +432,9 @@ function OscHubInspector({
           )}
         </div>
 
-        <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+        <div className="max-h-56 space-y-1 overflow-y-auto pr-0.5">
           {visibleAvailable.length === 0 ? (
-            <div className="rounded border border-white/[0.07] bg-white/[0.02] px-2 py-2 text-[10px] leading-snug text-white/45">
+            <div className="rounded border border-white/[0.09] bg-white/[0.03] px-2.5 py-2.5 text-[11px] leading-snug text-white/75">
               {numericEntries.length === 0
                 ? "Числовые OSC-параметры ещё не приходили. Запустите воспроизведение или нажмите Send Ping & Snapshot в Bitwig."
                 : effectiveMode === "active"
@@ -446,22 +446,22 @@ function OscHubInspector({
               const label = resolveOscChannelLabel(entry.address, oscStore.entries);
               const active = isOscEntryActive(entry.address, nowMs);
               return (
-                <div key={entry.address} className="flex items-center gap-1.5 rounded border border-white/[0.07] bg-white/[0.02] px-2 py-1 hover:bg-white/[0.05]">
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/20"}`} />
+                <div key={entry.address} className="flex items-center gap-2 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 hover:bg-white/[0.07]">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${active ? "bg-[var(--accent)]" : "bg-white/30"}`} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] text-white/85">{label}</div>
-                    <div className="truncate font-mono text-[9px] text-white/35">{entry.address}</div>
+                    <div className="truncate text-[12px] font-medium text-white/95">{label}</div>
+                    <div className="truncate font-mono text-[10px] text-white/65">{entry.address}</div>
                   </div>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/60">{formatVal(entry.value)}</span>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/90">{formatVal(entry.value)}</span>
                   <button
                     type="button"
                     data-osc-add={entry.address}
                     onClick={() => addChannel(entry.address)}
                     aria-label={`Добавить выход ${label}`}
                     title={`Добавить ${entry.address}`}
-                    className="grid h-5 w-5 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-white/85 hover:border-[var(--accent)]/50 hover:bg-[var(--accent)]/[0.15] hover:text-[var(--accent)]"
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded border border-white/20 bg-white/[0.08] text-white hover:border-[var(--accent)]/55 hover:bg-[var(--accent)]/[0.18] hover:text-[var(--accent)]"
                   >
-                    <Icon name="plus" size={11} />
+                    <Icon name="plus" size={12} />
                   </button>
                 </div>
               );
@@ -484,15 +484,15 @@ function OscHubInspector({
             onChange={(event) => setManualAddr(event.target.value)}
             placeholder="/адрес вручную..."
             aria-label="Добавить OSC-адрес вручную"
-            className="min-w-0 flex-1 rounded border border-white/15 bg-[#171c19] px-2 py-1 font-mono text-[10px] text-white/85 placeholder:text-white/30"
+            className="min-w-0 flex-1 rounded border border-white/20 bg-[#171c19] px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-white/55"
           />
           <button
             type="submit"
-            className="grid h-6 w-6 shrink-0 place-items-center rounded border border-white/15 bg-white/[0.06] text-white/85 hover:bg-white/[0.14]"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded border border-white/20 bg-white/[0.08] text-white hover:bg-white/[0.16]"
             aria-label="Добавить введённый OSC-адрес"
             title="Добавить адрес"
           >
-            <Icon name="plus" size={11} />
+            <Icon name="plus" size={13} />
           </button>
         </form>
       </div>
@@ -540,27 +540,27 @@ function MultiplyQuickPresets({
   const staticOut = Math.round((staticIn * currentMult + staticOff) * 1000) / 1000;
 
   return (
-    <div className="space-y-1.5 border-t border-white/[0.07] px-2.5 py-2 text-[11px] text-white/70" data-multiply-presets>
-      <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] tabular-nums text-white/60">
-        <span ref={inputRef} className="text-white/85">{staticIn}</span>
+    <div className="space-y-2 border-t border-white/[0.08] px-3 py-2.5 text-[12px] text-white/85" data-multiply-presets>
+      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] tabular-nums text-white/80">
+        <span ref={inputRef} className="text-white">{staticIn}</span>
         <span>×</span>
-        <span ref={multRef} className="text-[var(--accent)]">{currentMult}</span>
+        <span ref={multRef} className="font-semibold text-[var(--accent)]">{currentMult}</span>
         <span>+</span>
-        <span ref={offsetRef} className="text-white/85">{staticOff}</span>
+        <span ref={offsetRef} className="text-white">{staticOff}</span>
         <span>=</span>
         <span ref={outRef} className="font-semibold text-white">{staticOut}</span>
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1.5">
         {MULTIPLY_PRESETS.map((preset) => (
           <button
             key={preset}
             type="button"
             data-multiply-preset={preset}
             onClick={() => onSelectMultiplier(preset)}
-            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+            className={`rounded border px-2 py-1 font-mono text-[11px] transition ${
               Math.abs(currentMult - preset) < 1e-6
-                ? "border-[var(--accent)]/45 bg-[var(--accent)]/[0.12] text-[var(--accent)]"
-                : "border-white/10 bg-white/[0.03] text-white/60 hover:bg-white/[0.08] hover:text-white"
+                ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.14] text-[var(--accent)]"
+                : "border-white/15 bg-white/[0.05] text-white/85 hover:bg-white/[0.12] hover:text-white"
             }`}
           >
             ×{preset}
@@ -795,8 +795,8 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
   const isColor = node.type === "Color";
   const availableWidth = viewport.width - 24;
   const columns = 1;
-  const rowHeight = 46;
-  const width = Math.min(availableWidth, 320);
+  const rowHeight = 56;
+  const width = Math.min(availableWidth, 376);
   const placement = usePanelPlacement(position, width, viewport);
   const [posOverride, setPosOverride] = useState<Vec2 | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -893,17 +893,17 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
           <Icon name={def?.icon ?? "circle"} size={14} className="text-white/80" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[13px] font-medium text-white/90">{def?.label ?? node.type}</h3>
-          <p className="truncate text-[10px] text-white/45">{FAMILY_RU[def?.family ?? "tools"]} · выход: {OUTPUT_RU[def?.outputs ?? "figure"]}</p>
+          <h3 className="truncate text-[14px] font-semibold text-white">{def?.label ?? node.type}</h3>
+          <p className="truncate text-[11px] text-white/75">{FAMILY_RU[def?.family ?? "tools"]} · выход: {OUTPUT_RU[def?.outputs ?? "figure"]}</p>
         </div>
-        <button type="button" onClick={onTogglePin} className="compact-icon-button" title={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={13} /></button>
-        {node.bypassed && <span className="font-mono text-[10px] text-[#ffce87]">БАЙПАС</span>}
+        <button type="button" onClick={onTogglePin} className="compact-icon-button" title={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-label={pinned ? "Открепить инспектор" : "Закрепить инспектор"} aria-pressed={pinned}><Icon name="panel" size={14} /></button>
+        {node.bypassed && <span className="font-mono text-[11px] font-medium text-[#ffce87]">БАЙПАС</span>}
         <button type="button" onClick={onClose} className="compact-icon-button" aria-label="Закрыть параметры" title="Закрыть (Esc)">
-          <Icon name="close" size={13} />
+          <Icon name="close" size={14} />
         </button>
       </div>
 
-      <p className="px-3 py-2 text-[11px] leading-snug text-white/55">{def?.description}</p>
+      <p className="px-3 py-2 text-[12px] leading-snug text-white/80">{def?.description}</p>
       {node.type === "Particles" && <p className="px-3 pb-2 text-[11px] leading-snug text-white/45">Для облака подключите узел «Изображение». Для узнаваемой картинки попробуйте 1000 частиц/с, скорость и гравитацию 0; поверните облако по X или Y, чтобы увидеть глубину.</p>}
       {node.type === "OSC" && (
         <OscLiveInspector
@@ -994,7 +994,7 @@ export function PropertiesPanel({ node, audioSources, position, connectedInputs,
             else Object.entries(patch).forEach(([name, value]) => onUpdate(node.id, name, value));
           }} />
         )}
-        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: connectedInputs.some((input) => input.channelLabel) ? 64 : rowHeight }}>
+        <div data-property-grid className="compact-property-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: connectedInputs.some((input) => input.channelLabel) ? 80 : rowHeight }}>
           {props.map((prop) => (
             <PropertyRow key={prop.name} nodeId={node.id} nodeType={node.type} prop={prop} value={node.props[prop.name] ?? prop.default} connected={connectedInputs.find((input) => input.property === prop.name)} onChange={(value) => {
               if (node.type === "Audio" && prop.name === "bandPreset" && typeof value === "string" && Object.prototype.hasOwnProperty.call(AUDIO_BANDS, value)) {

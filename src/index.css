@@ -27,16 +27,32 @@
   --panel-2: #171819;
   --line: rgba(255, 255, 255, 0.09);
   --line-strong: rgba(255, 255, 255, 0.16);
-  --text: #e9ebea;
-  --muted: #858b89;
+  --text: #f6f8f7;
+  --muted: #bec8c4;
   --accent: #a3f0b0;
   --accent-dim: #74c584;
   --accent-soft: #1b3d27;
-  --type-caption: 10px;
-  --type-small: 11px;
-  --type-body: 12px;
-  --type-heading: 13px;
+  --type-caption: 12px;
+  --type-small: 13px;
+  --type-body: 14px;
+  --type-heading: 16px;
   color-scheme: dark;
+}
+
+:root[data-ui-text="compact"] {
+  --type-caption: 11px;
+  --type-small: 12px;
+  --type-body: 13px;
+  --type-heading: 14.5px;
+  --muted: #aeb8b4;
+}
+
+:root[data-ui-text="xlarge"] {
+  --type-caption: 13px;
+  --type-small: 14.5px;
+  --type-body: 16px;
+  --type-heading: 18px;
+  --muted: #ccd6d2;
 }
 
 * {
@@ -92,7 +108,7 @@ body {
 
 #root [class*="text-[14px]"],
 #root [class*="text-[15px]"] {
-  font-size: 14px !important;
+  font-size: var(--type-heading) !important;
 }
 
 #root [class~="text-xs"] {
@@ -400,9 +416,10 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-height: 52px;
+  height: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .compact-property-grid {
@@ -415,13 +432,13 @@ input[type="range"] {
   min-width: 0;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .compact-property-field.is-connected {
-  background: rgba(163, 240, 176, 0.025);
+  background: rgba(163, 240, 176, 0.03);
 }
 
 .compact-field-main {
@@ -430,15 +447,16 @@ input[type="range"] {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  height: 22px;
+  min-height: 28px;
+  height: auto;
   flex-shrink: 0;
 }
 
 .compact-field-label {
   overflow: hidden;
   min-width: 0;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: var(--type-body);
+  color: #e4eae7;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -454,19 +472,19 @@ input[type="range"] {
 .compact-number-control input,
 .compact-field-text,
 .compact-field-select {
-  height: 22px;
+  height: 30px;
   min-width: 0;
-  padding: 1px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.24);
-  color: var(--text);
+  padding: 2px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #ffffff;
   outline: none;
-  font-size: 12px;
+  font-size: var(--type-body);
 }
 
 .compact-number-control input {
-  width: 62px;
+  width: 78px;
   font-family: var(--font-mono);
   text-align: right;
   appearance: textfield;
@@ -481,7 +499,7 @@ input[type="range"] {
 
 .compact-field-text,
 .compact-field-select {
-  width: 108px;
+  width: 124px;
   max-width: 54%;
 }
 
@@ -495,37 +513,37 @@ input[type="range"] {
 }
 
 .compact-field-unit {
-  min-width: 10px;
+  min-width: 12px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 
 .compact-properties input.compact-field-range {
   display: block;
   width: 100%;
-  height: 3px;
+  height: 4px;
   margin: 0;
   padding: 0;
   flex-shrink: 0;
   border: none;
   border-radius: 4px;
   appearance: none;
-  background: rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.18);
   cursor: pointer;
 }
 
 .compact-field-range::-webkit-slider-thumb {
-  width: 8px;
-  height: 8px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   -webkit-appearance: none;
   background: var(--accent);
 }
 
 .compact-field-range::-moz-range-thumb {
-  width: 8px;
-  height: 8px;
+  width: 11px;
+  height: 11px;
   border: none;
   border-radius: 50%;
   background: var(--accent);
@@ -587,22 +605,22 @@ input[type="range"] {
   align-items: center;
   gap: 5px;
   max-width: 57%;
-  height: 22px;
+  height: 28px;
   min-width: 0;
-  padding-left: 5px;
-  border: 1px solid rgba(163, 240, 176, 0.2);
-  border-radius: 4px;
-  color: #c8f6d1;
-  font-size: 11px;
+  padding-left: 6px;
+  border: 1px solid rgba(163, 240, 176, 0.28);
+  border-radius: 5px;
+  color: #e2fde7;
+  font-size: var(--type-small);
 }
 
 .compact-connected-input button {
   display: grid;
-  width: 22px;
-  height: 20px;
+  width: 24px;
+  height: 26px;
   flex-shrink: 0;
   place-items: center;
-  border-left: 1px solid rgba(163, 240, 176, 0.12);
+  border-left: 1px solid rgba(163, 240, 176, 0.18);
   color: var(--muted);
 }
 
@@ -678,34 +696,37 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 36px;
-  padding: 0 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  min-height: 42px;
+  height: auto;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .compact-properties-footer {
-  height: 32px;
-  background: rgba(0, 0, 0, 0.16);
+  min-height: 40px;
+  height: auto;
+  background: rgba(0, 0, 0, 0.18);
 }
 
 .compact-action,
 .compact-icon-button {
   display: inline-flex;
-  height: 24px;
+  height: 30px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 0 7px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.025);
-  color: var(--muted);
-  font-size: 12px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e4eae7;
+  font-size: var(--type-small);
 }
 
 .compact-icon-button {
-  width: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-color: transparent;
   background: none;

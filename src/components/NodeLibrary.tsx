@@ -330,10 +330,10 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                     data-tab={item.id}
                     aria-pressed={tab === item.id}
                     onClick={() => setTab(item.id)}
-                    className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] tracking-[0.02em] transition ${
+                    className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium tracking-[0.02em] transition ${
                       tab === item.id
-                        ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.14] text-[#d8fbe0]"
-                        : "border-white/[0.1] text-white/55 hover:bg-white/[0.05] hover:text-white/80"
+                        ? "border-[var(--accent)]/55 bg-[var(--accent)]/[0.14] text-[#e4fde9]"
+                        : "border-white/[0.14] text-white/80 hover:bg-white/[0.08] hover:text-white"
                     }`}
                   >
                     {item.id !== "all" && <span className="h-1.5 w-1.5 rounded-full border border-current opacity-70" />}
@@ -391,20 +391,20 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
                         setActiveIndex(index);
                       }}
                       title={def.description}
-                      className={`group flex min-h-[86px] flex-col items-center justify-start gap-1.5 rounded-lg border px-1 py-2 transition ${
+                      className={`group flex min-h-[94px] flex-col items-center justify-start gap-1.5 rounded-lg border px-1.5 py-2 transition ${
                         activeIndex === index
-                          ? "border-[var(--accent)]/40 bg-white/[0.04]"
-                          : "border-transparent hover:border-white/10 hover:bg-white/[0.035]"
+                          ? "border-[var(--accent)]/45 bg-white/[0.06]"
+                          : "border-transparent hover:border-white/15 hover:bg-white/[0.05]"
                       }`}
                     >
                       <span
                         className={`grid h-12 w-12 place-items-center rounded-lg transition ${
-                          activeIndex === index ? "text-[var(--accent)]" : "text-white/75 group-hover:text-white"
+                          activeIndex === index ? "text-[var(--accent)]" : "text-white/85 group-hover:text-white"
                         }`}
                       >
                         <Icon name={def.icon} size={42} strokeWidth={1.25} />
                       </span>
-                      <span className={`max-w-full truncate px-0.5 text-[12px] leading-tight ${activeIndex === index ? "text-[var(--accent)]" : "text-white/65 group-hover:text-white/90"}`}>
+                      <span className={`max-w-full truncate px-0.5 text-[12px] font-medium leading-tight ${activeIndex === index ? "text-[var(--accent)]" : "text-white/90 group-hover:text-white"}`}>
                         {def.label}
                       </span>
                     </button>
@@ -442,8 +442,8 @@ export function NodeLibrary({ open, onClose, onAdd, onPinMode, focusSignal = 0, 
               )}
             </div>
 
-            <div className="flex h-[42px] shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] bg-black/20 px-3">
-              <p className="truncate text-[11px] text-white/45">
+            <div className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] bg-black/20 px-3">
+              <p className="truncate text-[12px] text-white/75">
                 {hovered
                   ? `${FAMILY_RU[hovered.family] ?? hovered.family} · выход: ${TYPE_RU[hovered.outputs] ?? hovered.outputs} — ${hovered.description}`
                   : "Поиск по названию и описанию · Tab переключает семейства"}

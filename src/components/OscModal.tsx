@@ -126,7 +126,7 @@ export function OscModal({
   };
 
   return (
-    <ModalFrame onClose={onClose} width="max-w-[540px]">
+    <ModalFrame onClose={onClose} width="max-w-[580px]">
       <div data-osc-modal data-osc-running={state.running ? "true" : "false"}>
         <ModalHead
           title="Настройки OSC (UDP)"
@@ -135,10 +135,10 @@ export function OscModal({
           onClose={onClose}
         />
         <div className="max-h-[72vh] space-y-3 overflow-y-auto p-4">
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-black/20 px-3 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.1] bg-black/20 px-3 py-2.5">
             <div className="min-w-0">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Статус</p>
-              <p className={`text-[12px] font-medium ${state.running ? "text-[var(--accent)]" : "text-white/60"}`}>
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-white/75">Статус</p>
+              <p className={`text-[13px] font-semibold ${state.running ? "text-[var(--accent)]" : "text-white/80"}`}>
                 {state.running
                   ? nativeMode
                     ? `СЛУШАЕТ ${state.host}:${state.port}`
@@ -146,13 +146,13 @@ export function OscModal({
                   : "ОСТАНОВЛЕН"}
               </p>
             </div>
-            <span className="font-mono text-[11px] text-white/45">
+            <span className="font-mono text-[12px] text-white/75">
               Пакетов: {state.totalMessages}
             </span>
           </div>
 
           <div className="grid grid-cols-[1fr_auto_auto] items-end gap-2">
-            <label className="block text-[11px] text-white/65">
+            <label className="block text-[12px] text-white/85">
               UDP-порт (1024–65535)
               <input
                 type="number"
@@ -164,7 +164,7 @@ export function OscModal({
                 className="mt-1 h-9 w-full rounded-lg border border-white/15 bg-[#121614] px-3 font-mono text-[13px] text-white outline-none focus:border-[var(--accent)]/60"
               />
             </label>
-            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 text-[11px] text-white/75 select-none">
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-black/20 px-3 text-[12px] text-white/90 select-none">
               <input
                 type="checkbox"
                 checked={allowLan}
@@ -173,7 +173,7 @@ export function OscModal({
               />
               LAN (0.0.0.0)
             </label>
-            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 text-[11px] text-white/75 select-none" title="Автоматически запускать OSC-приёмник при открытии NodaTU">
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/15 bg-black/20 px-3 text-[12px] text-white/90 select-none" title="Автоматически запускать OSC-приёмник при открытии NodaTU">
               <input
                 type="checkbox"
                 checked={state.autoStart}

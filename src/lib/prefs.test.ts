@@ -29,4 +29,11 @@ describe("global quick action preferences", () => {
     localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ pinnedActions: ["snap", "undo", "snap", "invalid", null] }));
     expect(readPrefs().pinnedActions).toEqual(["snap", "undo"]);
   });
+  it("defaults, persists and validates uiTextScale", () => {
+    expect(readPrefs().uiTextScale).toBe("large");
+    savePrefs({ ...readPrefs(), uiTextScale: "xlarge" });
+    expect(readPrefs().uiTextScale).toBe("xlarge");
+    localStorage.setItem("nodatu-ui-prefs-v1", JSON.stringify({ uiTextScale: "huge" }));
+    expect(readPrefs().uiTextScale).toBe("large");
+  });
 });

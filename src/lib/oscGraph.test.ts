@@ -159,9 +159,9 @@ describe("OSC store and graph evaluation", () => {
       count: 1,
     });
 
-    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "" } }).h).toBe(76);
-    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "/a\n/b\n/c" } }).h).toBe(38 + 3 * 24 + 8);
-    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: Array.from({ length: 10 }, (_, i) => `/p/${i}`).join("\n") } }).h).toBe(38 + 10 * 24 + 8);
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "" } }).h).toBe(84);
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: "/a\n/b\n/c" } }).h).toBe(40 + 3 * 28 + 8);
+    expect(nodeBox({ type: "OSC Hub", expanded: false, props: { channels: Array.from({ length: 10 }, (_, i) => `/p/${i}`).join("\n") } }).h).toBe(40 + 10 * 28 + 8);
 
     const g: Graph = {
       nodes: [

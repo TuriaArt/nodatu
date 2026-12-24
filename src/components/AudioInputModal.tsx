@@ -130,16 +130,16 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
     };
 
     return (
-      <ModalFrame onClose={onClose} width="max-w-[540px]">
+      <ModalFrame onClose={onClose} width="max-w-[580px]">
         <div data-audio-input data-audio-status={state.nativeSources.length > 0 ? "connected" : "disconnected"} data-audio-active={state.source ?? ""}>
           <ModalHead title="Аудиовходы (WASAPI)" subtitle="Приложения, системный звук и микрофоны — параллельно" icon="volume" onClose={onClose} />
           <div className="max-h-[70vh] space-y-3 overflow-y-auto p-4">
-            <p className="text-[12px] leading-snug text-white/60">
+            <p className="text-[12px] leading-snug text-white/85">
               Можно включить <strong>несколько источников одновременно</strong> — например, изолированный звук конкретного приложения (Bitwig Studio на FL Studio ASIO / WASAPI, плеер, браузер), системный звук и микрофон. Конкретный источник также выбирается прямо внутри каждого узла «Аудио» или «Анализ аудио».
             </p>
 
             <div className="space-y-1.5">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Приложения (изолированный звук)</p>
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-white/75">Приложения (изолированный звук)</p>
               {appDevices.length > 0 ? (
                 appDevices.map((device) => (
                   <NativeAudioDeviceRow
@@ -159,7 +159,7 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
 
             {systemDevices.length > 0 && (
               <div className="space-y-1.5">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Системный звук (Loopback)</p>
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-white/75">Системный звук (Loopback)</p>
                 {systemDevices.map((device) => (
                   <NativeAudioDeviceRow
                     key={device.id}
@@ -174,7 +174,7 @@ export function AudioModal({ open, onClose, onToast }: { open: boolean; onClose:
 
             {micDevices.length > 0 && (
               <div className="space-y-1.5">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/45">Микрофоны и входы</p>
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-white/75">Микрофоны и входы</p>
                 {micDevices.map((device) => (
                   <NativeAudioDeviceRow
                     key={device.id}

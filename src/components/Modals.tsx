@@ -57,16 +57,16 @@ export function ModalHead({
           </span>
         )}
         <div>
-          <h2 className="text-[13px] font-medium leading-tight text-white/90">{title}</h2>
-          {subtitle && <p className="mt-0.5 text-[11px] text-white/35">{subtitle}</p>}
+          <h2 className="text-[14px] font-semibold leading-tight text-white">{title}</h2>
+          {subtitle && <p className="mt-0.5 text-[12px] text-white/75">{subtitle}</p>}
         </div>
       </div>
       <button
         type="button"
         onClick={onClose}
-        className="grid h-7 w-7 place-items-center rounded-md text-white/35 transition hover:bg-white/[0.07] hover:text-white"
+        className="grid h-8 w-8 place-items-center rounded-md text-white/75 transition hover:bg-white/[0.1] hover:text-white"
       >
-        <Icon name="close" size={14} />
+        <Icon name="close" size={15} />
       </button>
     </div>
   );
@@ -91,11 +91,11 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (value: boolean) => v
 }
 
 export const primaryButton =
-  "flex h-8 items-center justify-center gap-1.5 rounded-md border border-[var(--accent)]/40 bg-[#1b3322] px-3 text-[11px] font-medium text-[#d8fbe0] transition hover:border-[var(--accent)]/60 hover:bg-[#22402a] disabled:cursor-not-allowed disabled:opacity-40";
+  "flex h-9 items-center justify-center gap-1.5 rounded-md border border-[var(--accent)]/45 bg-[#1b3322] px-3.5 text-[13px] font-medium text-[#e4fde9] transition hover:border-[var(--accent)]/65 hover:bg-[#22402a] disabled:cursor-not-allowed disabled:opacity-40";
 const secondaryButton =
-  "flex h-8 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-3 text-[11px] text-white/65 transition hover:bg-white/[0.08] hover:text-white";
+  "flex h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-3.5 text-[13px] text-white/90 transition hover:bg-white/[0.12] hover:text-white";
 const fieldClass =
-  "h-9 w-full rounded-md border border-white/10 bg-black/25 px-3 text-[12px] text-white/85 outline-none transition placeholder:text-white/25 focus:border-[var(--accent)]/40 focus:bg-black/35";
+  "h-9 w-full rounded-md border border-white/15 bg-black/25 px-3 text-[13px] text-white outline-none transition placeholder:text-white/50 focus:border-[var(--accent)]/50 focus:bg-black/35";
 
 /* --------------------------------------------------------------- shortcuts */
 
@@ -226,9 +226,32 @@ export function SettingsModal({
       <ModalHead title="Настройки" subtitle="Редактор, производительность и рендеринг" icon="settings" onClose={onClose} />
       <div className="max-h-[70vh] space-y-5 overflow-y-auto p-4">
         <section>
-          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/25">Оформление интерфейса</h3>
-          <div className="rounded-xl border border-white/[0.07] p-3">
-            <p className="mb-2 text-[12px] text-white/65">Фон холста</p>
+          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/75">Оформление интерфейса</h3>
+          <div className="rounded-xl border border-white/[0.09] p-3">
+            <p className="mb-2 text-[12px] text-white/85">Размер текста</p>
+            <div className="mb-3 grid grid-cols-3 gap-1.5">
+              {([
+                { id: "compact", label: "Компактный" },
+                { id: "large", label: "Крупный" },
+                { id: "xlarge", label: "Очень крупный" },
+              ] as const).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  data-text-scale={option.id}
+                  aria-pressed={prefs.uiTextScale === option.id}
+                  onClick={() => onPrefs({ ...prefs, uiTextScale: option.id })}
+                  className={`flex h-9 items-center justify-center rounded-md border text-[12px] font-medium transition ${
+                    prefs.uiTextScale === option.id
+                      ? "border-[var(--accent)]/50 bg-[var(--accent)]/[0.14] text-[#e4fde9]"
+                      : "border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.08] hover:text-white"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="mb-2 text-[12px] text-white/85">Фон холста</p>
             <div className="grid grid-cols-4 gap-1.5">
               {([
                 { id: "dots", label: "Точки" },
@@ -318,9 +341,9 @@ export function SettingsModal({
         </section>
 
         <section>
-          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/25">Редактор</h3>
-          <div className="overflow-hidden rounded-xl border border-white/[0.07]">
-            <label className="flex items-center justify-between gap-4 border-b border-white/[0.06] px-3 py-2.5 text-[12px] text-white/75">Базовый зум графа
+          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/75">Редактор</h3>
+          <div className="overflow-hidden rounded-xl border border-white/[0.09]">
+            <label className="flex items-center justify-between gap-4 border-b border-white/[0.08] px-3 py-2.5 text-[12px] text-white/90">Базовый зум графа
               <select aria-label="Базовый зум графа" value={prefs.baseGraphZoom} onChange={(event) => onPrefs({ ...prefs, baseGraphZoom: Number(event.target.value) })} className="rounded bg-[#151817] px-2 py-1 text-white">
                 {GRAPH_ZOOM_LEVELS.map((level) => <option key={level} value={level}>{Math.round(level * 100)}%</option>)}
               </select>
@@ -334,10 +357,10 @@ export function SettingsModal({
                 action: onToggleAutosave,
               },
             ].map((row) => (
-              <div key={row.label} className="flex items-center justify-between gap-4 border-b border-white/[0.06] px-3 py-2.5 last:border-0">
+              <div key={row.label} className="flex items-center justify-between gap-4 border-b border-white/[0.08] px-3 py-2.5 last:border-0">
                 <div>
-                  <p className="text-[12px] text-white/75">{row.label}</p>
-                  <p className="text-[11px] text-white/30">{row.description}</p>
+                  <p className="text-[12px] text-white/90">{row.label}</p>
+                  <p className="text-[11px] text-white/70">{row.description}</p>
                 </div>
                 <Toggle on={row.on} onChange={row.action} />
               </div>
@@ -346,9 +369,9 @@ export function SettingsModal({
         </section>
 
         <section>
-          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/25">Производительность</h3>
-          <div className="rounded-xl border border-white/[0.07] p-3">
-            <p className="mb-2 text-[11px] text-white/65">Целевой FPS</p>
+          <h3 className="mb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-white/75">Производительность</h3>
+          <div className="rounded-xl border border-white/[0.09] p-3">
+            <p className="mb-2 text-[12px] text-white/85">Целевой FPS</p>
             <div className="grid grid-cols-3 gap-1.5">
               {[30, 60, 120].map((fps) => (
                 <button
